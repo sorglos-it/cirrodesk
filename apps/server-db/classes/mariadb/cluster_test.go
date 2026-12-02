@@ -10,6 +10,7 @@ package mariadb
 import (
 	"context"
 	"database/sql"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -201,11 +202,19 @@ func TestTheClusterSurvivesEveryWayANodeCanFail(t *testing.T) {
 			release := holdConns(t, db, 3)
 			defer release()
 			// The node that is not primary is the one exception: it answers
-			// the handshake and only refuses the SET behind it, so it HAS
-			// authenticated - which is exactly what a Galera node outside the
-			// primary component does.
+			// the handshake and takes the SET behind it, so it HAS
+			// authenticated - which is what a Galera node outside the primary
+			// component does (runsOutsidePrimary). Until 02.12.2026 the fake
+			// refused that SET, and this case measured an earlier wall than a
+			// real node has.
 			if _, authOK := bad.counts(); authOK != 0 && tc.mode != nodeNonPrimary {
 				t.Errorf("the broken node authenticated %d connections", authOK)
+			}
+			// And it refused where a real node refuses: after the SET, at the
+			// probe. A node that refused the SET would never have seen it.
+			if tc.mode == nodeNonPrimary && !slices.Contains(bad.allQueries(), probe) {
+				t.Errorf("the node that is not primary never saw the probe %q, only %q: "+
+					"it refused earlier than a real node does", probe, bad.allQueries())
 			}
 			accepted, _ := bad.counts()
 			if tc.wantTried && accepted == 0 {
