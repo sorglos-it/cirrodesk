@@ -128,6 +128,11 @@ test("the three buttons of a window are tab stops, and the app is the next one",
   // Wait for that first: otherwise it lands in the middle of the walk below
   // and takes a title-bar button's focus away - seen on CI (run 43722247772).
   await expect(win.locator(".appframe")).toBeFocused();
+  // And for the terminal's own cursor, which comes later, once its channel is
+  // open. Without this the case fell once on firefox and passed on the retry
+  // (CI run 46946597432); the same suspect as in desktop-look.spec.js, "the
+  // app menu walks with the arrow keys".
+  await expect(shell.frameLocator(".appframe").getByRole("textbox", { name: "Eingabe" })).toBeFocused();
   for (const name of ["Minimieren", "Maximieren", "Schließen"]) {
     await win.getByRole("button", { name, exact: true }).focus();
     expect(await active(shell)).toBe(name);

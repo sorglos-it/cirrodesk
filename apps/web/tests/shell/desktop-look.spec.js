@@ -310,6 +310,13 @@ test("the app menu says what can be done with the window as it stands", async ({
 test("the app menu walks with the arrow keys and steps over what is off", async ({ shell }) => {
   await shell.getByRole("button", { name: "Start" }).click();
   await shell.getByRole("menuitem", { name: "Terminal", exact: true }).click();
+  // Wait for the terminal's own cursor first. Without this the menu below
+  // never opened on firefox (CI run 46946597432, all three tries). The
+  // suspect, not measured: the terminal puts its cursor into its field only
+  // once its channel is open (putCursor in assets/apps/terminal/app.js), and
+  // that takes the keyboard back from the shell. The calculator this case ran
+  // on before had no channel.
+  await expect(shell.frameLocator(".appframe").getByRole("textbox", { name: "Eingabe" })).toBeFocused();
   const drop = shell.locator("#appdrop");
   const here = () => shell.evaluate(() => document.activeElement.textContent);
 
