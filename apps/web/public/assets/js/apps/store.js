@@ -175,7 +175,7 @@ class Store {
     // with Tab. The word is written here, so the behaviour is written below
     // (key): a role that promises what it does not do is worse than no role.
     bar.setAttribute("role", "tablist");
-    bar.setAttribute("aria-label", "App-Store");
+    bar.setAttribute("aria-label", t("store.tabs"));
     this.panel = el("div", "storepanel");
     this.panel.id = "storepanel-" + this.win.id;
     this.panel.setAttribute("role", "tabpanel");
@@ -1088,8 +1088,9 @@ const when = (unix) => new Date(unix * 1000).toLocaleString(language(),
 
 // money writes a price the way the person's browser writes prices. A
 // currency the engine does not know still comes out readable, which is why
-// the fallback is the plain number and the three letters.
-function money(price) {
+// the fallback is the plain number and the three letters. Exported for
+// shell/store-lang.spec.js, which asks it in every language directly.
+export function money(price) {
   const amount = price.amount / 100;
   let s;
   try {
@@ -1098,7 +1099,7 @@ function money(price) {
     s = amount.toFixed(2) + " " + price.currency;
   }
   if (price.model === catalog.PRICE_SUBSCRIPTION) {
-    s += price.period === catalog.PERIOD_YEAR ? " im Jahr" : " im Monat";
+    s += t(price.period === catalog.PERIOD_YEAR ? "store.price.year" : "store.price.month");
   }
-  return s + (price.per === catalog.PER_USER ? " je Benutzer" : "");
+  return s + (price.per === catalog.PER_USER ? t("store.price.peruser") : "");
 }
