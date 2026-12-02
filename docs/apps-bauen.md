@@ -157,11 +157,18 @@ außen ist der Port nicht da.
 
 | | |
 |---|---|
-| `/data` | der Datenordner der App, `rw,nosuid,nodev`. **Überlebt eine neue Fassung** (zweimal gemessen) |
+| `/data` | der Datenordner der App, `rw,nosuid,nodev,noexec`. **Überlebt eine neue Fassung** (zweimal gemessen). **Nichts darin ist ausführbar** |
 | eigener Benutzer | je App ein eigener Systembenutzer außerhalb des Behälters; `0` **im** Behälter ist dieser Benutzer |
 | `/cd/cd-hold` | CirroDesks eigenes Programm, das den Behälter offen hält, `ro,nosuid,nodev` |
 | Netz | **keins**, außer `needs: ["network"]` |
 | Root | **keins**, außer `needs: ["root"]` — und das ist Root **im** Behälter, nicht auf der Maschine |
+
+**Was in `/data` liegt, startet nicht als Programm** (`noexec`, entschieden am 24.10.2026,
+`docs/thomas-entscheidet.md` Frage 25). Was eine App ausführen will, gehört ins Abbild; ein Skript
+unter `/data` läuft nur über seinen Interpreter (`sh /data/x.sh`), `./x.sh` antwortet „Permission
+denied". Gemessen am 02.12.2026 mit podman 5.4.2: eine ausführbare Datei, nach `/data` kopiert,
+startet nicht; dieselbe Datei startet in einem Behälter ohne den Schalter. Das gilt auch im
+Terminal, dessen Shell in `/data` beginnt.
 
 **`/data` ist auf dem Datenträger verschlüsselt** — vom Kern selbst (fscrypt, AES-256-XTS), je
 App mit einem eigenen Schlüssel, der aus dem Schlüssel des Controllers abgeleitet wird und nie auf

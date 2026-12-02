@@ -225,7 +225,7 @@ func TestCreateBuildsTheArgumentList(t *testing.T) {
 		"--cpus", "1.000", "--memory", "256m", "--pids-limit", "512",
 		"--read-only", "--cap-drop", "ALL",
 		"--security-opt", "no-new-privileges",
-		"--volume", "/var/lib/cd/apps/org.sorglos.terminal:/data:rw,nosuid,nodev",
+		"--volume", "/var/lib/cd/apps/org.sorglos.terminal:/data:rw,nosuid,nodev,noexec",
 		"--volume", "/usr/lib/cd/cd-controller:/cd/cd-hold:ro,nosuid,nodev",
 		"--user", "0:0", "cd/terminal:1.0.0", "/cd/cd-hold", "hold"}
 	if !slices.Equal(args, want) {

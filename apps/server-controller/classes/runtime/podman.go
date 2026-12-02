@@ -301,7 +301,19 @@ func createArgs(c Container) ([]string, error) {
 		// bit honoured inside the container. nodev takes the other half: a
 		// device node written there would be a door to the disks of the host.
 		// Both cost nothing, because no app of a store needs either.
-		"--volume", c.DataDir+":/data:rw,nosuid,nodev",
+		//
+		// noexec is the third, decided on 24.10.2026 (thomas-entscheidet.md,
+		// question 25): what an app writes itself is data and never a program.
+		// A program belongs in the image; a script under /data still runs
+		// through its interpreter (sh /data/x), which this does not stop.
+		// Measured on 02.12.2026 with rootless podman 5.4.2 (Debian 13, the
+		// environment of run): the container comes up, an executable copied
+		// into /data answers "permission denied", and the same copy runs in a
+		// container without the option. No app of this repo executes anything
+		// out of /data (store-files, uhr, terminal: their commands lie in the
+		// image). Not on the hold mount below: that one is the container's
+		// init and has to run.
+		"--volume", c.DataDir+":/data:rw,nosuid,nodev,noexec",
 		// cd-controller itself keeps the container alive, started with the
 		// subcommand hold. An app image brings nothing of its own for this.
 		// The same two here, although this one is ours and read-only: a mount

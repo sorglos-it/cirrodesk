@@ -918,8 +918,9 @@ Außer den zwei Punkten aus Abschnitt 1:
   denen andere Sitzungen arbeiten. Solange das offen ist, braucht jede Installation den
   Drop-in aus Schritt 3 — eine Anleitung, die einen Handgriff gegen einen bekannten Fehler
   verlangt, ist die zweitbeste Lösung.
-- **`noexec` auf `/data`.** Punkt 36 nennt es nicht, und es ist eine Verhaltensänderung für
-  jede App, die unter `/data` Skripte hält (Punkt 51).
+- ~~**`noexec` auf `/data`.**~~ Entschieden am 24.10.2026 (`docs/thomas-entscheidet.md`,
+  Frage 25), gebaut im Dezember 2026: `/data` ist `rw,nosuid,nodev,noexec`
+  (`runtime/podman.go`, `docs/apps-bauen.md`).
 - **Die fünf ulh-Skripte nach `main` zusammenführen.** Ein Push dorthin erreicht sofort alle
   Nutzer (Punkt 47).
 - **Wo gemessen wird:** entweder weiter mit selbst unterschriebenem Zertifikat, oder auf
