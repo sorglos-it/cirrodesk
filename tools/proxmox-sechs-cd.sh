@@ -368,7 +368,7 @@ web() {
 # ------------------------------------------------------------------ controller
 # cd-controller.sh pairs WHILE it installs, and the pairing code comes out of
 # the browser: "Benutzer und Server" -> Server -> Kopplungscode. A code is
-# good ONCE (dbapi.OncePair) and for 24 hours (tunnel.PairLifetime = 86400),
+# good ONCE (dbapi.OncePair) and for one hour (tunnel.PairLifetime = 3600),
 # so every server needs its own.
 #
 # The code goes in through the STANDARD INPUT of this script and from there

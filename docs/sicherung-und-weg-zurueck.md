@@ -231,7 +231,8 @@ und 3 nicht — die brauchen einen angemeldeten Admin:
    bricht ohne sie ab. Name, Rollen, Datenbankpfad, `dbKey`, `releaseKey` stehen darin und
    kommen **nicht** aus der Kopplung. Geschrieben wird sie von `ngc-controller.sh` aus *ulh*,
    also außerhalb dieses Repos (`systemctl cat ngc-controller.service` nennt die Datei).
-2. **Ein Kopplungscode**, gültig 24 h und für genau eine Kopplung. Den zeigt die Oberfläche
+2. **Ein Kopplungscode**, gültig 24 h (entschieden am 24.10.2026: eine Stunde,
+   `tunnel.PairLifetime`) und für genau eine Kopplung. Den zeigt die Oberfläche
    einem angemeldeten Admin.
 3. **Die Kopplung erzeugt einen neuen Noise-Schlüssel und setzt `node` auf leer** — der neue
    Rechner gehört zunächst zu niemandem. Erst wenn ein Admin seinen öffentlichen Schlüssel in
