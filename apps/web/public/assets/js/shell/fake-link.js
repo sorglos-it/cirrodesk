@@ -60,14 +60,14 @@ import { CODES } from "../contracts/wire.js";
 
 const enc = new TextEncoder();
 
-// The two apps that ship with CirroDesk and really run in the frame. Their ids are
-// NOT "cd.terminal" and "cd.calc": core.AppParams refuses a core app ("cd.")
+// The app that ships with CirroDesk and really runs in the frame. Its id is
+// NOT "cd.terminal": core.AppParams refuses a core app ("cd.")
 // for both cd.desktop/ui and cd.desktop/ui-proof, so an app of CirroDesk's own can
-// never be asked for a user interface at all. shared/testdata calls them
-// org.sorglos.terminal and org.sorglos.calculator, and so does this.
+// never be asked for a user interface at all. shared/testdata calls it
+// org.sorglos.terminal, and so does this.
 //
-// WHAT STANDS IN HERE SINCE TASK 25: both are apps a person ACTIVATES (design
-// 4.2 and 4.4 - "Zum Aktivieren: Rechner und Terminal"), so in operation their
+// WHAT STANDS IN HERE SINCE TASK 25: it is an app a person ACTIVATES (design
+// 4.2 and 4.4), so in operation their
 // user interfaces arrive as the ui/ of an app package, over cd.desktop/ui,
 // against a checksum a store's catalog signed. The source of those files is the
 // web interface's own (apps/web/assets/apps/<app>/, design 22.09.2026: "ihre
@@ -84,9 +84,8 @@ const enc = new TextEncoder();
 // door of its own (tests/mock/api.js, SHIPPED_DOOR) - which is also why the
 // address below belongs to no contract and exists nowhere but in a test run.
 const TERMINAL = "org.sorglos.terminal";
-const CALCULATOR = "org.sorglos.calculator";
 // Which folder under apps/web/assets/apps/ holds which app's ui/ files.
-const SHIPPED = new Map([[TERMINAL, "terminal"], [CALCULATOR, "calculator"]]);
+const SHIPPED = new Map([[TERMINAL, "terminal"]]);
 // The three files each of them ships. The entry page first, because that is
 // the one the manifest names.
 const SHIPPED_FILES = ["index.html", "app.css", "app.js"];
@@ -114,13 +113,6 @@ const APPS = [
     id: "cd.users", name: "Benutzer und Rechte", version: "1.0.0", icon: "", entry: "",
     width: 760, height: 520, actions: [], state: "ok", core: true, node: "",
   },
-  // The calculator has no service and no node: it reckons in the browser, and
-  // the one right there is to use it at all (shared/testdata:
-  // "org.sorglos.calculator/use").
-  {
-    id: CALCULATOR, name: "Rechner", version: VERSION, icon: "", entry: "index.html",
-    width: 300, height: 420, actions: [], state: "ok", core: false, node: "",
-  },
   {
     id: TERMINAL, name: "Terminal", version: VERSION, icon: "", entry: "index.html",
     width: 600, height: 360, actions: ["shell"], state: "ok", core: false, node: "pi-1",
@@ -147,7 +139,7 @@ const APPS = [
   // use, and leaving it out is how that is done.
 ];
 
-// readShipped fetches the ui/ files of both shipped apps, once, before the
+// readShipped fetches the ui/ files of the shipped apps, once, before the
 // desktop starts. They are the SAME bytes a release would pack, so a checksum
 // over them is a checksum over what runs.
 //
@@ -343,7 +335,7 @@ function terminalStream(h) {
   return s;
 }
 
-// The apps the catalog of the store lists. The terminal and the calculator have
+// The apps the catalog of the store lists. The terminal has
 // to stand here at the version and with the ui hash the UI proof names, because
 // the app frame looks their hash up in exactly this document (core.catalogUI).
 // The other two are there so the store has something to show: a free app and a
@@ -369,11 +361,6 @@ function catalogDoc(uiHashes, evilName) {
         publisher: "Beispiel GmbH",
         description: "Notizen schreiben und wiederfinden.",
         versions: [pkg("1.0.0", new Uint8Array(32).fill(3), false)],
-      },
-      {
-        id: CALCULATOR, name: "Rechner", publisher: "Sorglos IT",
-        description: "Rechnen mit den vier Grundrechenarten.",
-        versions: [pkg(VERSION, uiHashes.get(CALCULATOR), false)],
       },
       {
         id: TERMINAL, name: "Terminal", publisher: "Sorglos IT",
@@ -420,7 +407,7 @@ async function world(knobs) {
     return { payload: b64encode(payload), kid: id, sig: b64encode(sig) };
   };
 
-  // The proof names the app that was asked for. ONE catalog for both of them,
+  // The proof names the app that was asked for. ONE catalog for all of them,
   // because a store has one: two documents at one sequence number would be a
   // fork of the catalog, and a stand-in that handed the shell one would measure
   // it against something no store could send.

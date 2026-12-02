@@ -38,11 +38,11 @@ test("the start menu opens with the keyboard and the search field has the focus"
   // Typing goes straight into the search, with nothing to click first.
   await shell.keyboard.type("rech");
   await expect(shell.locator("#smsearch")).toHaveValue("rech");
-  await expect(shell.locator("#smlist .smitem")).toHaveCount(2);
+  await expect(shell.locator("#smlist .smitem")).toHaveCount(1);
 });
 
 test("an app opens from the menu with Enter and with the space bar", async ({ shell }) => {
-  for (const [key, name] of [["Enter", "Rechner"], [" ", "App-Store"]]) {
+  for (const [key, name] of [["Enter", "Terminal"], [" ", "App-Store"]]) {
     await shell.getByRole("button", { name: "Start" }).click();
     await shell.getByRole("menuitem", { name, exact: true }).focus();
     await shell.keyboard.press(key);
@@ -116,16 +116,13 @@ test("the list is one tab stop and the arrow keys walk every tile of it", async 
 });
 
 test("the three buttons of a window are tab stops, and the app is the next one", async ({ shell }) => {
-  // WHAT THIS CASE WALKED BEFORE TASK 25: three title-bar buttons and then the
-  // calculator's twenty keys, all in the shell's own document. The calculator
-  // runs in a frame now, so Tab leaves this document at the app - and from the
-  // shell every one of those twenty presses answers with the frame. The walk is
-  // therefore cut where the document is: the three buttons here, the twenty keys
-  // in calc.spec.js ("every key of the calculator is a tab stop"), which reads
-  // the focus inside the frame and holds the same twenty names in the same
-  // order. Nothing stopped being measured; it is measured where it now is.
+  // An app runs in a frame, so Tab leaves this document at the app - and from
+  // the shell every press inside it answers with the frame. The walk is
+  // therefore cut where the document is: the three buttons here, the app's own
+  // controls with the app (terminal.spec.js, "the terminal can be worked with
+  // the keyboard alone"), which reads the focus inside the frame.
   await shell.getByRole("button", { name: "Start" }).click();
-  await shell.getByRole("menuitem", { name: "Rechner", exact: true }).click();
+  await shell.getByRole("menuitem", { name: "Terminal", exact: true }).click();
   const win = shell.locator(".win");
   // The frame takes the focus once its interface has arrived (appframe.js).
   // Wait for that first: otherwise it lands in the middle of the walk below
@@ -153,7 +150,7 @@ test("the three buttons of a window are tab stops, and the app is the next one",
 
 test("everything the keyboard can reach shows a ring while it is there", async ({ shell }) => {
   await shell.getByRole("button", { name: "Start" }).click();
-  await shell.getByRole("menuitem", { name: "Rechner", exact: true }).click();
+  await shell.getByRole("menuitem", { name: "Terminal", exact: true }).click();
   await shell.evaluate(() => document.activeElement.blur());
   // Walk far enough to pass the taskbar and the window's buttons. The app's
   // frame is left out of the count on purpose: the keyboard inside an app is in
@@ -173,9 +170,10 @@ test("everything the keyboard can reach shows a ring while it is there", async (
     if (r && (r.style === "none" || !(r.width >= 2))) bad.push(r);
   }
   expect(bad).toEqual([]);
-  // And inside the app, on one of its own keys.
+  // And inside the app, on its own input field.
   const frame = shell.frameLocator(".appframe");
-  const key = frame.getByRole("button", { name: "C", exact: true });
+  const key = frame.getByRole("textbox", { name: "Eingabe" });
+  await expect(key).toBeEnabled();
   await key.focus();
   const ring = await key.evaluate((e) => {
     const s = getComputedStyle(e);
@@ -187,7 +185,7 @@ test("everything the keyboard can reach shows a ring while it is there", async (
 
 test("every control of the desktop has a name a screen reader can read", async ({ shell }) => {
   await shell.getByRole("button", { name: "Start" }).click();
-  await shell.getByRole("menuitem", { name: "Rechner", exact: true }).click();
+  await shell.getByRole("menuitem", { name: "Terminal", exact: true }).click();
   await shell.evaluate(() => window.__cdSendNotice("warn", "Eine Meldung."));
   await shell.getByRole("button", { name: "Start" }).click();
   const nameless = await shell.evaluate(() => {
@@ -209,27 +207,27 @@ test("the glyph beside a name is not read out with it", async ({ shell }) => {
     .every((g) => g.getAttribute("aria-hidden") === "true"))).toBe(true);
   await shell.getByRole("button", { name: "Start" }).click();
   // The exact name is the name alone: the badge is not part of it.
-  await expect(shell.getByRole("menuitem", { name: "Rechner", exact: true })).toHaveCount(1);
+  await expect(shell.getByRole("menuitem", { name: "Terminal", exact: true })).toHaveCount(1);
   await shell.keyboard.press("Escape");
-  await expect(shell.locator("#dock").getByRole("button", { name: "Rechner", exact: true })).toHaveCount(1);
+  await expect(shell.locator("#dock").getByRole("button", { name: "Terminal", exact: true })).toHaveCount(1);
 });
 
 test("the taskbar entry says which window it belongs to", async ({ shell }) => {
   await shell.getByRole("button", { name: "Start" }).click();
-  await shell.getByRole("menuitem", { name: "Rechner", exact: true }).click();
+  await shell.getByRole("menuitem", { name: "Terminal", exact: true }).click();
   await shell.getByRole("button", { name: "Start" }).click();
   await shell.getByRole("menuitem", { name: "App-Store", exact: true }).click();
-  await expect(shell.getByRole("button", { name: "Fenster Rechner", exact: true })).toHaveCount(1);
+  await expect(shell.getByRole("button", { name: "Fenster Terminal", exact: true })).toHaveCount(1);
   await expect(shell.getByRole("button", { name: "Fenster App-Store", exact: true })).toHaveCount(1);
   // And the keyboard can bring a minimized window back through it.
-  // By the title bar: the app store's window lists the Rechner among the apps
-  // of the store since task 25, so "the window that says Rechner" is two.
-  const calc = shell.locator(".win").filter({ has: shell.locator(".titlebar .t", { hasText: "Rechner" }) });
-  await calc.getByRole("button", { name: "Minimieren" }).click();
-  await expect(calc).toBeHidden();
-  await shell.getByRole("button", { name: "Fenster Rechner", exact: true }).focus();
+  // By the title bar: the app store's window lists the Terminal among the apps
+  // of the store since task 25, so "the window that says Terminal" is two.
+  const term = shell.locator(".win").filter({ has: shell.locator(".titlebar .t", { hasText: "Terminal" }) });
+  await term.getByRole("button", { name: "Minimieren" }).click();
+  await expect(term).toBeHidden();
+  await shell.getByRole("button", { name: "Fenster Terminal", exact: true }).focus();
   await shell.keyboard.press("Enter");
-  await expect(calc).toBeVisible();
+  await expect(term).toBeVisible();
 });
 
 test("the page says which language it is in", async ({ shell }) => {
@@ -284,25 +282,26 @@ test("starting an app puts the focus in the window it opened", async ({ shell })
   // keyboard had to walk the whole page to reach the window it had just asked
   // for.
   //
-  // SINCE TASK 25 the Rechner runs in a frame, and the keyboard goes one step
+  // SINCE TASK 25 an app runs in a frame, and the keyboard goes one step
   // further: into the app itself, the way an installed desktop puts the cursor
   // into the program it just started. It has to - an app's page is a document of
   // its own, and a key the shell holds on to is a key the app never gets. Both
   // are "inside the window that was opened", which is what this case is about.
   await shell.getByRole("button", { name: "Start" }).click();
-  await shell.getByRole("menuitem", { name: "Rechner", exact: true }).click();
-  const win = shell.locator(".win", { hasText: "Rechner" });
+  await shell.getByRole("menuitem", { name: "Terminal", exact: true }).click();
+  const win = shell.locator(".win", { hasText: "Terminal" });
   await expect(win.locator(".appframe")).toBeFocused();
   // Typing goes straight into the app, with nothing to click first - but the
   // app has to BE there to hear it. The frame takes the focus as soon as the
   // element exists, while the document inside it is still loading, and a key
   // pressed into that gap is lost: measured, this case went red inside the
   // full suite and never on its own, because a loaded machine widens the gap.
-  // Waiting for the app's own keys is not a click and not a sleep - it is the
+  // Waiting for the app's own field is not a click and not a sleep - it is the
   // moment a person would start typing, and it is what the case claims.
-  await expect(shell.frameLocator(".appframe").locator(".calc")).toBeVisible();
+  const field = shell.frameLocator(".appframe").getByRole("textbox", { name: "Eingabe" });
+  await expect(field).toBeFocused();
   await shell.keyboard.press("7");
-  await expect(shell.frameLocator(".appframe").locator(".calc .v")).toHaveText("7");
+  await expect(field).toHaveValue("7");
   // A window the shell drew itself keeps the focus on the window, and from
   // there the window's own buttons are the way on.
   await shell.getByRole("button", { name: "Start" }).click();

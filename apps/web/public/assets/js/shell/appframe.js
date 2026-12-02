@@ -1007,8 +1007,8 @@ function base64(bytes) {
 // covering an app's buttons is one of the things this frame exists to prevent
 // (docs/app-farben.md, way A).
 //
-// It is exactly the list the two shipped apps already held copies of
-// (assets/apps/calculator/app.css, assets/apps/terminal/app.css), measured on
+// It is exactly the list the shipped apps already held copies of
+// (assets/apps/terminal/app.css), measured on
 // 30.10.2026. The colours themselves stay as they are, so WHICH names these
 // are is no longer a question of design - they are the ones already on screen.
 const APP_COLORS = [
@@ -1019,7 +1019,7 @@ const APP_COLORS = [
 // #rrggbb, six places, lower case, and nothing else.
 //
 // NOT the wide pattern the apps used to carry - three to eight places, either
-// case (calculator/app.js, terminal/app.js): seven places are no colour and
+// case (terminal/app.js): seven places are no colour and
 // went through it all the same. Tight on purpose, and a value that does not
 // fit is DROPPED rather than mended, so the app keeps its own fallback: a
 // colour that is wrong by a shade beats a value nobody checked.

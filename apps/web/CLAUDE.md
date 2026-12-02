@@ -15,7 +15,7 @@ apps/web/
 │                    JavaScript, cd.js für Apps (MIT); Fremdcode für den Browser in
 │                    assets/vendor/
 ├── assets/          NICHT im Webroot, und das ist der Zweck: je mitgelieferte App ein
-│                    Ordner (apps/calculator, apps/terminal) mit genau dem, was im ui/
+│                    Ordner (apps/terminal) mit genau dem, was im ui/
 │                    ihres Pakets liegt - index.html, app.css, app.js. Eine .html unter
 │                    public/ wäre ein Dokument der Herkunft der Shell und damit genau
 │                    der zweite Weg, den der abgeschottete Rahmen zumacht.
@@ -103,8 +103,9 @@ dunkel. Dazu:
   stimmt; nennt der Code eine neuere, holst und prüfst du sie zuerst. Dazu Nummer und Fingerabdruck
   des Ankers (`tunnel.Fingerprint` des Hashes).
 - Apps: abgeschottete iframes, `cd.js` (MIT) mit `cd.call` und `cd.open`, strenge CSP,
-  Oberflächen für App-Store (Kataloge mit `store.VerifyCatalog` prüfen), Benutzer & Rechte, Rechner
-  und Terminal, Anzeige und Einstellung der Updates.
+  Oberflächen für App-Store (Kataloge mit `store.VerifyCatalog` prüfen), Benutzer & Rechte und
+  Terminal (den Rechner bringt seit 15.11.2026 der Laden: `apps/store-calculator`), Anzeige und
+  Einstellung der Updates.
 - Oberflächen der Apps (`cd.desktop/ui`) kommen als ui-tar in genau einer Form, die der Kommentar
   in `store/ui.go` Feld für Feld festlegt (`store.UIWriter` schreibt sie, `store.WalkUI` liest
   sie). Dein Leser folgt diesen Regeln Zeile für Zeile und lehnt alles andere ab; die Testdaten
