@@ -74,13 +74,6 @@ const (
 // before the bytes are in memory.
 const maxEnvelope = int64(sign.MaxPayload/3*4 + 1<<10)
 
-// maxDownloadURL is the longest address a catalog or a release may point at. It
-// is store's own bound for a signed download link, which this package cannot
-// call: store.Catalog ran it over every URL in the catalog already
-// (store.VerifyCatalog), so the value is repeated here and nothing else of that
-// grammar is.
-const maxDownloadURL = 512
-
 // ErrStore reports an answer of a store CirroDesk does not take: an address outside
 // the grammar, an answer too large, a status other than 200, a download that
 // does not match its size or its checksum. What a signed document is refused
@@ -437,14 +430,12 @@ func (st *Stores) globalURL(ctx context.Context) (string, error) {
 // the caller throws away what w received: nothing here can take written bytes
 // back, so a caller that keeps them on an error keeps a forged package.
 //
-// The address is one a verified catalog or release carried, so store's own
-// grammar for a signed download link has already run over it
-// (store.VerifyCatalog, store.VerifyRelease). That grammar is not exported, so
-// what is checked again here is the scheme, the length and the host by the
-// grammar of trust -- enough that a caller which composed an address itself
-// cannot send CirroDesk anywhere else.
+// The address is one a verified catalog or release carried, so the contract's
+// grammar for a download address has already run over it (store.VerifyCatalog,
+// store.VerifyRelease). It runs again here, whole, so that a caller which
+// composed an address itself cannot send CirroDesk anywhere else.
 func (st *Stores) Download(ctx context.Context, url string, size int64, sum []byte, w io.Writer) error {
-	if size <= 0 || size > store.MaxPackage || len(sum) != sha256.Size || !downloadURL(url) {
+	if size <= 0 || size > store.MaxPackage || len(sum) != sha256.Size || !store.ValidDownloadURL(url) {
 		return ErrStore
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
@@ -474,24 +465,6 @@ func (st *Stores) Download(ctx context.Context, url string, size int64, sum []by
 	return nil
 }
 
-// downloadURL reports whether u is an address CirroDesk fetches a package from: see
-// Download for what it checks and what checked it before.
-func downloadURL(u string) bool {
-	// A fragment says nothing to a server and would hide the rest of the
-	// address from a reader; store's own grammar refuses it too.
-	if len(u) > maxDownloadURL || strings.Contains(u, "#") {
-		return false
-	}
-	rest, ok := strings.CutPrefix(u, "https://")
-	if !ok {
-		return false
-	}
-	// A bracketed IPv6 host holds no "/", so the first one starts the path;
-	// user info, query and fragment fail as part of the host.
-	authority, _, _ := strings.Cut(rest, "/")
-	return trust.ValidHost(authority) || trust.ValidHostPort(authority)
-}
-
 // PackageURL resolves the URL of a package as a catalog carries it: an https
 // address as it stands, or a path relative to the catalog (store.ValidPath).
 // ok is false for anything else, so a caller never builds an address out of
@@ -501,7 +474,7 @@ func PackageURL(base, u string) (string, bool) {
 		return "", false
 	}
 	if strings.HasPrefix(u, "https://") {
-		if !downloadURL(u) {
+		if !store.ValidDownloadURL(u) {
 			return "", false
 		}
 		return u, true
@@ -510,7 +483,7 @@ func PackageURL(base, u string) (string, bool) {
 		return "", false
 	}
 	full := base + "/" + u
-	if !downloadURL(full) {
+	if !store.ValidDownloadURL(full) {
 		return "", false
 	}
 	return full, true

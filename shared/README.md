@@ -102,10 +102,12 @@ Sie kommt als Vertragsänderung nach der Freigabe der Verträge und vor den Plä
     `storeUrl`), Pfadsegmente aus `A-Z a-z 0-9 . _ ~ -` (nicht `.` oder `..`, kein `/` am Ende),
     keine Abfrage;
   - Pakete, Release-Dateien und der Shop-Link eines Katalogs `https://<host>[:<port>]`, dazu
-    wahlweise Pfad und Abfrage aus druckbarem ASCII ohne `"` `'` `<` `>` `\` und `#` (die Regel
-    steht in `store/catalog.go` und ruft `trust.ValidHost` bzw. `trust.ValidHostPort`); eine
-    Abfrage bleibt hier erlaubt, weil Stores Download-Links signieren. Statt einer Adresse darf
-    dort ein Pfad neben dem Katalog stehen (`store.ValidPath`).
+    wahlweise Pfad und Abfrage aus druckbarem ASCII ohne `"` `'` `<` `>` `\` und `#`
+    (`store.ValidDownloadURL`, es ruft `trust.ValidHost` bzw. `trust.ValidHostPort`); eine
+    Abfrage bleibt hier erlaubt, weil Stores Download-Links signieren. Wer von einer solchen
+    Adresse lädt, prüft sie davor mit `store.ValidDownloadURL` ganz, Pfad und Abfrage
+    eingeschlossen, auch wenn ein geprüfter Katalog oder ein geprüftes Release sie trug. Statt
+    einer Adresse darf dort ein Pfad neben dem Katalog stehen (`store.ValidPath`).
 
   `<host>` ist überall derselbe (`trust.ValidHost`): ein DNS-Name in Kleinbuchstaben (Labels aus
   `a-z`, `0-9` und `-`, je 1 bis 63 Zeichen, ohne `-` am Anfang oder Ende, das letzte nicht nur
