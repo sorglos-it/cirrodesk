@@ -164,6 +164,12 @@ type Exec struct {
 	// command gets no open standard input in the container.
 	Stdin          io.Reader
 	Stdout, Stderr io.Writer
+	// Said takes what the engine writes about ITSELF on the stderr of the
+	// call, one sentence per line, so that Stderr holds what the command wrote
+	// and nothing else - point 78 of the book: 477 bytes of podman's warnings
+	// were counted as the app's. nil throws them away. Only sentences out of a
+	// closed list arrive here (podmanOwn), never a word of the command.
+	Said io.Writer
 	// Root asks for root inside the container for this call. It names that
 	// user out loud and changes nothing else: the container already runs as
 	// 0:0, and whether the capabilities are there was decided once, at Create.

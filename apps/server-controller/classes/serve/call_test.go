@@ -926,6 +926,61 @@ func TestStderrTextStaysOutOfTheLogUnlessItIsSwitchedOn(t *testing.T) {
 	}
 }
 
+// What the engine says about itself is not the app's stderr (point 78 of the
+// book): the bytes counted as the app's are what the app wrote, and the
+// engine's sentence reaches the journal once per text and process - a line per
+// call would be a line per channel.
+func TestWhatTheEngineSaysAboutItselfIsNotTheAppsStderr(t *testing.T) {
+	envHere(t)
+	forget := func() {
+		heard.Lock()
+		heard.texts = map[string]bool{}
+		heard.Unlock()
+	}
+	forget()
+	t.Cleanup(forget)
+	const (
+		app  = "der Dienst meldet sich\n"
+		said = "Alternatively, you can enable lingering with: `loginctl enable-linger 4711` (possibly as root)\n"
+	)
+	log := newCollector()
+	e := &stub{run: func(_ context.Context, ex runtime.Exec) (int, error) {
+		if ex.Said == nil {
+			t.Error("the engine was handed no place for what it says about itself")
+		} else {
+			ex.Said.Write([]byte(said))
+		}
+		ex.Stderr.Write([]byte(app))
+		return 0, nil
+	}}
+	for range 2 {
+		if cl := RunService(context.Background(), CallInput{
+			Engine: e, Container: "cd-app-test", Command: []string{"/x"},
+			Call: echoCall(`{}`), Log: log.logger(),
+		}); cl.Status != wire.StatusOK {
+			t.Fatalf("close = %+v, want status ok", cl)
+		}
+	}
+	got := log.text.String()
+	if strings.Count(got, "a service wrote to stderr") != 2 || strings.Count(got, " bytes="+strconv.Itoa(len(app))+"\n") != 2 {
+		t.Fatalf("log = %q, want two stderr lines of %d bytes each", got, len(app))
+	}
+	if strings.Count(got, "podman said about itself") != 1 || !strings.Contains(got, "enable-linger 4711") {
+		t.Fatalf("log = %q, want the engine's sentence once", got)
+	}
+	// The uid is the free part of podman's sentences, so a command that wrote
+	// them at the head of its stderr with ever another uid gets maxHeard lines
+	// into the journal and no more.
+	forget()
+	log = newCollector()
+	for i := range maxHeard + 1 {
+		logSaid(log.logger(), logKeys{}, strconv.Itoa(i))
+	}
+	if n := strings.Count(log.text.String(), "podman said about itself"); n != maxHeard {
+		t.Fatalf("%d lines for %d texts, want %d", n, maxHeard+1, maxHeard)
+	}
+}
+
 // panicReader is the input of a call whose reader has a programming error in
 // it. It gives one piece of input back first, so the feeding really starts and
 // the case does not measure a panic before the goroutine did anything.

@@ -432,6 +432,95 @@ func trimSaid(s string) string {
 	return "podman said: " + s
 }
 
+// podmanOwn is one line rootless podman writes about ITSELF at the head of the
+// stderr of every call whose user has no systemd user session (cgroup.go,
+// layer 3). Measured on 02.12.2026 with podman 5.4.2, the version of svc-1,
+// started as run starts it: these four lines, 498 bytes, come first on create,
+// start and exec alike, and on exec the lines of the command in the container
+// only after them. In UTC and with a uid of three digits the same lines are
+// 477 bytes, the number measured on svc-1 on 30.10.2026 (point 78) - that they
+// are these lines is reckoned from that number, not read on svc-1.
+//
+// A closed list of sentences and not "any line of podman's form", and that is
+// what makes taking them apart safe: a service written in Go with logrus
+// writes lines of exactly that form, and what a service writes may carry what
+// the user typed (serve, LogStderr). A line of that form with a sentence of
+// its own stays the command's. The price: a podman that words these
+// differently is not recognised, and its lines count as the command's, as all
+// of them did before.
+var podmanOwn = regexp.MustCompile(`^time="[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:Z|[+-][0-9]{2}:[0-9]{2})" level=warning msg="(` +
+	`The cgroupv2 manager is set to systemd but there is no systemd user session available|` +
+	`For using systemd, you may need to log in using a user session|` +
+	"Alternatively, you can enable lingering with: `loginctl enable-linger [0-9]{1,10}` \\(possibly as root\\)|" +
+	`Falling back to --cgroup-manager=cgroupfs)"$`)
+
+// maxOwn and maxOwnLine bound the head ownLines takes apart: podman writes
+// four lines there, none longer than 200 bytes, and a command repeating them
+// must not hold the head open for as long as it writes.
+const (
+	maxOwn     = 8
+	maxOwnLine = 512
+)
+
+// ownLines takes the stderr of one podman call apart: the lines of podmanOwn
+// at its head go to said, as their sentence alone - the time in front of it
+// changes at every call and tells a journal nothing - and the first other line
+// and everything after it go to rest. Only the head, because that is where
+// podman writes them, before the command in the container has started; a
+// known sentence further down came from the command. Either writer may be nil.
+type ownLines struct {
+	said, rest io.Writer
+	line       []byte // the head line that has not ended yet
+	n          int    // lines of podman's taken so far
+	done       bool   // the head is over
+}
+
+func (o *ownLines) Write(p []byte) (int, error) {
+	n := len(p)
+	for !o.done && len(p) > 0 {
+		i := bytes.IndexByte(p, '\n')
+		if i < 0 {
+			o.line = append(o.line, p...)
+			if len(o.line) > maxOwnLine {
+				return n, o.end()
+			}
+			return n, nil
+		}
+		o.line, p = append(o.line, p[:i+1]...), p[i+1:]
+		m := podmanOwn.FindSubmatch(o.line[:len(o.line)-1])
+		if m == nil || o.n == maxOwn {
+			if err := o.end(); err != nil {
+				return n, err
+			}
+			break
+		}
+		o.n++
+		if o.said != nil {
+			fmt.Fprintf(o.said, "%s\n", m[1])
+		}
+		o.line = o.line[:0]
+	}
+	if len(p) == 0 || o.rest == nil {
+		return n, nil
+	}
+	_, err := o.rest.Write(p)
+	return n, err
+}
+
+// end closes the head: the line it held back goes to rest, and so does all
+// that follows. Whoever ran the call calls it once more afterwards, for a head
+// line the stream ended in.
+func (o *ownLines) end() error {
+	o.done = true
+	line := o.line
+	o.line = nil
+	if len(line) == 0 || o.rest == nil {
+		return nil
+	}
+	_, err := o.rest.Write(line)
+	return err
+}
+
 // StopGrace is how long a container may take to go after SIGTERM before it is
 // killed - the deadline Stop hands podman.
 //
@@ -650,7 +739,20 @@ func (p *Podman) Exec(ctx context.Context, e Exec) (int, error) {
 		defer cg.Close()
 	}
 
-	code, err := p.run(ctx, u, cg, args, e.Stdin, e.Stdout, e.Stderr)
+	// What podman says about itself is taken off the head of the stderr before
+	// the command's own lines reach e.Stderr (ownLines). run has waited for the
+	// copying of stderr when it returns, so nothing writes into own any more
+	// when end hands over a head line the stream ended in.
+	var errOut io.Writer
+	var own *ownLines
+	if e.Stderr != nil || e.Said != nil {
+		own = &ownLines{said: e.Said, rest: e.Stderr}
+		errOut = own
+	}
+	code, err := p.run(ctx, u, cg, args, e.Stdin, e.Stdout, errOut)
+	if own != nil {
+		_ = own.end()
+	}
 	var ended *exec.ExitError
 	// Only a status the command really ended with becomes the answer. A process
 	// that a signal ended has no status at all - Go reports -1 for it, and -1 is

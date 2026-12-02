@@ -48,6 +48,7 @@ func fakePodman(t *testing.T) *fake {
 		"env > " + q("env") + "\n" +
 		"printf 'uid=%s gid=%s\\n' \"$(id -u)\" \"$(id -g)\" > " + q("id") + "\n" +
 		"cat > " + q("stdin") + "\n" +
+		"if [ -f " + q("warn") + " ]; then cat " + q("warn") + " >&2; fi\n" +
 		"printf 'podman said something\\n' >&2\n" +
 		"if [ -f " + q("out") + " ]; then cat " + q("out") + "; fi\n" +
 		"if [ -f " + q("sleep") + " ]; then sleep 30; fi\n" +
@@ -131,6 +132,15 @@ func (f *fake) gotOnStdin(t *testing.T) string {
 func (f *fake) prints(t *testing.T, s string) {
 	t.Helper()
 	if err := os.WriteFile(filepath.Join(f.dir, "out"), []byte(s), 0o644); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// warns makes the next calls write s on their standard error before anything
+// else, where rootless podman writes its warnings.
+func (f *fake) warns(t *testing.T, s string) {
+	t.Helper()
+	if err := os.WriteFile(filepath.Join(f.dir, "warn"), []byte(s), 0o644); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -1271,5 +1281,131 @@ func TestExecRefusesACallWithoutACommand(t *testing.T) {
 		if f.ran() {
 			t.Fatalf("podman was started anyway: %q", f.args(t))
 		}
+	}
+}
+
+// podmanSays is what rootless podman 5.4.2 wrote at the head of the stderr of
+// podman exec on 02.12.2026, byte for byte: Debian 13, uid 1000, started with
+// the four variables of run and no systemd user bus. The two lines of the
+// command in the container came after it.
+const podmanSays = `time="2026-12-02T15:03:06+01:00" level=warning msg="The cgroupv2 manager is set to systemd but there is no systemd user session available"
+time="2026-12-02T15:03:06+01:00" level=warning msg="For using systemd, you may need to log in using a user session"
+time="2026-12-02T15:03:06+01:00" level=warning msg="Alternatively, you can enable lingering with: ` + "`loginctl enable-linger 1000`" + ` (possibly as root)"
+time="2026-12-02T15:03:06+01:00" level=warning msg="Falling back to --cgroup-manager=cgroupfs"
+`
+
+// podmanSentences is what of podmanSays reaches Exec.Said, written out by
+// hand and not cut out of podmanSays: a case that derived it the way the code
+// does would agree with any code.
+const podmanSentences = "The cgroupv2 manager is set to systemd but there is no systemd user session available\n" +
+	"For using systemd, you may need to log in using a user session\n" +
+	"Alternatively, you can enable lingering with: `loginctl enable-linger 1000` (possibly as root)\n" +
+	"Falling back to --cgroup-manager=cgroupfs\n"
+
+// The head of podman's stderr goes to Said, the command's lines to Stderr -
+// however the stream is cut into writes, and in both forms of the time.
+func TestPodmansOwnLinesAreTakenOffTheHead(t *testing.T) {
+	if len(podmanSays) != 498 {
+		t.Fatalf("podmanSays is %d bytes, the measurement was 498", len(podmanSays))
+	}
+	// The 477 bytes of point 78: the same four lines in UTC and with a uid of
+	// three digits. Reckoned here, so the sentence in podman.go stands on a
+	// number and not on a guess.
+	utc := strings.ReplaceAll(strings.ReplaceAll(podmanSays, "+01:00", "Z"), "1000`", "997`")
+	if len(utc) != 477 {
+		t.Fatalf("in UTC with uid 997 the lines are %d bytes, point 78 counted 477", len(utc))
+	}
+	const command = "probe-stderr-1\nprobe-stderr-2\n"
+	for _, c := range []struct{ head, said string }{
+		{podmanSays, podmanSentences},
+		{utc, strings.ReplaceAll(podmanSentences, "1000`", "997`")},
+	} {
+		for _, size := range []int{1, 7, 1 << 20} {
+			var said, rest bytes.Buffer
+			o := &ownLines{said: &said, rest: &rest}
+			in := c.head + command
+			for i := 0; i < len(in); i += size {
+				if _, err := o.Write([]byte(in[i:min(i+size, len(in))])); err != nil {
+					t.Fatal(err)
+				}
+			}
+			if err := o.end(); err != nil {
+				t.Fatal(err)
+			}
+			if rest.String() != command {
+				t.Fatalf("writes of %d: the command's stderr is %q, want %q", size, rest.String(), command)
+			}
+			if said.String() != c.said {
+				t.Fatalf("writes of %d: Said is %q, want %q", size, said.String(), c.said)
+			}
+		}
+	}
+}
+
+// And everything else stays the command's. This is the half that is about the
+// user: a line in podman's form is what a service with logrus writes, and what
+// a service writes may carry what the user typed - it must not reach the
+// journal by the way that podman's own sentences take.
+func TestALineInPodmansFormStaysTheCommandsUnlessItIsPodmans(t *testing.T) {
+	const last = `time="2026-12-02T15:03:06+01:00" level=warning msg="Falling back to --cgroup-manager=cgroupfs"`
+	for name, in := range map[string]string{
+		"a sentence of its own":                         `time="2026-12-02T15:03:06+01:00" level=warning msg="CD_PARAMS wort geheim"` + "\n",
+		"podman's sentence and more":                    strings.Replace(last, `cgroupfs"`, `cgroupfs CD_PARAMS wort geheim"`, 1) + "\n",
+		"a time that is no time":                        `time="geheim" level=warning msg="Falling back to --cgroup-manager=cgroupfs"` + "\n",
+		"another level":                                 strings.Replace(last, "level=warning", "level=info", 1) + "\n",
+		"podman's sentence after a line of the command": "probe\n" + last + "\n",
+		"podman's sentence without the end of its line": last,
+	} {
+		var said, rest bytes.Buffer
+		o := &ownLines{said: &said, rest: &rest}
+		if _, err := o.Write([]byte(in)); err != nil {
+			t.Fatal(err)
+		}
+		if err := o.end(); err != nil {
+			t.Fatal(err)
+		}
+		if said.Len() != 0 || rest.String() != in {
+			t.Errorf("%s: Said %q, stderr %q, want all of it on stderr", name, said.String(), rest.String())
+		}
+	}
+	// Both bounds end the head while the call still runs, not when it is over:
+	// podman's own sentence over and over after maxOwn lines, and a line
+	// without an end after maxOwnLine bytes.
+	long := strings.Repeat("x", maxOwnLine+1)
+	for _, c := range []struct {
+		in, rest string
+		said     int
+	}{
+		{strings.Repeat(last+"\n", maxOwn+1), last + "\n", maxOwn},
+		{long, long, 0},
+	} {
+		var said, rest bytes.Buffer
+		o := &ownLines{said: &said, rest: &rest}
+		if _, err := o.Write([]byte(c.in)); err != nil {
+			t.Fatal(err)
+		}
+		if got := strings.Count(said.String(), "\n"); got != c.said || rest.String() != c.rest {
+			t.Errorf("%d lines taken and stderr %q before the end, want %d and %q", got, rest.String(), c.said, c.rest)
+		}
+	}
+}
+
+// The same through podman: what the call wrote at the head of its stderr in
+// podman's own words reaches Said, and Stderr gets the rest.
+func TestExecKeepsWhatPodmanSaysAboutItselfOffTheStderrOfTheCommand(t *testing.T) {
+	f := fakePodman(t)
+	name := anApp(t).name
+	f.warns(t, podmanSays)
+	var errOut, said bytes.Buffer
+	if _, err := NewPodman(f.bin).Exec(context.Background(), Exec{
+		Name: name, Command: []string{"/usr/bin/greet"}, Stderr: &errOut, Said: &said,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if errOut.String() != "podman said something\n" {
+		t.Fatalf("stderr = %q, want only what the command wrote", errOut.String())
+	}
+	if said.String() != podmanSentences {
+		t.Fatalf("Said = %q, want %q", said.String(), podmanSentences)
 	}
 }
