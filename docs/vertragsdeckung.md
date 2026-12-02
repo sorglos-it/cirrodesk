@@ -244,6 +244,15 @@ entfernt von allem, was je gelaufen ist.
 die aus der Liste kommt. Der Schutz davor ist `trust.go:578`. Fällt der, schreibt `session` über
 das Feld hinaus. Dass die beiden Zeilen zusammengehören, steht in keinem Fall.
 
+**Nachtrag 02.12.2026:** Seit dem 18.10.2026 hat jede der sechs Grenzen einen Fall
+(`TestTheSizeCapsOfAListAreValidated` in `shared/trust/trust_test.go`, dazu
+`TestTheBudgetAndTheCapsAgree` in `shared/trust/budget_test.go`). Und `session` hat eine eigene
+Grenze vor dem Feld (`session.go:481`, `n <= trust.MaxKeysPerUser`), die auch hält, wenn niemand
+die Liste geprüft hat: `TestChallengeHoldsAListNobodyValidated` (`shared/session/session_test.go`)
+gibt `Challenge` eine ungeprüfte Liste mit einem Passkey zu viel. Ohne diese Grenze schreibt Go nicht
+über das Feld hinaus, sondern bricht ab: Der Fall scheitert dann mit „index out of range [17] with
+length 17“ (gemessen gegen einen Mutanten).
+
 ### 2. `enc.MaxDepth` — die Verschachtelungsgrenze des gehärteten Lesers
 
 `enc` steht vor **jeder** Nachricht und **jeder** Konfiguration. `MaxDepth = 32` begrenzt die
