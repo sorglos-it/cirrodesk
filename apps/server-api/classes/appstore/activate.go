@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"slices"
 
@@ -190,7 +191,18 @@ type UninstallRequest struct {
 //
 // The error is only ever this installation's own failure, and then the code
 // says so as well; a refusal carries the code alone.
-func (st *Stores) Activate(ctx context.Context, rq ActivateRequest) (wire.Code, error) {
+//
+// Every refusal of this API's own leaves one journal line naming the step
+// (A1): the audit line says only that the node refused (coreapp.storeAnswer),
+// and an E_VERIFY from a wall here said nothing anywhere. A code from the
+// controller gets no line here; the controller journals its own reason.
+func (st *Stores) Activate(ctx context.Context, rq ActivateRequest) (code wire.Code, err error) {
+	at, far := stepParams, false
+	defer func() {
+		if code != "" && !far {
+			refused(rq, at, code)
+		}
+	}()
 	p := rq.Params
 	if st.Send == nil || p == nil {
 		return wire.CodeInternal, nil
@@ -198,10 +210,12 @@ func (st *Stores) Activate(ctx context.Context, rq ActivateRequest) (wire.Code, 
 	if p.Validate() != nil || !wire.ValidName(rq.Node) {
 		return wire.CodeVerify, nil
 	}
+	at = stepNode
 	hello, online := st.Send.Node(rq.Node)
 	if !online {
 		return wire.CodeUnreachable, nil
 	}
+	at = stepVersion
 	row, err := st.S.DB.AppGet(ctx, p.App)
 	if err != nil && !errors.Is(err, dbapi.ErrNotFound) {
 		return wire.CodeInternal, err
@@ -209,6 +223,7 @@ func (st *Stores) Activate(ctx context.Context, rq ActivateRequest) (wire.Code, 
 	if err == nil && row.Version != "" && store.Newer(row.Version, p.Version) {
 		return wire.CodeForbidden, nil
 	}
+	at = stepPackage
 	pkg, code, err := st.fetchPackage(ctx, rq)
 	if code != "" || err != nil {
 		return code, err
@@ -217,15 +232,18 @@ func (st *Stores) Activate(ctx context.Context, rq ActivateRequest) (wire.Code, 
 	// A package with services may only go to a server that runs containers.
 	// The controller refuses it too; this is the refusal that happens before
 	// the file travels.
+	at = stepServices
 	if len(pkg.m.Services) > 0 && !slices.Contains(hello.Roles, tunnel.RoleServices) {
 		return wire.CodeForbidden, nil
 	}
 	// Equal as a set, not "enough": an admin who allowed more than the app
 	// asks for has approved something other than what was in front of them
 	// (core.ActivateParams).
+	at = stepGrants
 	if !store.Granted(pkg.m.Needs, p.Grants) || !store.Granted(p.Grants, pkg.m.Needs) {
 		return wire.CodeForbidden, nil
 	}
+	at = stepTransfer
 	head, err := st.buildTransfer(ctx, p, pkg.size)
 	if err != nil {
 		return CodeFor(err), nil
@@ -240,9 +258,36 @@ func (st *Stores) Activate(ctx context.Context, rq ActivateRequest) (wire.Code, 
 	}
 	if _, code := st.Send.Transfer(ctx, rq.Node, core.ActActivate, params, head, file,
 		rq.Task, rq.Client, rq.Proof, rq.Confirm); code != "" {
+		far = true
 		return code, nil
 	}
+	at = stepRows
 	return st.keepActivation(ctx, rq, pkg, head)
+}
+
+// The steps of an activation as its journal line names them: a closed list,
+// so nothing a caller sent ever becomes a word of the line.
+const (
+	stepParams   = "params"   // the parameters and the node's name
+	stepNode     = "node"     // the tunnel to the node
+	stepVersion  = "version"  // over a newer installed version
+	stepPackage  = "package"  // download or upload, checksum, manifest, UI
+	stepServices = "services" // services on a node without the role
+	stepGrants   = "grants"   // grants against the manifest's needs
+	stepTransfer = "transfer" // the header for the controller
+	stepRows     = "rows"     // the rows after the app came up
+)
+
+// refused writes the journal line of an activation this API stopped itself.
+// App and node go in only past the parameters, which bound them to a valid ID
+// and name: before that they are a stranger's text of any length.
+func refused(rq ActivateRequest, at string, code wire.Code) {
+	app, node := "", ""
+	if at != stepParams {
+		app, node = rq.Params.App, rq.Node
+	}
+	slog.Warn("an activation was stopped by this API", "app", app, "node", node,
+		"step", at, "code", string(code))
 }
 
 // keepActivation writes down what now runs: the app row, then the ui-tar and
