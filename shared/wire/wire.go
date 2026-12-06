@@ -481,6 +481,11 @@ const (
 	// up, so the browser can send the person to setup instead of claiming
 	// the database is unreachable. It says nothing about any name.
 	CodeNotSetUp Code = "E_NOT_SET_UP"
+	// E_IDLE says a service ended itself because nothing came or went for
+	// its idle limit (service.ExitIdle). It is an error, but not a crash: an
+	// idle end that read as E_EXIT made every count of crashes count idle
+	// tabs too (P8, v1.3). Send it only to peers that have P10.
+	CodeIdle Code = "E_IDLE"
 )
 
 var messages = map[Code]string{
@@ -499,6 +504,7 @@ var messages = map[Code]string{
 	CodeLogin:       "Anmeldung fehlgeschlagen.",
 	CodeLocked:      "Zu viele Fehlversuche. Bitte später erneut versuchen.",
 	CodeNotSetUp:    "CirroDesk ist noch nicht eingerichtet.",
+	CodeIdle:        "Nach langer Untätigkeit beendet.",
 }
 
 // Message returns the German text shown to users, and "" for a code this

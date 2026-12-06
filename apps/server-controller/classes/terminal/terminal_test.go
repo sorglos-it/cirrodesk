@@ -996,6 +996,33 @@ func TestAnEndedTerminalSaysSoAndNotSomethingElse(t *testing.T) {
 	}
 }
 
+// TestAnIdleTerminalEndsAsIdleAndNotAsACrash holds the exit code (P8). An idle
+// end is service.ExitIdle, which the controller answers with E_IDLE; until P8
+// it was exitFail and read as E_EXIT, like a crash. A shell that ends with the
+// reserved number itself must not read as idle, so it becomes exitFail; every
+// other code of the shell comes back as it was.
+func TestAnIdleTerminalEndsAsIdleAndNotAsACrash(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		code int
+		err  error
+		want int
+	}{
+		{"idle", 0, errIdle, service.ExitIdle},
+		{"idle, wrapped", 0, errors.Join(errors.New("pump"), errIdle), service.ExitIdle},
+		{"the shell's own exit 123", service.ExitIdle, nil, exitFail},
+		{"the shell's exit 0", 0, nil, 0},
+		{"the shell's exit 122", service.ExitIdle - 1, nil, service.ExitIdle - 1},
+		{"the shell's exit 124", service.ExitIdle + 1, nil, service.ExitIdle + 1},
+		{"cut off", 0, errCut, exitFail},
+		{"programming error", 0, errBug, exitFail},
+	} {
+		if got := exitOf(c.code, c.err); got != c.want {
+			t.Errorf("%s: exit %d, want %d", c.name, got, c.want)
+		}
+	}
+}
+
 // TestShellEnvWritesNoHistory is the bolt of the history file. It is the one
 // place a typed secret can reach a DISK: the root filesystem of the app
 // container is read only (runtime/podman.go, "--read-only"), /data is the only

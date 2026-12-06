@@ -14,6 +14,7 @@
   "code.E_LOGIN": "Accesso non riuscito.",
   "code.E_LOCKED": "Troppi tentativi falliti. Riprova più tardi.",
   "code.E_NOT_SET_UP": "CirroDesk non è ancora configurato.",
+  "code.E_IDLE": "Terminato dopo un lungo periodo di inattività.",
   "code.unknown": "Terminato per un motivo che questa versione non conosce.",
   "world.noaction": "CirroDesk non conosce questa richiesta.",
   "world.wrongway": "Questa richiesta non si può fare così.",

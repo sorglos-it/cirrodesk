@@ -92,6 +92,20 @@ func TestResult(t *testing.T) {
 	if c := Result(-1, false, nil); c.Code != wire.CodeExit || c.ExitCode != nil || c.Validate() != nil {
 		t.Errorf("killed: %+v", c)
 	}
+	// The reserved code is an idle end and no crash; its neighbours stay
+	// ordinary exits, and a limit that ran out still wins over it.
+	if c := Result(ExitIdle, false, nil); c.Code != wire.CodeIdle || c.ExitCode != nil ||
+		c.Message != "Nach langer Untätigkeit beendet." || c.Validate() != nil {
+		t.Errorf("exit %d: %+v", ExitIdle, c)
+	}
+	for _, code := range []int{ExitIdle - 1, ExitIdle + 1} {
+		if c := Result(code, false, nil); c.Code != wire.CodeExit || c.ExitCode == nil || *c.ExitCode != code {
+			t.Errorf("exit %d: %+v", code, c)
+		}
+	}
+	if c := Result(ExitIdle, true, nil); c.Code != wire.CodeTimeout {
+		t.Errorf("exit %d after the time limit: %+v", ExitIdle, c)
+	}
 }
 
 // TestEchoService runs the reference service the way the controller does,
