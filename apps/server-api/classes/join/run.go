@@ -69,7 +69,7 @@ var ErrJoinNameWaits = errors.New("join: a request under this node ID already wa
 //
 //	Post "https://127.0.0.1:14780/tunnel/join?secret=d5En6nQB...": dial tcp ...
 //
-// and cd-api -join put that line into the journal word for word
+// and cd-api join put that line into the journal word for word
 // (main.go, joinRun). That is the address of the issuing API plus the
 // base64url of the SHA-256 of the one-time secret -- the value the API
 // spends. The second leak was quieter: a key that could not be written
@@ -142,7 +142,7 @@ type JoinConfig struct {
 	Client *http.Client
 }
 
-// Run is the side of the joining server, what cd-api -join does. In order:
+// Run is the side of the joining server, what cd-api join does. In order:
 // read the code, take this server's own keys out of what the caller read from
 // api.json, build
 // the tunnel.JoinRequest and sign it with tunnel.JoinMAC, POST it to
