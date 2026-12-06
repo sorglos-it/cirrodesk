@@ -244,6 +244,15 @@ entfernt von allem, was je gelaufen ist.
 die aus der Liste kommt. Der Schutz davor ist `trust.go:578`. Fällt der, schreibt `session` über
 das Feld hinaus. Dass die beiden Zeilen zusammengehören, steht in keinem Fall.
 
+**Nachtrag 02.12.2026:** Seit dem 18.10.2026 hat jede der sechs Grenzen einen Fall
+(`TestTheSizeCapsOfAListAreValidated` in `shared/trust/trust_test.go`, dazu
+`TestTheBudgetAndTheCapsAgree` in `shared/trust/budget_test.go`). Und `session` hat eine eigene
+Grenze vor dem Feld (`session.go:481`, `n <= trust.MaxKeysPerUser`), die auch hält, wenn niemand
+die Liste geprüft hat: `TestChallengeHoldsAListNobodyValidated` (`shared/session/session_test.go`)
+gibt `Challenge` eine ungeprüfte Liste mit einem Passkey zu viel. Ohne diese Grenze schreibt Go nicht
+über das Feld hinaus, sondern bricht ab: Der Fall scheitert dann mit „index out of range [17] with
+length 17“ (gemessen gegen einen Mutanten).
+
 ### 2. `enc.MaxDepth` — die Verschachtelungsgrenze des gehärteten Lesers
 
 `enc` steht vor **jeder** Nachricht und **jeder** Konfiguration. `MaxDepth = 32` begrenzt die
@@ -311,7 +320,7 @@ nichts, und jede Zeile, die der Schnitt anfasst, ist eine Zeile, die jemand nach
 
 | Posten | Zeile | Was diese Messung dazu sagt |
 |---|---|---|
-| **P6** — Kopplungscode gilt 24 Stunden | `:420`, Zahl bei `:424` | **Der Weg ist jetzt gefahren, die Zahl nicht.** `tunnel.PairLifetime` steht im echten Lauf — `apps/server-api/classes/controllers/pair.go`, Punkt 61 —, zusammen mit `PairCode` und `ParsePairCode`. Die Vorlage ist am 15.10. **am Code** nachgemessen; seit dem 17.10. ist derselbe Pfad **im Betrieb** gelaufen. Das 24-Stunden-Fenster selbst hat niemand ablaufen lassen. **Der Posten gilt unverändert** — aber er betrifft kein totes Stück mehr, sondern den Weg, über den jede Kopplung läuft. Das macht ihn dringender, nicht weniger. |
+| **P6** — Kopplungscode gilt 24 Stunden | `:420`, Zahl bei `:424` | **Der Weg ist jetzt gefahren, die Zahl nicht.** `tunnel.PairLifetime` steht im echten Lauf — `apps/server-api/classes/controllers/pair.go`, Punkt 61 —, zusammen mit `PairCode` und `ParsePairCode`. Die Vorlage ist am 15.10. **am Code** nachgemessen; seit dem 17.10. ist derselbe Pfad **im Betrieb** gelaufen. Das 24-Stunden-Fenster selbst hat niemand ablaufen lassen. **Der Posten gilt unverändert** — aber er betrifft kein totes Stück mehr, sondern den Weg, über den jede Kopplung läuft. Das macht ihn dringender, nicht weniger. **Nachtrag 02.12.2026:** entschieden ist eine Stunde (`docs/thomas-entscheidet.md`, Frage 18); gebaut als `PairLifetime = 3600`, gehalten von `TestAPairCodeIsGoodForOneHour`. |
 | **P5** — Referenzfeld in `dbapi.App` | `:364` | **`dbapi.App` ist gefahren** (`coreapp/desktop.go`, Punkt 59 — die Kacheln des Schreibtischs). Die fehlende Referenz steckt also in einem Typ, der im Betrieb benutzt wird, nicht in einem ungenutzten. `dbapi` ist zudem das einzige Paket mit **100 % Deckung und null eigenen Tests**. |
 | **P3** — Was eine `ngc-web`-Release-Datei ist | `:288`, `WebRoot` bei `:292` | **Gilt unverändert.** Punkt 56 hat beantwortet, was in der `.tar` **liegt**, aber `config.WebRoot` steht nach dieser Zählung weiter **nur in Fällen** (`server-controller/classes/update/install_test.go`), nicht in einem echten Lauf. Die Messung bestätigt die Behauptung der Vorlage bei `:292` wörtlich: in keiner weiteren `.go`-Datei von `shared/`. |
 | **P1** — Die Adressprüfung ist nicht ausgeführt | `:149` | **Gilt, und ist jetzt auch ohne Lauf.** `apps/server-api/classes/appstore/fetch.go` liegt abseits der Wege 56–61 — der Weg, auf dem die schwächere zweite Grammatik sitzt, ist am 16./17.10. **gar nicht gefahren**. Die Einschätzung der Vorlage („eine Naht ohne Riegel, kein offenes Tor") stützt sich auf `store.VerifyCatalog` davor — und **das** ist gefahren (`apps/cli/classes/check.go`, Punkt 56/57). Die Begründung trägt also. |

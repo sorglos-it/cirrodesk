@@ -4,7 +4,7 @@ import {
 
 // What the boot of the shell has to end in, on every engine there is.
 //
-// It lives in its own file because desktop.spec.js and calc.spec.js skip
+// It lives in its own file because desktop.spec.js and terminal.spec.js skip
 // themselves where the engine has no session keys, and a beforeEach skips the
 // whole file with them. This case is the one that must run exactly there: it
 // is what keeps that skip from being a hole. A blank page is never a legal
