@@ -177,13 +177,13 @@ func TestTheClusterRefusesAStrangeCAOrName(t *testing.T) {
 	for _, node := range cfg.Nodes {
 		one := cfg
 		one.Nodes = []string{node}
-		if err := ping(one); err != nil {
+		if err := ping(t, one); err != nil {
 			t.Fatalf("%s does not answer as configured, so nothing here would be measured: %v", node, err)
 		}
 		t.Run(node+" with a foreign CA", func(t *testing.T) {
 			strange := one
 			strange.CA = foreign
-			if err := ping(strange); err == nil {
+			if err := ping(t, strange); err == nil {
 				t.Fatalf("%s was reached with a CA that is not the installation's", node)
 			}
 		})
@@ -195,7 +195,7 @@ func TestTheClusterRefusesAStrangeCAOrName(t *testing.T) {
 			}
 			strange := one
 			strange.Nodes = []string{other}
-			if err := ping(strange); err == nil {
+			if err := ping(t, strange); err == nil {
 				t.Fatalf("%s was reached as %s: either the name is not checked, or the certificate "+
 					"carries %s as well and this case measures nothing - fix the certificate of the CI then",
 					node, other, other)
@@ -205,10 +205,14 @@ func TestTheClusterRefusesAStrangeCAOrName(t *testing.T) {
 }
 
 // ping opens a pool for cfg and asks it once, under a deadline of its own.
-func ping(cfg config.DB) error {
+// Only the answer of the ping counts as a refusal: a pool that cannot even be
+// opened is a broken configuration, and taking it for a refusal would let a
+// case pass without a single handshake.
+func ping(t *testing.T, cfg config.DB) error {
+	t.Helper()
 	db, err := mariadb.OpenDB(cfg)
 	if err != nil {
-		return err
+		t.Fatalf("the pool for %v cannot be opened, so no handshake was tried: %v", cfg.Nodes, err)
 	}
 	defer db.Close()
 	c, cancel := context.WithTimeout(ctx, 30*time.Second)
