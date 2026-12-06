@@ -208,8 +208,9 @@ func (m *Manager) Update(ctx context.Context, in AppUpdate) error {
 	// lies INSIDE the data directory - runtime.DataDirOf(app) is the home of
 	// that user (runtime.EnsureUser, --home-dir), and rootless podman is
 	// started with HOME set to it (runtime.Podman.run). So every update adds a
-	// set of image layers under config.AppDataDir/<app>, and
-	// runtime.DataSize(app) counts them as the data of the user. The image of
+	// set of image layers under config.AppDataDir/<app>. runtime.DataSize(app)
+	// no longer counts them since 06.12.2026: it counts runtime.DataSub, the
+	// folder the container sees, and the store lies beside it. The image of
 	// the version before is NOT removed either, for the reason activate.go
 	// names at the same place: nothing writes down the reference an image has
 	// (dbapi.App has no field for it), so there is no name to hand
