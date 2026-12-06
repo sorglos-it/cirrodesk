@@ -1,0 +1,28 @@
+# Cases of the "controller cases that need root" job that must NOT skip there.
+#
+# One case per line: "<package> <TestName>". The package is the end of the
+# import path, compared at a path boundary (tools/ci-count.sh, CD_MUST_RUN).
+# A case on this list that is skipped, fails or is missing from the stream
+# turns the job red; a case that is not on it may still skip, and its reason
+# is printed under its name in the log.
+#
+# Only a case that really runs on the GitHub runner belongs here. A case that
+# does not (it needs a podman the runner does not have, a file system with
+# fscrypt, a run as another user) stays off this list and says why in the log;
+# putting it here would make the job red for a reason that is not a finding.
+# The cases that may skip on purpose are the helper processes
+# (TestOpenHelperProcess, TestAskInAnotherProcess, TestPairInAnotherProcess),
+# the file system cases (TestEnsureData..., TestADirectoryWithAnotherKeysPolicyIsRefused),
+# TestWithoutRootNoContainerStartsForAnotherUser (it needs a user that is not
+# root) and TestRunSaysSoWhereThereIsNoPTY.
+#
+# New real-podman cases (the DropUser case, the noexec case of /data) are added
+# by the one who writes them, in the same pull request.
+
+# The escape from a container: no /etc/shadow of the host, no network.
+# Needs the busybox image, which the job loads by digest (linux.yml, "busybox").
+classes/serve TestAttackContainerEscape
+
+# The attack of 06.12.2026: an app writes the podman configuration of its own
+# user through /data. Needs root, useradd and rootless podman for a system user.
+classes/runtime TestAttackAppWritesThePodmanConfigurationOfItsUser
