@@ -853,6 +853,26 @@ test.describe("the real session", () => {
       expect(got.count).toBe(0);
     });
 
+  test("the code a service ended with reaches the app, E_IDLE among them", async ({ shell }) => {
+    // A terminal that went quiet for long ends with E_IDLE (service.ExitIdle):
+    // no crash, and the app must be able to tell it from a cut channel. A
+    // sentence cannot be branched on, so the code goes on as the third
+    // argument of onClose - from the controller's own end, through the real
+    // link and the real end-to-end channel.
+    await plantService(shell, [USER_NAME, PASSWORD]);
+    const got = await shell.evaluate(async () => {
+      const utf8 = (s) => new TextEncoder().encode(s);
+      const { h, link, node } = await window.__cdAppLink();
+      const s = await link.open("org.sorglos.terminal", "terminal", "idle", utf8('{"cols":80}'), { node });
+      const closed = await new Promise((ok) => {
+        s.onClose = (status, message, code) => ok({ status, code });
+      });
+      h.link.close();
+      return closed;
+    });
+    expect(got).toEqual({ status: "error", code: "E_IDLE" });
+  });
+
   test("an app's own service answers one question through call(), and the number is free again",
     async ({ shell }) => {
       await plantService(shell, [USER_NAME, PASSWORD]);
