@@ -308,6 +308,7 @@ export async function buildWorld() {
     listSigner,
     controller: { id: "ctl-1", noise: ctlNoise },
     results: results(),
+    desktopApps: desktopApps(),
   };
 }
 
@@ -334,4 +335,34 @@ function results() {
   put(core.APP_USERS, core.ACT_LIST, data["cd.users/list"]);
   put(core.APP_USERS, core.ACT_NODES, data["cd.users/nodes"]);
   return out;
+}
+
+// desktopApps is the second answer to cd.desktop/apps, the one the switch
+// `apps=desktop` of mock/api.js hands out: the same apps shell/fake-link.js
+// lists, so the desktop cases measure the same desktop on the real session
+// (A31). Two core apps, the Terminal on this world's controller, an app whose
+// controller does not answer, one whose licence ran out, and a name that
+// tries to be markup - a legal name by the contract, which the desktop has to
+// put on screen as text. "Geheim" is absent on purpose: the API lists only
+// what this user may use.
+//
+// Held against core.parseResult HERE, when the mock starts, so a broken list
+// stops the run at once and not in the middle of a case.
+function desktopApps() {
+  const app = (o) => ({ icon: "", entry: "", actions: [], state: "ok", core: false, node: "", ...o });
+  const list = [
+    app({ id: "cd.store", name: "App-Store", version: "1.0.0", width: 760, height: 520, core: true }),
+    app({ id: "cd.users", name: "Benutzer und Rechte", version: "1.0.0", width: 760, height: 520, core: true }),
+    app({ id: "org.sorglos.terminal", name: "Terminal", version: "1.0.0", entry: "index.html",
+      width: 600, height: 360, actions: ["shell"], node: "ctl-1" }),
+    app({ id: "de.example.fotos", name: "Fotos", version: "2.1.0", width: 640, height: 480,
+      state: "unreachable", node: "ctl-1" }),
+    app({ id: "de.example.buchhaltung", name: "Buchhaltung", version: "3.0.1", width: 640, height: 480,
+      state: "unlicensed", node: "ctl-1" }),
+    app({ id: "de.example.boese", name: "<img src=x onerror=alert(1)>Böse", version: "0.1.0",
+      width: 400, height: 300 }),
+  ];
+  const bytes = utf8(JSON.stringify(list));
+  core.parseResult(core.lookupByKey(core.APP_DESKTOP, core.ACT_APPS), bytes);
+  return bytes;
 }

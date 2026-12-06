@@ -835,7 +835,10 @@ class Conn {
       return;
     }
     if (await this.totp(ch, key)) return;
-    const body = this.world.results.get(key);
+    // `apps=desktop` (the test door) gave this session the desktop's list.
+    const body = key === `${core.APP_DESKTOP}/${core.SERVICE_API}/${core.ACT_APPS}` && this.state.apps === "desktop"
+      ? this.world.desktopApps
+      : this.world.results.get(key);
     if (body === undefined) { await ch.fail(wire.CODES.NOTFOUND); return; }
     await ch.data(body);
     // failAfterData: data first and then an error, so a receiver that kept
@@ -1029,6 +1032,23 @@ export async function startMockAPI({ world, port, phpPort }) {
   // follows no signature; after PR 164 it would. The cases below run no setup.
   let breakAt = "";
   const BREAKS = ["badsig", "badlist", "nochain", "ownlist"];
+  // WHICH WORLD THE NEXT LOGIN SEES (A31). `apps=desktop` hands the session of
+  // the NEXT login w.desktopApps for cd.desktop/apps - the apps
+  // shell/fake-link.js lists - and the switch is empty again as soon as a
+  // login took it, so it does not leak into the case after. Any other word,
+  // `apps=` too, empties it.
+  //
+  // "THE NEXT LOGIN" HOLDS ONLY BECAUSE playwright.config.js RUNS workers: 1.
+  // One mock answers the whole run; with two workers a case could set the
+  // switch and the OTHER worker's login could take it, and the cases would
+  // steal each other's world. Whoever parallelizes the suite has to move this
+  // onto something the case owns first.
+  let appsNext = "";
+  const APPS_WORDS = ["desktop"];
+  // A notice the door sends down a session (`notice=1`, the body is the
+  // notice): at most this many bytes each and this many per session.
+  const MAX_NOTICE_BODY = 1024;
+  const MAX_NOTICES = 32;
   // The key of this mock's own, for badsig and for ownlist. Built once and on
   // demand, so a run that never asks for it pays nothing. EXTRACTABLE, because
   // ownlist below has to put the public half INTO a list; that changes nothing
@@ -1165,6 +1185,7 @@ export async function startMockAPI({ world, port, phpPort }) {
     // world back and then logs in must get a WORKING login, or it measures
     // the leftover of the case before it.
     breakAt = "";
+    appsNext = "";
   }
 
   function startFresh(foreign) {
@@ -1335,6 +1356,36 @@ export async function startMockAPI({ world, port, phpPort }) {
     if (path === "/api/v1/mock") {
       const state = sessions.get(cookieToken(req));
       if (req.method === "POST") {
+        // A notice from the API, the way the API sends one: a control message
+        // `notify` down the link of THIS session, read by net/link.js against
+        // core.parseNotice like any other. It answers before the rest of the
+        // door, so it neither needs nor resets anything else the door keeps.
+        if (url.searchParams.get("notice") === "1") {
+          if (state?.conn == null || state.conn.dead) { sendError(res, wire.CODES.NOTFOUND); return; }
+          if (state.notices >= MAX_NOTICES) { sendError(res, wire.CODES.LIMIT); return; }
+          let body;
+          try {
+            body = await readBody(req, MAX_NOTICE_BODY);
+          } catch {
+            sendError(res, wire.CODES.TOOLARGE);
+            return;
+          }
+          try {
+            core.parseNotice(body);
+          } catch {
+            sendError(res, wire.CODES.PROTOCOL);
+            return;
+          }
+          state.notices++;
+          await state.conn.send({
+            type: wire.TYPE_DATA, channel: wire.CONTROL_CHANNEL,
+            payload: wire.encodeControl({ t: wire.CTL_NOTIFY, b: body }),
+          });
+          sendJSON(res, 200, utf8("{}"));
+          return;
+        }
+        const apps = url.searchParams.get("apps");
+        if (apps !== null) appsNext = APPS_WORDS.includes(apps) ? apps : "";
         // The lock needs no session: it is what the NEXT login runs into, and
         // there is no session before a login.
         const lock = url.searchParams.get("lock");
@@ -1665,7 +1716,9 @@ export async function startMockAPI({ world, port, phpPort }) {
     sessions.set(token, {
       clientDH, apiKeys: { privateKey: pair.privateKey, pub: apiDH },
       sawPlaintext: false, behaviour: null,
+      apps: appsNext, notices: 0, conn: null,
     });
+    appsNext = "";
     return { token, body: out };
   }
 
@@ -1723,6 +1776,8 @@ export async function startMockAPI({ world, port, phpPort }) {
 
   function startLink(socket, state) {
     const conn = new Conn(socket, w, state);
+    // The door's `notice` writes down the newest link of a session.
+    state.conn = conn;
     let handshakeDone = false;
     let pending = Promise.resolve();
     const reader = new WSReader((opcode, payload) => {

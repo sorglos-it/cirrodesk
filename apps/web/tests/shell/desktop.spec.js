@@ -1,4 +1,5 @@
-import { test, expect, signIn, expectDesktop, skipWithoutLogin } from "../fixtures/page.js";
+import { test, expect, signIn, expectDesktop, skipWithoutLogin, desktopWorld, sendNotice }
+  from "../fixtures/page.js";
 
 // The desktop: windows, taskbar, start menu, light and dark.
 //
@@ -8,13 +9,31 @@ import { test, expect, signIn, expectDesktop, skipWithoutLogin } from "../fixtur
 // waiting for, and nothing else here changed - the apps still come from the
 // stand-in in shell/fake-link.js, because the desktop's own data path is this
 // task's and the next ones', not the login's.
-test.beforeEach(async ({ shell }) => {
+// STILL ON THE STAND-IN, by name (A31). The rest of this file runs on the real
+// session. These need what the mock cannot answer yet: a signed interface for
+// the Terminal's window (step 5 - without it the frame's own refusal is a
+// second alert in the window), and the Store's catalog (step 7).
+const STAND_IN = new Set([
+  "tighter and airier change the font and the padding, and are kept",
+  "an app's message covers its own window and nothing else",
+  "a minimized window comes back up for a message of its own",
+  "a message that tries to be markup is text in the window too",
+]);
+
+test.beforeEach(async ({ shell }, info) => {
   // shell/main.js needs Ed25519 and X25519 before it builds anything, and the
   // WebKit Playwright brings has neither. There is no desktop to test there,
   // and faking the two keys would test a shell nobody runs. What WebKit does
   // instead is asserted by shell/boot.spec.js, which runs everywhere.
   await skipWithoutLogin(shell);
-  await signIn(shell);
+  // The real session (A31): the mock answers this login with the desktop's
+  // app list, and notices arrive the way the API sends them.
+  if (STAND_IN.has(info.title)) {
+    await signIn(shell);
+  } else {
+    await desktopWorld(shell);
+    await signIn(shell, { standIn: false });
+  }
   await expectDesktop(shell);
 });
 
@@ -192,7 +211,7 @@ test("a name from outside is never HTML", async ({ shell }) => {
 });
 
 test("a notice from the API is shown as text", async ({ shell }) => {
-  await shell.evaluate(() => window.__cdSendNotice("warn", "Update für cd-web bereit."));
+  expect(await sendNotice(shell, "warn", "Update für cd-web bereit.")).toEqual({ ok: true, code: "" });
   await expect(shell.getByRole("status")).toHaveText("Update für cd-web bereit.");
 });
 
@@ -258,7 +277,7 @@ test("a message that belongs to no app stays in the strip", async ({ shell }) =>
   await shell.getByRole("menuitem", { name: "Terminal", exact: true }).click();
   const term = shell.locator(".win");
   await expect(term).toBeVisible();
-  await shell.evaluate(() => window.__cdSendNotice("warn", "Update für cd-web bereit."));
+  expect(await sendNotice(shell, "warn", "Update für cd-web bereit.")).toEqual({ ok: true, code: "" });
   await expect(shell.getByRole("status")).toHaveText("Update für cd-web bereit.");
   await expect(term.locator(".winback")).toHaveCount(0);
 });
@@ -267,10 +286,22 @@ test("a message for an app with no window open stays in the strip", async ({ she
   // An app that is named but has no window is not a window to write into.
   // There would be nothing to show the message on, and dropping it would be
   // losing it.
-  await shell.evaluate(() => window.__cdSendNotice(
-    "error", "Das hat der Rechner nicht angenommen.", "org.sorglos.terminal"));
+  expect(await sendNotice(shell, "error", "Das hat der Rechner nicht angenommen.", "org.sorglos.terminal"))
+    .toEqual({ ok: true, code: "" });
   await expect(shell.getByRole("status")).toHaveText("Das hat der Rechner nicht angenommen.");
   await expect(shell.locator(".winback")).toHaveCount(0);
+});
+
+// The test door of the mock has a bound of its own: 32 notices down one
+// session, and the 33rd is refused with E_LIMIT. A door without a bound is a
+// door a runaway case can flood the shell through.
+test("the mock sends at most 32 notices down one session", async ({ shell }) => {
+  for (let i = 1; i <= 32; i++) {
+    expect(await sendNotice(shell, "info", `Hinweis ${i}`)).toEqual({ ok: true, code: "" });
+  }
+  await expect(shell.getByRole("status")).toHaveText("Hinweis 32");
+  expect(await sendNotice(shell, "info", "Hinweis 33")).toEqual({ ok: false, code: "E_LIMIT" });
+  await expect(shell.getByRole("status")).toHaveText("Hinweis 32");
 });
 
 test("a minimized window comes back up for a message of its own", async ({ shell }) => {
