@@ -115,7 +115,6 @@ git cat-file -e "$ref:apps/web/VERSION" 2>/dev/null || die "$ref carries no apps
 # Z:\GitHub\claude-md\version.md). The contract learned it on 17.10.2026; a
 # gate that still asked for three would refuse exactly the numbers this
 # repository hands out. A FIFTH place stays refused.
-version=$(git cat-file blob "$ref:apps/web/VERSION" | tr -d ' \t\r\n')
 check_part() {
 	case $1 in
 	0) return 0 ;;
@@ -125,39 +124,64 @@ check_part() {
 	esac
 	return 1
 }
+# badversion <file> <value>
 badversion() {
-	die "VERSION is \"$version\", which store.ValidVersion rejects (three numbers, or four, each 0 or up to six digits without a leading zero). verify.sh would not catch it and the user would."
+	die "$1 is \"$2\", which store.ValidVersion rejects (three numbers, or four, each 0 or up to six digits without a leading zero). verify.sh would not catch it and the user would."
 }
-case $version in
-*[!0-9.]* | *..* | .* | *.) badversion ;;
-esac
-major=${version%%.*}
-rest=${version#*.}
-case $rest in
-*.*) ;;
-*) badversion ;;
-esac
-minor=${rest%%.*}
-patch=${rest#*.}
-# The fourth place, if there is one. build is cut off FIRST, because the line
-# after it overwrites patch.
-#
-# A FIFTH place needs no rule of its own: "0.12.0.3.4" leaves "3.4" in build,
-# and check_part takes digits only, so it is refused there. Measured, because
-# it was written with a second rule first and that rule turned out to be dead:
-# with the rule removed the script still said no, at check_part, with the same
-# sentence. One gate, not two.
-build=
-case $patch in
-*.*)
-	build=${patch#*.}
-	patch=${patch%%.*}
-	;;
-esac
-check_part "$major" && check_part "$minor" && check_part "$patch" || badversion
-if [ -n "$build" ]; then
-	check_part "$build" || badversion
-fi
+# gate <file> <value> dies unless value passes store.ValidVersion. One gate for
+# the release number and for the program numbers beside it.
+gate() {
+	case $2 in
+	*[!0-9.]* | *..* | .* | *.) badversion "$1" "$2" ;;
+	esac
+	g_major=${2%%.*}
+	g_rest=${2#*.}
+	case $g_rest in
+	*.*) ;;
+	*) badversion "$1" "$2" ;;
+	esac
+	g_minor=${g_rest%%.*}
+	g_patch=${g_rest#*.}
+	# The fourth place, if there is one. g_build is cut off FIRST, because the
+	# line after it overwrites g_patch.
+	#
+	# A FIFTH place needs no rule of its own: "0.12.0.3.4" leaves "3.4" in
+	# g_build, and check_part takes digits only, so it is refused there.
+	# Measured, because it was written with a second rule first and that rule
+	# turned out to be dead: with the rule removed the script still said no, at
+	# check_part, with the same sentence. One gate, not two.
+	g_build=
+	case $g_patch in
+	*.*)
+		g_build=${g_patch#*.}
+		g_patch=${g_patch%%.*}
+		;;
+	esac
+	check_part "$g_major" && check_part "$g_minor" && check_part "$g_patch" || badversion "$1" "$2"
+	if [ -n "$g_build" ]; then
+		check_part "$g_build" || badversion "$1" "$2"
+	fi
+}
+# program <dir> is the VERSION of apps/<dir> at the ref, through the gate.
+program() {
+	git cat-file -e "$ref:apps/$1/VERSION" 2>/dev/null || die "$ref carries no apps/$1/VERSION"
+	p_version=$(git cat-file blob "$ref:apps/$1/VERSION" | tr -d ' \t\r\n')
+	gate "apps/$1/VERSION" "$p_version"
+	printf '%s' "$p_version"
+}
+version=$(git cat-file blob "$ref:apps/web/VERSION" | tr -d ' \t\r\n')
+gate VERSION "$version"
+
+# THE PROGRAM NUMBERS (question 31 of docs/thomas-entscheidet.md): a release
+# names the number of each of its five programs beside its own, each out of the
+# VERSION of its part at the same ref. Here the release number is the web's, as
+# it always was for a release of this part alone. program runs in a subshell,
+# so its die ends only that; "|| exit 1" ends this script with it.
+prog_web=$version
+prog_api=$(program server-api) || exit 1
+prog_store=$(program cli) || exit 1
+prog_db=$(program server-db) || exit 1
+prog_controller=$(program server-controller) || exit 1
 
 out=${3:-dist/release/$version}
 mkdir -p -- "$out" || die "cannot create $out"
@@ -270,8 +294,8 @@ got=$(sha256sum -- "$work/cd-web-all.tar" | cut -d' ' -f1)
 
 # store.Release, and only the members the contract names: no "notes", because an
 # empty member must be absent entirely (strict JSON, shared/README.md).
-printf '{"seq":%s,"issued":%s,"version":"%s","files":[{"part":"cd-web","arch":"all","url":"cd-web-all.tar","size":%s,"sha256":"%s"}]}' \
-	"$seq" "$stamp" "$version" "$size" "$sha" >"$work/release.payload.json"
+printf '{"seq":%s,"issued":%s,"version":"%s","programs":{"cd-web":"%s","cd-api":"%s","cd-store":"%s","cd-db":"%s","cd-controller":"%s"},"files":[{"part":"cd-web","arch":"all","url":"cd-web-all.tar","size":%s,"sha256":"%s"}]}' \
+	"$seq" "$stamp" "$version" "$prog_web" "$prog_api" "$prog_store" "$prog_db" "$prog_controller" "$size" "$sha" >"$work/release.payload.json"
 
 cp -f -- "$work/cd-web-all.tar" "$out/cd-web-all.tar"
 cp -f -- "$work/release.payload.json" "$out/release.payload.json"

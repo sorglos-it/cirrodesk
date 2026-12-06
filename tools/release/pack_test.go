@@ -134,6 +134,13 @@ func webFixture(t *testing.T, change func(files map[string]string)) string {
 	t.Helper()
 	files := map[string]string{
 		"VERSION": "1.2.3\n",
+		// The four programs beside the web (question 31): their VERSION files
+		// lie in the sibling parts, so the keys climb out of apps/web. They
+		// are not in the archive, which takes apps/web alone.
+		"../server-api/VERSION":        "0.2.0\n",
+		"../cli/VERSION":               "0.2.0\n",
+		"../server-db/VERSION":         "0.1.0\n",
+		"../server-controller/VERSION": "1.0.0\n",
 		"public/index.php": "<?php\n" +
 			"require_once __DIR__ . '/../classes/Config.php';\n" +
 			"require_once __DIR__ . '/../classes/Page.php';\n" +
@@ -602,6 +609,31 @@ func TestPackRefusesAVersionStoreWouldReject(t *testing.T) {
 	}
 }
 
+// TestPackRefusesAProgramNumberStoreWouldReject: the four program numbers
+// beside the web go through the same gate as the release number, and a part
+// without a VERSION stops the pack instead of leaving its number empty.
+func TestPackRefusesAProgramNumberStoreWouldReject(t *testing.T) {
+	t.Parallel()
+	needTools(t)
+	for _, part := range []string{"server-api", "cli", "server-db", "server-controller"} {
+		key := "../" + part + "/VERSION"
+		t.Run("refuses 01.0.0 in "+part, func(t *testing.T) {
+			t.Parallel()
+			repo := webFixture(t, func(f map[string]string) { f[key] = "01.0.0\n" })
+			if _, log, err := pack(t, repo, "main", "3"); err == nil {
+				t.Errorf("pack-release.sh accepted 01.0.0 in apps/%s/VERSION\n%s", part, log)
+			}
+		})
+		t.Run("refuses no VERSION in "+part, func(t *testing.T) {
+			t.Parallel()
+			repo := webFixture(t, func(f map[string]string) { delete(f, key) })
+			if _, log, err := pack(t, repo, "main", "3"); err == nil {
+				t.Errorf("pack-release.sh packed without apps/%s/VERSION\n%s", part, log)
+			}
+		})
+	}
+}
+
 // TestArchiveWritesTheModeOfTheContract. Until S7 this case was
 // TestArchiveKeepsTheExecutableBit and held that git archive carried a 100755
 // entry over as -rwx. Since S7 the web archive is a UI tar, and store.WalkUI
@@ -685,6 +717,11 @@ func TestPayloadPassesVerifyRelease(t *testing.T) {
 	}
 	if rel.Seq != 3 || rel.Version != "1.2.3" || len(rel.Files) != 1 {
 		t.Fatalf("payload wrong: seq=%d version=%q files=%d", rel.Seq, rel.Version, len(rel.Files))
+	}
+	// Each program number comes from the VERSION of its own part, and none
+	// is the release number copied over (question 31).
+	if want := (store.Programs{Web: "1.2.3", API: "0.2.0", Store: "0.2.0", DB: "0.1.0", Controller: "1.0.0"}); rel.Programs != want {
+		t.Errorf("programs are %+v, want %+v", rel.Programs, want)
 	}
 	// issued is the commit date and not the clock, because it is inside the
 	// payload and the payload has to be reproducible too.
