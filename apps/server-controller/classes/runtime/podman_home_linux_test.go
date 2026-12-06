@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	goruntime "runtime"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -97,7 +98,10 @@ func TestAttackAppWritesThePodmanConfigurationOfItsUser(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	app := "org.cd.test-podman-home"
+	// An app of this run alone: the user, its store and its container are named
+	// after the app, and two runs at once on one machine sharing them failed -
+	// measured in one WSL, the cleanup of one dropped the user under the other.
+	app := "org.cd.test-podman-home" + strconv.Itoa(os.Getpid())
 	name := UserName(app)
 	u, err := EnsureUser(ctx, app)
 	if err != nil {
@@ -136,8 +140,9 @@ func TestAttackAppWritesThePodmanConfigurationOfItsUser(t *testing.T) {
 	}
 
 	// cd-hold has to lie under config.BinDir (createArgs), so the helper is
-	// put there under a name of this case alone.
-	hold := filepath.Join(config.BinDir, "cd-test-hold-"+filepath.Base(top))
+	// put there under a name of this run alone: the parent of t.TempDir comes
+	// out of os.MkdirTemp, its own base is a counter ("001") in every run.
+	hold := filepath.Join(config.BinDir, "cd-test-hold-"+filepath.Base(filepath.Dir(top)))
 	if _, err := os.Stat(config.BinDir); os.IsNotExist(err) {
 		if err := os.MkdirAll(config.BinDir, 0o755); err != nil {
 			t.Skipf("NOT MEASURED: %s: %v", config.BinDir, err)
@@ -164,13 +169,17 @@ func TestAttackAppWritesThePodmanConfigurationOfItsUser(t *testing.T) {
 	_ = os.Remove(tarPath)
 
 	c := Container{Name: name, Image: image, UID: u.UID, GID: u.GID, DataDir: home, Hold: hold}
+	// Fatal and not a skip: the import above has proved that podman works here
+	// for this user, so a create or start that fails is this change broken
+	// (the data folder, its check in Create, the --volume) - and a skip would
+	// pass the count in CI grey instead of red.
 	up := func(step string) {
 		t.Helper()
 		if err := p.Create(ctx, c); err != nil {
-			t.Skipf("NOT MEASURED: %s: create: %v", step, err)
+			t.Fatalf("%s: create: %v", step, err)
 		}
 		if err := p.Start(ctx, name, Limits{}); err != nil {
-			t.Skipf("NOT MEASURED: %s: start: %v", step, err)
+			t.Fatalf("%s: start: %v", step, err)
 		}
 	}
 	down := func() {

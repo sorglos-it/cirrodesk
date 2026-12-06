@@ -277,8 +277,8 @@ func UserName(app string) string {
 	return "cd-" + b.String() + "-" + id
 }
 
-// DataDirOf is the data directory of the app: the home of its user and what the
-// engine mounts as /data.
+// DataDirOf is the data directory of the app: the home of its user. The engine
+// mounts only DataSub inside it as /data, never the home itself (data.go).
 func DataDirOf(app string) string { return paths.appData + "/" + app }
 
 // EnsureUser makes sure the system user of app is there and answers with it.
