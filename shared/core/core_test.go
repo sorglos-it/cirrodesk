@@ -1202,7 +1202,8 @@ func examples(t testing.TB) map[string]any {
 		"cd.users/pair-code":    PairCodeResult{Code: pair.String(), Expires: 1790086400},
 		"cd.users/join-code":    PairCodeResult{Code: join.String(), Expires: 1790086400},
 		"cd.users/nodes": []NodeInfo{{Node: "ctl-1", Kind: string(trust.NodeController), Online: true, Roles: []string{tunnel.RoleServices}, Version: "1.0.0", Arch: "amd64"},
-			{Node: "api-2", Kind: string(trust.NodeAPI), Since: 1790000000}},
+			{Node: "api-2", Kind: string(trust.NodeAPI), Since: 1790000000},
+			{Node: "db-1.cd.test:3306", Kind: PartDB, Online: true}},
 		"cd.users/pending": []Pending{{Name: "dienste", Key: bytes.Repeat([]byte{0xC1}, 32), Since: 1790000000}},
 		"cd.users/pending-api": []PendingAPI{{Node: "api-2", Noise: apiDH.Public, Sign: enc.Bytes(apiSign.Public().(ed25519.PublicKey)),
 			TLS: apiPin, URL: "wss://api-2.test:7443/tunnel", Since: 1790000000}},
@@ -1257,7 +1258,7 @@ func TestExamples(t *testing.T) {
 	}
 	// The rows are hints, but they name real nodes and real roles.
 	for _, n := range examples["cd.users/nodes"].([]NodeInfo) {
-		if !wire.ValidName(n.Node) {
+		if !validNodeRow(n) {
 			t.Errorf("node row %q", n.Node)
 		}
 		switch n.Kind {
@@ -1614,4 +1615,33 @@ func FuzzParseUIProof(f *testing.F) {
 			t.Fatalf("%s -> %s, %v", out, again, err)
 		}
 	})
+}
+
+// validNodeRow is the rule for NodeInfo.Node: a database node is named by its
+// host:port, every other part by its trust list ID. contracts/core.js
+// nodeInfoFault holds the same.
+func validNodeRow(n NodeInfo) bool {
+	if n.Kind == PartDB {
+		return trust.ValidHostPort(n.Node)
+	}
+	return wire.ValidName(n.Node)
+}
+
+// TestANodeIsNamedByItsKind: neither name passes under the other kind.
+func TestANodeIsNamedByItsKind(t *testing.T) {
+	for _, c := range []struct {
+		n  NodeInfo
+		ok bool
+	}{
+		{NodeInfo{Node: "db-1.cd.test:3306", Kind: PartDB}, true},
+		{NodeInfo{Node: "10.0.0.5:3306", Kind: PartDB}, true},
+		{NodeInfo{Node: "api-2", Kind: string(trust.NodeAPI)}, true},
+		{NodeInfo{Node: "db-1", Kind: PartDB}, false},
+		{NodeInfo{Node: "db-1.cd.test:3306", Kind: string(trust.NodeAPI)}, false},
+		{NodeInfo{Node: "db-1.cd.test:3306", Kind: string(trust.NodeController)}, false},
+	} {
+		if got := validNodeRow(c.n); got != c.ok {
+			t.Errorf("%s %q: %v, want %v", c.n.Kind, c.n.Node, got, c.ok)
+		}
+	}
 }

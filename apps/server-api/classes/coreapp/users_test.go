@@ -13,6 +13,7 @@ import (
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/appstore"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/controllers"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/rights"
+	"github.com/sorglos-it/cirrodesk/shared/config"
 	"github.com/sorglos-it/cirrodesk/shared/core"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
 	"github.com/sorglos-it/cirrodesk/shared/enc"
@@ -903,6 +904,37 @@ func TestNodesSayWhatIsMissing(t *testing.T) {
 	fx.Tunnels.by[ctlNode] = &controllers.Tunnel{Node: ctlNode}
 	if c := read()[ctlNode]; !c.Online || c.Since != 0 {
 		t.Fatalf("a controller back since the round: %+v", c)
+	}
+}
+
+// TestNodesNameTheDatabaseNodes holds A8a for the database: on MariaDB every
+// node of db.nodes is a row of kind db under its host:port, online as the
+// minute round found it; SQLite has none.
+func TestNodesNameTheDatabaseNodes(t *testing.T) {
+	fx := usersFixture(t)
+	fx.D.Parts = fakeParts{"db-2.cd.test:3306": 1790000060}
+	read := func() []core.NodeInfo {
+		body, _ := fx.userCall(t, core.ActNodes, nil)
+		var list, db []core.NodeInfo
+		if err := json.Unmarshal(body, &list); err != nil {
+			t.Fatalf("nodes %s: %v", body, err)
+		}
+		for _, n := range list {
+			if n.Kind == core.PartDB {
+				db = append(db, n)
+			}
+		}
+		return db
+	}
+	if db := read(); len(db) != 0 {
+		t.Fatalf("SQLite has no database nodes: %+v", db)
+	}
+	fx.S.Cfg.DB.Driver = config.DriverMariaDB
+	fx.S.Cfg.DB.Nodes = []string{"db-1.cd.test:3306", "db-2.cd.test:3306"}
+	db := read()
+	if len(db) != 2 || db[0].Node != "db-1.cd.test:3306" || !db[0].Online || db[0].Since != 0 ||
+		db[1].Node != "db-2.cd.test:3306" || db[1].Online || db[1].Since != 1790000060 {
+		t.Fatalf("database rows %+v", db)
 	}
 }
 
