@@ -29,7 +29,7 @@ Aufrufe:
                                                   Katalog schreiben und unterschreiben
   cd-store license <App> <Installation> <Schlüsseldatei> <Inhaltsschlüssel> <Installationsschlüssel> <Store>
                                                   Lizenz für einen Test-Store
-  cd-store release -version <Fassung> -seq <Folge> <Verzeichnis> <Schlüsseldatei>
+  cd-store release -version <Fassung> -programs <Nummern> -seq <Folge> <Verzeichnis> <Schlüsseldatei>
                                                   Release zum Testen unterschreiben
   cd-store check <Verzeichnis> <Teil> <Architektur>  Release prüfen wie verify.sh
   cd-store check -store <Store> <Verzeichnis>    ganzen Store prüfen
@@ -50,9 +50,11 @@ Von null zu einem geprüften Release:
   2. cd-store contents <Verzeichnis>
      Sagt, was in einem Archiv fehlt oder zu viel ist — hier, nicht erst auf
      dem Server.
-  3. cd-store release -version 1.1.0 -seq 1 <Verzeichnis> <Schlüsseldatei>
+  3. cd-store release -version 1.1.0 -programs cd-web=0.2.1,cd-api=0.2.0,cd-store=0.2.0,cd-db=0.1.0,cd-controller=1.0.0 -seq 1 <Verzeichnis> <Schlüsseldatei>
      Die Fassung ist MAJOR.MINOR.PATCH oder MAJOR.MINOR.PATCH.BUILD, also
      drei oder vier Zahlen, jede ohne führende Null (1.1.0, 1.1.0.3).
+     Sie ist die Nummer des Release; die fünf Programme nennen ihre eigenen
+     Nummern daneben (aus apps/*/VERSION).
      Schreibt release.json und release-key.pem in das Verzeichnis.
   4. cd-store check <Verzeichnis> cd-web all
      Je Teil einmal. Die Teile heißen cd-web, cd-api und cd-controller —
@@ -60,6 +62,8 @@ Von null zu einem geprüften Release:
 
 Zusätze von "release", vor den Angaben:
   -version <Fassung>  die CirroDesk-Fassung dieses Release, drei oder vier Zahlen; nötig
+  -programs <Nummern> die Nummern der fünf Programme, Name=Fassung mit Kommas getrennt:
+                      cd-web, cd-api, cd-store, cd-db und cd-controller je einmal; nötig
   -seq <Folge>        Folgenummer, höher als die letzte; nötig
   -notes <Text>       was sich geändert hat
   -base <Adresse>     wo die Dateien liegen; leer schreibt nur die Namen
@@ -341,6 +345,7 @@ func runRelease(args []string, stdout, stderr io.Writer) int {
 	fs.SetOutput(stderr)
 	fs.Usage = func() { fmt.Fprint(stderr, Usage) }
 	fs.StringVar(&opts.Version, "version", "", "the CirroDesk version of this release")
+	programs := fs.String("programs", "", "the five program numbers, name=version separated by commas")
 	fs.Uint64Var(&opts.Seq, "seq", 0, "sequence number, higher than the last one")
 	fs.StringVar(&opts.Notes, "notes", "", "what changed, shown to admins")
 	fs.StringVar(&opts.BaseURL, "base", "", "where the files lie; empty writes names")
@@ -349,10 +354,16 @@ func runRelease(args []string, stdout, stderr io.Writer) int {
 		return 2
 	}
 	rest := fs.Args()
-	if len(rest) != 2 || opts.Version == "" || opts.Seq == 0 {
+	if len(rest) != 2 || opts.Version == "" || *programs == "" || opts.Seq == 0 {
 		fmt.Fprint(stderr, Usage)
 		return 2
 	}
+	p, err := ParsePrograms(*programs)
+	if err != nil {
+		fmt.Fprintf(stderr, "Release nicht unterschrieben: %v\n", err)
+		return 1
+	}
+	opts.Programs = p
 	dir, keyFile := rest[0], rest[1]
 	// The time of signing, not of building: a release carries issued and
 	// seq, so it is a document of a moment. The checksums in it do not

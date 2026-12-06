@@ -19,8 +19,13 @@ Datei, die Liste auf Fassung 3; `docs/proxmox-sechs.md`, Befund 6).
 |---|---|---|---|
 | E | von Hand, nach einer Rücksicherung der Datenbank | `cd-api anchor` (nur root): prüft die Liste der Datenbank von Fassung 1 an und setzt den Anker auf ihre neueste Fassung; fehlt die Datei, legt er sie an | `main.go` `anchorRun`, `state.ResetAnchor` |
 | B | Ersteinrichtung, wenn sie bis zum Ende durchkam | legt sie an oder setzt sie auf die gespeicherte Fassung 1 | `state.ResealAnchor`, gerufen in `setup.take` |
-| C | `cd-api -join`, nach den gemeinsamen Schlüsseln | legt sie aus dem Anker des Beitrittscodes an; eine Datei, die schon weiter ist, bleibt | `join.anchorFromCode` |
-| D | jede neue Fassung, die die API selbst speichert **oder** beim Auffrischen liest | rückt nur vor, nie zurück, nur über eine Datei, die schon da ist | `state.advanceAnchor`, `state.refreshFrom` |
+| C | `cd-api -join`, nach den gemeinsamen Schlüsseln | legt sie aus dem Anker des Beitrittscodes an; eine Datei, die schon weiter ist, bleibt, und die Konsole sagt es (mit `cd-api anchor` als Weg, falls sie von einer früheren Anlage stammt) | `join.anchorFromCode` über `config.AdvanceAnchor` |
+| D | jede neue Fassung, die die API selbst speichert **oder** beim Auffrischen liest | rückt nur vor, nie zurück, nur über eine Datei, die schon da ist; bei gleicher Nummer bleibt sie, auch mit anderem Hash | `state.advanceAnchor` über `config.AdvanceAnchor`, `state.refreshFrom` |
+
+C und D schreiben über `config.AdvanceAnchor`, dieselbe Regel, nach der die Kopplung des
+Controllers den Anker schreibt (#284). D ist strenger: Bei gleicher Nummer und anderem Hash
+ersetzt der Beitrittscode die Datei (er ist das Wort des Admins), eine API nicht (dort könnte es
+nur der Hash einer Abzweigung sein).
 
 Ein Auffrischen legt die Datei nie an. Sonst stünde sie hinter einem Lastverteiler auf manchen
 APIs und auf anderen nicht, je nachdem, wer zuerst eine neue Fassung las.
@@ -64,11 +69,11 @@ Anker sofort wieder steht, auf einer geprüften Fassung, und dass es im Journal 
   Station 1). Auf dem Zweig `cd-kette` steht dort `${CD_ETC}`
   (`docs/installation-kleines-system.md:325`); beim Nutzer kommt es mit dem ersten cd-Release an.
   C läuft im Installationsskript als root und braucht das nicht.
-- **Controller:** Die Kopplung schreibt ihren Anker ohne Vergleich
-  (`apps/server-controller/classes/node/main.go`, `pair`). Auf einer Maschine mit API und
-  Controller kann sie den Anker damit zurücksetzen, wenn seit dem Kopplungscode neue Fassungen
-  kamen. D rückt ihn beim nächsten Start der API wieder vor; nicht geändert, weil es nicht der
-  Ordner der API ist.
+- **Controller:** Seit #284 schreibt die Kopplung ihren Anker über `config.AdvanceAnchor`, nur
+  vorwärts, wenn neben der Ankerdatei `api.json` liegt (eine API auf derselben Maschine);
+  sonst überschreibt sie und sagt es auf stderr
+  (`apps/server-controller/classes/node/main.go`, `pair`). Vorher konnte sie den Anker einer
+  API auf derselben Maschine zurücksetzen.
 - **Eine Maschine für alles:** Weil B die Datei jetzt anlegt, zeigt `index.php` nach der
   Ersteinrichtung sofort die Anmeldung, auch bevor ein Controller gekoppelt ist (vorher erst
   nach der Kopplung; `docs/installation-kleines-system.md:451-457`). An einer Maschine gemessen
@@ -84,9 +89,15 @@ der rot wird:
   ist" zurück).
 - C: `join.TestRunJoinsAndFetchesTheKeys` (Mutant: Aufruf weg),
   `join.TestTheAnchorOfTheCodeOnlyMovesForward`, sechs Lagen (Mutant: „nur vorwärts" weg, rot
-  in „a newer pin").
+  in „a newer pin"; Mutant: Rückgabe ist der Code statt der Datei, rot in „a newer pin"),
+  `join.TestRunSaysWhenTheAnchorIsAhead` (Mutant: Hinweis weg; Gegenprobe: Hinweis immer, rot
+  in `TestRunJoinsAndFetchesTheKeys`).
 - D: `state.TestTheAnchorFollowsWhatAnotherAPIWrote`, mit Gegenprobe ohne Datei (Mutant: das
-  Vorrücken im Auffrischen weg).
+  Vorrücken im Auffrischen weg). `state.TestTheAnchorIsNeverLowered` (Mutant: die strengere
+  Prüfung vor `config.AdvanceAnchor` weg, rot bei gleicher Nummer). Ohne Fall: dass
+  `config.AdvanceAnchor` statt `config.SaveAnchor` die Datei kurz vor dem Schreiben noch einmal
+  liest und eine inzwischen weitergerückte nicht zurücksetzt; das bräuchte einen Eingriff
+  zwischen Lesen und Schreiben, den der Code nicht hat.
 - E: `state.TestResetAnchorPinsOnlyAListThatVerifies`,
   `login.TestAnOlderDatabaseIsAWallUntilRootResetsTheAnchor`, `main.TestAnchorIsForRootAlone`,
   `journal.TestNoticeWritesOneEntry` (unter Windows übersprungen, läuft auf Linux).

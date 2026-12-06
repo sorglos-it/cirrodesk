@@ -497,3 +497,11 @@ func TestEveryLoginCodeIsAResult(t *testing.T) {
 		}
 	}
 }
+
+// TestAnIdleEndIsAResult holds P8: a channel that a service ended for idleness
+// is logged as E_IDLE and not as Dropped.
+func TestAnIdleEndIsAResult(t *testing.T) {
+	if !slicesContains(results, string(wire.CodeIdle)) {
+		t.Errorf("%s is not a result the log keeps", wire.CodeIdle)
+	}
+}

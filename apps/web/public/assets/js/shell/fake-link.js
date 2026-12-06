@@ -84,6 +84,8 @@ const enc = new TextEncoder();
 // door of its own (tests/mock/api.js, SHIPPED_DOOR) - which is also why the
 // address below belongs to no contract and exists nowhere but in a test run.
 const TERMINAL = "org.sorglos.terminal";
+// The key the stand-in hands out for TOTP, in the alphabet Go writes it in.
+const TOTP_SECRET = "JBSWY3DPEHPK3PXPJBSWY3DP";
 // Which folder under apps/web/assets/apps/ holds which app's ui/ files.
 const SHIPPED = new Map([[TERMINAL, "terminal"]]);
 // The three files each of them ships. The entry page first, because that is
@@ -244,8 +246,8 @@ function terminalStream(h) {
   // cut anywhere: a channel carries a byte stream, and serve.shellInput hands
   // the inner messages on as one.
   let rest = new Uint8Array(0);
-  // What the shell has been given since the last line break, as text. A line
-  // is a line of the shell, not of the wire.
+  // What the shell has been given since the last Enter, as text. A line is a
+  // line of the shell, not of the wire.
   let line = "";
   let dead = false;
   const die = () => {
@@ -254,23 +256,42 @@ function terminalStream(h) {
     window.__cdTermFrames.push({ kind: "bad" });
     s.onClose?.("error", "Dienst nicht erreichbar.");
   };
+  // answer is output of the shell. A pty turns every "\n" of it into "\r\n"
+  // (ONLCR), and the app's screen tells the two apart, so this does too.
   const answer = (text) => {
-    if (text !== "") s.onData?.(enc.encode(text));
+    if (text !== "") s.onData?.(enc.encode(text.replace(/\r?\n/g, "\r\n")));
   };
-  // keys applies one keys frame: the pty echo first, then the answer to every
-  // line the frame completed. A frame may carry none, one or several.
+  // keys applies one keys frame the way a pty in cooked mode does. The keys
+  // arrive raw since 06.12.2026 (app.js, question 27): Enter is "\r" and ends
+  // a line (ICRNL), Backspace takes a character back, and Ctrl+D on an empty
+  // line ends the input - the real shell exits on it and the service closes
+  // with "ok". Every other key is echoed; then comes the answer to the line.
   const keys = (payload) => {
-    const text = dec.decode(payload, { stream: true });
-    answer(text);
-    line += text;
-    let br = line.indexOf("\n");
-    while (br >= 0) {
-      const done = line.slice(0, br);
-      line = line.slice(br + 1);
-      // The hook wins over the table: a case about what the shell and the app
-      // do with the bytes of a service has to be able to choose those bytes.
-      answer(h.output !== "" ? h.output : shellAnswer(done));
-      br = line.indexOf("\n");
+    for (const ch of dec.decode(payload, { stream: true })) {
+      if (ch === "\r" || ch === "\n") {
+        if (h.echo) s.onData?.(enc.encode("\r\n"));
+        const done = line;
+        line = "";
+        // The hook wins over the table: a case about what the shell and the
+        // app do with the bytes of a service has to be able to choose them.
+        // Read anew at every line, so one channel can be fed many answers (the
+        // fuzz case of the terminal's screen).
+        const output = hooks().output;
+        answer(output !== "" ? output : shellAnswer(done));
+      } else if (ch === "\x7f") {
+        if (line === "") continue;
+        line = line.slice(0, -1);
+        if (h.echo) s.onData?.(enc.encode("\b \b"));
+      } else if (ch === "\x04") {
+        if (line === "") {
+          dead = true;
+          s.onClose?.("ok", "");
+          return;
+        }
+      } else {
+        line += ch;
+        if (h.echo) s.onData?.(enc.encode(ch));
+      }
     }
   };
   const s = {
@@ -434,6 +455,8 @@ async function world(knobs) {
 //            manifest's "index.html" is not in it.
 //   module - ship the entry page with a module script.
 //   terminalOutput - what the terminal's service answers, whatever was sent.
+//   terminalEcho   - false: the pty echoes nothing, the way it does while a
+//            program asks for a password.
 //   terminalCut    - the terminal's channel ends without an "ok", the way a
 //            controller that fell over ends one.
 //   openFailsCode  - the same, but a ChannelError with this code of the
@@ -456,6 +479,7 @@ function hooks() {
     entry: typeof t.entry === "string" && t.entry !== "" ? t.entry : "index.html",
     module: t.module === true,
     output: typeof t.terminalOutput === "string" ? t.terminalOutput : "",
+    echo: t.terminalEcho !== false,
     cut: t.terminalCut === true,
     said: typeof t.terminalSaid === "string" ? t.terminalSaid : "Dienst nicht erreichbar.",
     openFails: typeof t.openFails === "string" ? t.openFails : "",
@@ -511,9 +535,9 @@ const INSTALLED = [
     state: "unreachable", license: "none", keptData: 0 },
 ];
 const NODES = [
-  { node: "pi-1", online: true, roles: ["services"], version: "1.0.0", arch: "arm64" },
-  { node: "pi-2", online: false, roles: ["services"], version: "1.0.0", arch: "arm64" },
-  { node: "api-1", online: true, roles: ["api"], version: "1.0.0", arch: "amd64" },
+  { node: "pi-1", kind: "controller", online: true, roles: ["services"], version: "1.0.0", arch: "arm64" },
+  { node: "pi-2", kind: "controller", online: false, roles: ["services"], version: "1.0.0", arch: "arm64" },
+  { node: "api-1", kind: "controller", online: true, roles: ["api"], version: "1.0.0", arch: "amd64" },
 ];
 const UPDATES = [
   { target: "cd-web", node: "web-1", installed: "1.0.0", available: "1.1.0",
@@ -667,10 +691,67 @@ export async function fakeWorld() {
     }
   };
 
+  // The admin's second factor (knob totpOn: switched on from the start).
+  // A TEST HOOK as well: a case switches the factor on behind the window's
+  // back, which is what another session of the same person does.
+  const factor = { on: knobs.totpOn === true, begun: null, fails: 0 };
+  window.__cdFactor = factor;
+  window.__cdTOTPCode = "246810";
+  // The code of a confirm or an off: params the shell encoded, read with the
+  // same shortcut as appOf. With a task the OPEN carries none, and the code
+  // stands in the signed task instead.
+  const codeOf = (params, taskBytes) => {
+    try {
+      if (taskBytes instanceof Uint8Array && taskBytes.length > 0) {
+        return JSON.parse(fromUtf8(parseTask(parseEnvelope(taskBytes, MAX_TASK).payload).params)).code;
+      }
+      return JSON.parse(new TextDecoder().decode(params)).code;
+    } catch {
+      return "";
+    }
+  };
+
   const results = {
     __proto__: null,
     "cd.desktop/apps": async () => enc.encode(JSON.stringify(APPS)),
     "cd.desktop/ui-proof": async (_body, params) => await proofFor(appOf(params), uiHashes()),
+    // The second factor of this world's admin, with the API's three rules
+    // (coreapp/desktop.go): begin refuses while it is on, confirm spends the
+    // begun secret right or wrong, and off counts wrong codes like a login -
+    // two are free, from the third on even the right code is E_LOCKED. The one
+    // code that counts is window.__cdTOTPCode; nobody here computes a TOTP.
+    "cd.desktop/me": async () => enc.encode(JSON.stringify({
+      id: admin.id, name: admin.name, roles: admin.roles, admin: true, passwordLogin: true,
+      totp: factor.on, level,
+    })),
+    "cd.desktop/totp-begin": async () => {
+      // Knob totpBeginHeld: the answer waits until a case calls
+      // window.__cdTOTPGo(), so the window can be closed while begin runs.
+      if (knobs.totpBeginHeld === true) await new Promise((go) => { window.__cdTOTPGo = go; });
+      if (factor.on) throw new ChannelError(CODES.FORBIDDEN, "");
+      factor.begun = TOTP_SECRET;
+      return enc.encode(JSON.stringify({
+        secret: TOTP_SECRET, uri: `otpauth://totp/CirroDesk:${admin.name}?secret=${TOTP_SECRET}&issuer=CirroDesk`,
+      }));
+    },
+    "cd.desktop/totp-confirm": async (_body, params, taskBytes) => {
+      const begun = factor.begun;
+      factor.begun = null;
+      if (begun === null) throw new ChannelError(CODES.NOTFOUND, "");
+      if (factor.on) throw new ChannelError(CODES.FORBIDDEN, "");
+      if (codeOf(params, taskBytes) !== window.__cdTOTPCode) throw new ChannelError(CODES.FORBIDDEN, "");
+      factor.on = true;
+      return enc.encode("{}");
+    },
+    "cd.desktop/totp-off": async (_body, params, taskBytes) => {
+      if (factor.fails > 2) throw new ChannelError(CODES.LOCKED, "");
+      if (!factor.on || codeOf(params, taskBytes) !== window.__cdTOTPCode) {
+        factor.fails++;
+        throw new ChannelError(CODES.FORBIDDEN, "");
+      }
+      factor.on = false;
+      return enc.encode("{}");
+    },
 
     "cd.users/nodes": async () => enc.encode(JSON.stringify(or("nodes", NODES))),
     // A new version of the trust list is READ with the contract and KEPT -
@@ -819,7 +900,7 @@ export async function fakeWorld() {
       if (refused !== null) throw refused;
       const make = results[`${app}/${name}`];
       if (make === undefined) throw new Error(`fake-link: nothing for ${app}/${service}/${name}`);
-      return await make(body, params);
+      return await make(body, params, o.taskBytes);
     },
     // A stand-in for a channel that stays open. For a user interface it hands
     // the whole archive over in one piece and closes; the real one arrives in

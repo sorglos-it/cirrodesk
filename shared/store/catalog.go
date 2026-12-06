@@ -139,13 +139,40 @@ const (
 	LicenseExpired              // controllers stop the app's services and start none (tunnel.StateUnlicensed)
 )
 
-// Release is a signed CirroDesk version.
+// Release is a signed CirroDesk version. Version is the release number: it
+// stands above the programs the release ships and comes from none of them
+// (question 31 of docs/thomas-entscheidet.md). Programs names their own numbers
+// beside it.
 type Release struct {
-	Seq     uint64 `json:"seq"`
-	Issued  int64  `json:"issued"`
-	Version string `json:"version"`
-	Notes   string `json:"notes,omitempty"`
-	Files   []File `json:"files"`
+	Seq      uint64   `json:"seq"`
+	Issued   int64    `json:"issued"`
+	Version  string   `json:"version"`
+	Programs Programs `json:"programs"`
+	Notes    string   `json:"notes,omitempty"`
+	Files    []File   `json:"files"`
+}
+
+// Programs are the numbers of the five programs a release ships, each from the
+// VERSION of its part (apps/web, apps/server-api, apps/cli, apps/server-db,
+// apps/server-controller), all of them required. They are fields and not a map,
+// so a strict reader refuses a sixth name like any other unknown field.
+//
+// Nothing decides an update by them yet: the programs are stamped with the
+// release number, and installed versions are release numbers. That a part
+// whose program number did not change is still installed again is the open
+// half of question 31.
+type Programs struct {
+	Web        string `json:"cd-web"`
+	API        string `json:"cd-api"`
+	Store      string `json:"cd-store"`
+	DB         string `json:"cd-db"`
+	Controller string `json:"cd-controller"`
+}
+
+// Valid reports whether every one of the five is a version (ValidVersion).
+func (p Programs) Valid() bool {
+	return ValidVersion(p.Web) && ValidVersion(p.API) && ValidVersion(p.Store) &&
+		ValidVersion(p.DB) && ValidVersion(p.Controller)
 }
 
 // File is one software component of CirroDesk (ReleaseWeb, ReleaseAPI,
@@ -413,7 +440,7 @@ const maxReleaseFiles = 16
 
 // Validate checks r.
 func (r *Release) Validate() error {
-	if r.Seq == 0 || r.Issued <= 0 || !ValidVersion(r.Version) || len(r.Notes) > 10000 || !utf8.ValidString(r.Notes) ||
+	if r.Seq == 0 || r.Issued <= 0 || !ValidVersion(r.Version) || !r.Programs.Valid() || len(r.Notes) > 10000 || !utf8.ValidString(r.Notes) ||
 		len(r.Files) == 0 || len(r.Files) > maxReleaseFiles {
 		return ErrRelease
 	}

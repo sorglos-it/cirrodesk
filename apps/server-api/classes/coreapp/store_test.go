@@ -326,6 +326,9 @@ func storeCases() []storeCase {
 		{core.ServiceController, core.ActInstall, byRelay,
 			root(0xC5, core.ActInstall, `{"target":"`+trust.AutoAPI+`","version":"1.0.0","sha256":"`+
 				b64of(32, 3)+`"}`, false)},
+		{core.ServiceController, core.ActMigrate, byRelay,
+			root(0xC6, core.ActMigrate, `{"target":"`+trust.AutoAPI+`","version":"1.0.0","sha256":"`+
+				b64of(32, 3)+`"}`, false)},
 
 		// The API alone opens these two (core.ShellOpens); a shell's OPEN for
 		// them is E_FORBIDDEN, and that is reachability as the contract means

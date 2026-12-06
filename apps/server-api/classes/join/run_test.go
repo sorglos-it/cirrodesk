@@ -7,6 +7,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log"
@@ -202,6 +203,10 @@ func TestRunJoinsAndFetchesTheKeys(t *testing.T) {
 	// config.RunDir would outlive the join (RuntimeDirectoryPreserve=yes) and
 	// nothing would ever read it.
 	onlyFileIs(t, dir, "join-secret")
+	// Control for TestRunSaysWhenTheAnchorIsAhead: no file ahead, no note.
+	if strings.Contains(out.String(), "Hinweis") {
+		t.Fatalf("a note without a pin ahead: %q", out.String())
+	}
 	// And the anchor the code carried is pinned outside the database (A29,
 	// C): before the change it was only shown, and api-2 had no file.
 	if a, err := config.LoadAnchor(cfg.AnchorFile); err != nil || a.Seq != code.Anchor.Seq ||
@@ -502,7 +507,7 @@ func TestRunRefusesUnusableInput(t *testing.T) {
 //	mkdir C:\...\blocked: Das System kann den angegebenen Pfad nicht finden.
 //
 // -- the address of the issuing API with the hash of the one-time secret the
-// API spends, and the path of a file a private key goes into. cd-api -join
+// API spends, and the path of a file a private key goes into. cd-api join
 // wrote the first one into the journal word for word.
 func quietValues(cfg JoinConfig, code tunnel.JoinCode, host string) []struct{ what, text string } {
 	return []struct{ what, text string }{
@@ -697,11 +702,68 @@ func TestTheAnchorOfTheCodeOnlyMovesForward(t *testing.T) {
 					t.Fatal(err)
 				}
 			}
-			anchorFromCode(path, code)
+			held := anchorFromCode(path, code)
 			a, err := config.LoadAnchor(path)
 			if err != nil || a.Seq != c.want.Seq || !bytes.Equal(a.Hash, c.want.Hash) {
 				t.Fatalf("the pin reads %d: %v, want %d", a.Seq, err, c.want.Seq)
 			}
+			// Run decides on the note by what comes back, so it has to be
+			// what the file now says.
+			if held.Seq != c.want.Seq || !bytes.Equal(held.Hash, c.want.Hash) {
+				t.Fatalf("anchorFromCode answered %d, the file says %d", held.Seq, c.want.Seq)
+			}
 		})
+	}
+	// A file that cannot be written answers zero, so Run says nothing about
+	// a newer pin it never saw; the log line points to cd-api anchor.
+	blocked := filepath.Join(t.TempDir(), "no-such-dir", "trust-anchor.json")
+	if held := anchorFromCode(blocked, code); held.Seq != 0 {
+		t.Fatalf("an unwritable file answered %d, want 0", held.Seq)
+	}
+}
+
+// TestRunSaysWhenTheAnchorIsAhead: a file that names a newer version than the
+// code stays (TestTheAnchorOfTheCodeOnlyMovesForward), and that is wrong when
+// it is left over from an earlier installation. Only the admin can tell, so
+// the console says it, with the step that mends it.
+func TestRunSaysWhenTheAnchorIsAhead(t *testing.T) {
+	j, fx := newJoin(t)
+	srv, client := serveAPI(t, j)
+	code := codeFor(t, j, srv)
+	var out syncBuffer
+	cfg := runConfig(t, t.TempDir(), code, client, &out)
+	ahead := trust.Anchor{Seq: code.Anchor.Seq + 4, Hash: bytes.Repeat([]byte{7}, 32)}
+	if err := config.SaveAnchor(cfg.AnchorFile, ahead); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan error, 1)
+	go func() { done <- Run(ctx, cfg) }()
+	var pending []core.PendingAPI
+	for i := 0; i < 500 && len(pending) != 1; i++ {
+		time.Sleep(10 * time.Millisecond)
+		got, err := j.Waiting(ctx)
+		if err != nil {
+			t.Fatalf("waiting: %v", err)
+		}
+		pending = got
+	}
+	if len(pending) != 1 {
+		t.Fatalf("%d requests arrived, want 1", len(pending))
+	}
+	listTheWaitingServer(t, j, fx, pending[0])
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatalf("Run: %v", err)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("Run did not finish after the signature")
+	}
+	if !strings.Contains(out.String(), fmt.Sprintf("Fassung %d, neuer als der Beitrittscode", ahead.Seq)) ||
+		!strings.Contains(out.String(), "cd-api anchor") {
+		t.Fatalf("the console does not say the pin is ahead: %q", out.String())
+	}
+	if a, err := config.LoadAnchor(cfg.AnchorFile); err != nil || a.Seq != ahead.Seq {
+		t.Fatalf("the pin ahead was moved to %d: %v", a.Seq, err)
 	}
 }

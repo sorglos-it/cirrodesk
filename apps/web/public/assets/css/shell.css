@@ -662,6 +662,11 @@ button.b.on{border-color:var(--accent);background:var(--accent);color:#fff}
 .usersapp td{padding:calc(var(--pad) * .5) 10px calc(var(--pad) * .5) 0;border-bottom:1px solid var(--win-border);
              vertical-align:top;word-break:break-word}
 .usersapp .mono{font-family:ui-monospace,"Cascadia Mono","Consolas",monospace}
+/* The TOTP key is typed in by hand: fixed width, so a group of four reads as
+   four characters and an O never passes for a 0. */
+.totpapp .mono{font-family:ui-monospace,"Cascadia Mono","Consolas",monospace}
+.totpapp .totpkey{font-size:1.25em;letter-spacing:.08em;user-select:all}
+.totpapp .totpuri{width:100%}
 /* An address stands character by character: each one in its own box, so a
    host that only looks like the right one cannot hide between the letters. */
 .usersapp .url{display:inline-flex;flex-wrap:wrap}

@@ -362,7 +362,22 @@ echo "  cd-store release, named at the end of this run."
 echo "== shape of all five, through the tool the user runs"
 "$work/$host_arch/cd-store" contents "$out" || die "cd-store contents refuses this release"
 
+# The five program numbers beside the release number (question 31), each out of
+# the VERSION of its part at the ref. Not gated here: cd-store release refuses
+# a number store.ValidVersion would reject, before it signs anything. One
+# assignment per part, because an assignment reports only its last $(...).
+num() {
+	[ -f "$src/apps/$1/VERSION" ] || die "$ref carries no apps/$1/VERSION"
+	tr -d ' \t\r\n' <"$src/apps/$1/VERSION"
+}
+p_web=$(num web) || exit 1
+p_api=$(num server-api) || exit 1
+p_store=$(num cli) || exit 1
+p_db=$(num server-db) || exit 1
+p_controller=$(num server-controller) || exit 1
+programs="cd-web=$p_web,cd-api=$p_api,cd-store=$p_store,cd-db=$p_db,cd-controller=$p_controller"
+
 echo
 echo "built $version into $out"
 echo "Nothing is signed. Sign it on the machine that holds the private release key:"
-echo "  cd-store release -version $version -seq <n> $out <key.pem>"
+echo "  cd-store release -version $version -programs $programs -seq <n> $out <key.pem>"

@@ -58,6 +58,7 @@ type Updater interface {
 	Stage(ctx context.Context, list *trust.List, d access.Decision, r io.Reader) ([]byte, error)
 	Install(ctx context.Context, list *trust.List, d access.Decision) ([]byte, error)
 	System(ctx context.Context, list *trust.List, d access.Decision) ([]byte, error)
+	Migrate(ctx context.Context, list *trust.List, d access.Decision) ([]byte, error)
 }
 
 // emptyResult is what an install answers with. Both methods of package update
@@ -89,6 +90,23 @@ func (s *Server) install(ctx context.Context, list *trust.List, d access.Decisio
 		_, err = s.d.Updater.Install(ctx, list, d)
 	}
 	if err != nil {
+		return nil, code(err)
+	}
+	return emptyResult{}, nil
+}
+
+// migrateKey is cd.store/controller/migrate.
+var migrateKey = name{core.AppStore, core.ServiceController, core.ActMigrate}
+
+// migrate carries out cd.store/controller/migrate: cd-api migrate out of the
+// file lying ready (update.Manager.Migrate). Like install it is FlowCall, and
+// everything it does stands in its params.
+func (s *Server) migrate(ctx context.Context, list *trust.List, d access.Decision,
+	_ []byte) (any, *wire.Close) {
+	if s.d.Updater == nil {
+		return nil, refuse(wire.CodeInternal)
+	}
+	if _, err := s.d.Updater.Migrate(ctx, list, d); err != nil {
 		return nil, code(err)
 	}
 	return emptyResult{}, nil
