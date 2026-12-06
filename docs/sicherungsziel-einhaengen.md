@@ -8,16 +8,24 @@ anderen Gerät haben will, hängt dieses Gerät **genau dort** ein.
 **Warum das wichtig ist:** Zwei Ordner auf derselben Platte sind keine Trennung. Stirbt die
 Platte, sind Anlage und Sicherung weg (`docs/sicherung-und-weg-zurueck.md`, Abschnitt 9). Liegt
 `/var/backups/cd` auf demselben Gerät wie `/var/lib/cd`, **warnt** CirroDesk in der Liste der
-Sicherungen („gleiche Platte"). Die Liste im Webinterface kommt mit dem Fenster zu A22; die Warnung
-steht bis dahin nur in der Ausgabe der Befehle.
+Sicherungen („gleiche Platte"). Die Liste im Webinterface kommt mit dem Fenster zu A22. Die Befehle
+(`cd-controller sicherung`, `cd-api sicherung`) warnen **nicht**; bis dahin prüfst du es selbst (Abschnitt 4).
 
 Alles unten tust du als root auf dem Rechner, den du sichern willst.
 
-## 1. Ordner anlegen
+## 1. Vorbereiten: leere Ordner auf der Systemplatte entfernen
+
+Ulh legt `/var/backups/cd/controller` und `/var/backups/cd/api` auf der Systemplatte an. Hängst
+du das Gerät darüber ein, sind sie nur **verdeckt**, nicht weg. Fehlt das NAS später beim Start
+(`nofail`), landet die Sicherung still dort und füllt die Systemplatte; nur die Liste warnt.
+Entferne sie deshalb **vor** dem ersten Einhängen, wenn sie leer sind:
 
 ```bash
-install -d -m 0750 /var/backups/cd
+rmdir /var/backups/cd/controller /var/backups/cd/api
 ```
+
+Dann scheitert ein Lauf ohne NAS laut, statt die Systemplatte zu füllen. (`rmdir` weigert sich bei
+einem Ordner mit Inhalt; dann sichere ihn erst weg.)
 
 ## 2. Das Gerät einhängen
 
@@ -65,14 +73,36 @@ findmnt /var/backups/cd
 
 `findmnt` muss das Gerät nennen, nicht `/dev/...` der Systemplatte.
 
-## 3. Rechte
+## 3. Die Unterordner auf dem neuen Gerät anlegen
+
+Die Ordner, die ulh angelegt hat, liegen unter dem Einhängepunkt und sind jetzt verdeckt. Auf dem
+**neuen** Gerät fehlen sie, und ohne sie wird `cd.backup` nicht angeboten, und `sicherung` meldet
+„Der Sicherungsordner … fehlt":
+
+```bash
+install -d -m 0700 /var/backups/cd/controller
+install -d -m 0700 -o <cd-api-Benutzer> /var/backups/cd/api
+```
+
+(Nur auf einem Rechner mit API.) **Rechte:** Der Benutzer von `cd-api` (`systemctl cat cd-api` zeigt
+`User=`) braucht auf `/var/backups/cd` selbst mindestens `x`, sonst kommt er nicht bis `api/`. Setze
+den Einhängepunkt also nicht auf `0750 root:root`, sondern auf `0755` (oder gib dem Benutzer die
+Gruppe). *Die genauen Rechte sind noch mit `cd-ulh` abzugleichen, der die Ordner anlegt.*
 
 - **root** muss in `/var/backups/cd` schreiben können; die Sicherung schreibt als root.
-- Der Benutzer, unter dem `cd-api` läuft (`systemctl cat cd-api` zeigt `User=`), braucht
-  Schreibrecht auf `api/`, sobald dort sein Ordner liegt. Auf einer NFS-Freigabe heißt das:
+- Der Benutzer von `cd-api` braucht Schreibrecht auf `api/`. Auf einer NFS-Freigabe heißt das:
   die Freigabe darf root nicht auf „nobody" abbilden (`no_root_squash`) oder muss diesen
   Benutzer kennen. Auf SMB setze `uid=` und `gid=` dieses Benutzers statt `0`.
-- Teste es einmal, bevor du dich darauf verlässt:
+- Die Dienste öffnen den Ordner beim Start. Wer das Gerät **danach** einhängt, startet sie neu; bis
+dahin lehnen Sicherung und Liste mit „backup folder was mounted or replaced after the start;
+restart the service" ab, statt in den verdeckten Ordner auf der Systemplatte zu schreiben:
+
+```bash
+systemctl restart cd-controller
+systemctl restart cd-api
+```
+
+Teste es einmal, bevor du dich darauf verlässt:
 
 ```bash
 cd-controller sicherung
@@ -102,7 +132,7 @@ Die Dateien sind verschlüsselt und öffnen sich **nur** mit dem Schlüssel des 
 
 Ohne ihn ist die Sicherung wertlos, und eine zweite Kopie gibt es nirgends. **Lege diese Dateien in
 deinen Passwortmanager** (jeder Rechner hat seinen eigenen Schlüssel) und **nicht** auf dasselbe
-NAS wie die Sicherung. Die Oberfläche zeigt zu jeder Sicherung eine Schlüsselkennung, mit der du den
+NAS wie die Sicherung. Die Liste in der Oberfläche zeigt je Rechner eine Schlüsselkennung, mit der du den
 richtigen verwahrten Schlüssel findest.
 
 ## 6. Zurückspielen
@@ -111,7 +141,7 @@ richtigen verwahrten Schlüssel findest.
   gestoppt sein. Jeder Teil wird erst geprüft, und eine vorhandene `state.db` wird nie
   überschrieben.
 - `cd-api restore <Lauf>`: stellt nur die **eigene SQLite** der API wieder her. Die API muss
-  gestoppt sein.
+  gestoppt sein, und eine schon vorhandene andere Datenbank wird nie überschrieben (wie `state.db`).
 - `<Lauf>` ist der Ordnername, zum Beispiel `2026-12-06T121000Z`.
 - Container entstehen nicht aus der Sicherung. Nach dem Zurückspielen eines ganzen Rechners
   aktivierst du jede App in der Oberfläche erneut.
