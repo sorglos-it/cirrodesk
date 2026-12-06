@@ -1,6 +1,7 @@
 package join
 
 import (
+	"bytes"
 	"context"
 	"crypto/ecdh"
 	"crypto/ed25519"
@@ -11,6 +12,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"log/slog"
 	"net"
 	"net/http"
 	"net/url"
@@ -22,6 +24,7 @@ import (
 	"github.com/coder/websocket"
 	"github.com/flynn/noise"
 
+	"github.com/sorglos-it/cirrodesk/shared/config"
 	"github.com/sorglos-it/cirrodesk/shared/enc"
 	"github.com/sorglos-it/cirrodesk/shared/noisep"
 	"github.com/sorglos-it/cirrodesk/shared/session"
@@ -120,6 +123,10 @@ type JoinConfig struct {
 	// SecretFile is where the fetched shared keys land, 0600; empty means
 	// SecretFile above.
 	SecretFile string
+	// AnchorFile is where the anchor of the code lands (A29, C); empty
+	// means config.AnchorFile. A test names its own, so that no case writes
+	// the file of the machine it runs on.
+	AnchorFile string
 
 	// Out shows the fingerprint and the anchor for the admin to compare;
 	// nil means os.Stdout.
@@ -214,7 +221,40 @@ func Run(ctx context.Context, cfg JoinConfig) error {
 	if err := writeSecret(path, body); err != nil {
 		return ErrJoinSecret
 	}
+	anchorFromCode(cfg.AnchorFile, code.Anchor)
 	return nil
+}
+
+// anchorFromCode pins the anchor the join code carries outside the database
+// (A29, C, decided 20.11.2026). Until then the code carried it and this
+// server only showed it; an API server that joined had no pin at all
+// (docs/proxmox-sechs.md, finding 6). The code is the admin's word, handed
+// over by hand and compared on the screen, so its anchor is the root this
+// server may take before it has read a single row.
+//
+// Only forward: a file that already names a newer version stays, because on
+// a machine with a paired controller, or after the versions that listed this
+// very server, the file is ahead of the code and lowering it would undo the
+// pin. A file at the same number with another hash, an older one or an
+// unreadable one is replaced: the code is the newer word.
+//
+// It never fails the join. The admin has listed this server by now and the
+// shared keys are written; a join that ended here in an error would send him
+// to a second request under a name the API turns away while the first one
+// stands. What it costs is said, with the step that mends it: cd-api anchor
+// makes the file from the database (state.ResetAnchor, E).
+func anchorFromCode(path string, a trust.Anchor) {
+	if path == "" {
+		path = config.AnchorFile
+	}
+	if cur, err := config.LoadAnchor(path); err == nil &&
+		(cur.Seq > a.Seq || cur.Seq == a.Seq && bytes.Equal(cur.Hash, a.Hash)) {
+		return
+	}
+	if err := config.SaveAnchor(path, a); err != nil {
+		slog.Error("der Vertrauensanker des Beitrittscodes ließ sich nicht schreiben; "+
+			"nach dem Start legt ihn cd-api anchor (als root) an", "file", path)
+	}
 }
 
 // ownKeys builds this server's two key pairs out of the private halves api.json

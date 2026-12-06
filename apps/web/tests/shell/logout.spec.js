@@ -35,7 +35,7 @@ test("signing out asks the API and lands back at the login mask", async ({ shell
   let asked = 0;
   await shell.route("**/api/v1/logout", async (r) => { asked++; await r.fallback(); });
   await shell.getByRole("button", { name: "Start" }).click();
-  await shell.getByRole("menuitem", { name: "Rechner", exact: true }).click();
+  await shell.getByRole("menuitem", { name: "Terminal", exact: true }).click();
   await expect(shell.locator(".win")).toHaveCount(1);
 
   await shell.getByRole("button", { name: "Start" }).click();

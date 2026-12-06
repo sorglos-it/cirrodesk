@@ -11,8 +11,13 @@
 # "sqlite3: file is not a database". And the user data of a distributed
 # installation are not in that file at all: they lie in the MariaDB of the
 # database machines, and the two places in this repository that send an admin
-# to "cd-db backup" for them name a program that does not exist (there is no
-# apps/server-db/main.go, and no cd-db on any of the six machines).
+# to "cd-db backup" for them name a program that no machine has: cd-db exists
+# in the source (apps/server-db/main.go, backup and restore with mariabackup,
+# PR 198) but is no part of a release (tools/build-release.sh builds cd-api,
+# cd-store and cd-controller; TestThereIsNoDatabasePart) and no ulh script
+# installs it, so there is no cd-db on any of the six machines. Until it
+# reaches them (docs/was-fehlt.md, S9) the MariaDB is backed up here, with
+# mariabackup, and not by "cd-db backup".
 #
 # So this collects five kinds of thing, and the manifest says of every one of
 # them which it is:

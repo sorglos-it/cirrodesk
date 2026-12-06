@@ -119,7 +119,8 @@ func TestPairNeedsTheHashOfASecret(t *testing.T) {
 
 // TestPairSpendsTheSecretBeforeTheMAC holds the order of the handler, which is
 // a decision and not an accident: a wrong MAC costs the attempt, so whoever
-// holds the hash of a code can burn it but cannot guess at the MAC for a day.
+// holds the hash of a code can burn it but cannot guess at the MAC for as long
+// as the code is good.
 func TestPairSpendsTheSecretBeforeTheMAC(t *testing.T) {
 	srv, _ := newServer(t)
 	code, _, err := srv.NewPairCode(ctx)

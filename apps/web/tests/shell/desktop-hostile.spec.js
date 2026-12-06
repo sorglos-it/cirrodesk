@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
 import { signIn, expectDesktop, skipWithoutLogin } from "../fixtures/page.js";
-import { app, CALC, serveApps } from "../fixtures/apps.js";
+import { app, TERM, serveApps } from "../fixtures/apps.js";
 
 // What the desktop does with an app list that is out to break it.
 //
@@ -50,7 +50,7 @@ async function stillADesktop(page) {
 const REFUSED = "Die Liste der Apps konnte nicht geladen werden.";
 
 test("a name of 10 000 characters is refused, and nothing of it reaches the screen", async ({ page }) => {
-  await desktop(page, [app({ id: "de.example.lang", name: "A".repeat(10000) }), CALC]);
+  await desktop(page, [app({ id: "de.example.lang", name: "A".repeat(10000) }), TERM]);
   await expect(page.getByRole("status")).toHaveText(REFUSED);
   await expect(page.locator("#dock .dapp")).toHaveCount(0);
   // Not one character of the name is anywhere in the page.
@@ -59,14 +59,14 @@ test("a name of 10 000 characters is refused, and nothing of it reaches the scre
 });
 
 test("a name of nothing but control characters is refused", async ({ page }) => {
-  await desktop(page, [app({ id: "de.example.steuer", name: "\u0001\u0002\u0007\u001b\u007f" }), CALC]);
+  await desktop(page, [app({ id: "de.example.steuer", name: "\u0001\u0002\u0007\u001b\u007f" }), TERM]);
   await expect(page.getByRole("status")).toHaveText(REFUSED);
   await expect(page.locator("#dock .dapp")).toHaveCount(0);
   await stillADesktop(page);
 });
 
 test("one control character inside an otherwise sound name is refused", async ({ page }) => {
-  await desktop(page, [app({ id: "de.example.null", name: "Vor\u0000Nach" }), CALC]);
+  await desktop(page, [app({ id: "de.example.null", name: "Vor\u0000Nach" }), TERM]);
   await expect(page.getByRole("status")).toHaveText(REFUSED);
   await expect(page.locator("#dock .dapp")).toHaveCount(0);
   expect(await page.evaluate(() => document.body.textContent.includes("Nach"))).toBe(false);
@@ -77,7 +77,7 @@ test("a name with a bidi override in it is refused", async ({ page }) => {
   // U+202E turns the reading order round: "Rechnerexe.txt" could be made to
   // read as something else entirely. It is a format character, not a
   // printable one, so the contract does not let it in.
-  await desktop(page, [app({ id: "de.example.bidi", name: "Rechner‮gpj.exe" }), CALC]);
+  await desktop(page, [app({ id: "de.example.bidi", name: "Rechner‮gpj.exe" }), TERM]);
   await expect(page.getByRole("status")).toHaveText(REFUSED);
   await expect(page.locator("#dock .dapp")).toHaveCount(0);
   await stillADesktop(page);
@@ -87,7 +87,7 @@ test("two apps with the same id are refused", async ({ page }) => {
   await desktop(page, [
     app({ id: "de.example.doppelt", name: "Eins" }),
     app({ id: "de.example.doppelt", name: "Zwei" }),
-    CALC,
+    TERM,
   ]);
   await expect(page.getByRole("status")).toHaveText(REFUSED);
   await expect(page.locator("#dock .dapp")).toHaveCount(0);
@@ -131,7 +131,7 @@ test("a thousand apps are shown, and the search is the way through them", async 
 
 test("a name from right to left is shown as the text it is", async ({ page }) => {
   const arabic = "مرحبا بالعالم";
-  await desktop(page, [app({ id: "de.example.rtl", name: arabic }), CALC]);
+  await desktop(page, [app({ id: "de.example.rtl", name: arabic }), TERM]);
   await expect(page.locator("#dock .dapp")).toHaveCount(2);
   // Character for character, in the dock, in the menu, in the title bar and in
   // the taskbar. A name that arrives from the right must not come out
@@ -159,12 +159,12 @@ test("names that try to be markup become text, and nothing of them runs", async 
     "</div><img src=x onerror=alert(3)>",
     "<iframe src=javascript:alert(4)>",
   ];
-  await desktop(page, [...bad.map((name, i) => app({ id: "de.example.b" + i, name })), CALC]);
+  await desktop(page, [...bad.map((name, i) => app({ id: "de.example.b" + i, name })), TERM]);
   await expect(page.locator("#dock .dapp")).toHaveCount(5);
   expect(await page.locator("#dock .dapp").evaluateAll(
-    (bs) => bs.map((b) => b.getAttribute("aria-label")))).toEqual([...bad, "Rechner"]);
+    (bs) => bs.map((b) => b.getAttribute("aria-label")))).toEqual([...bad, "Terminal"]);
   await page.getByRole("button", { name: "Start" }).click();
-  expect(await page.locator("#smlist .smitem .n").allTextContents()).toEqual([...bad, "Rechner"]);
+  expect(await page.locator("#smlist .smitem .n").allTextContents()).toEqual([...bad, "Terminal"]);
   await page.keyboard.press("Escape");
   // Open one of them: the title bar and the taskbar get the same treatment.
   await page.locator("#dock").getByRole("button", { name: bad[0], exact: true }).click();
@@ -200,14 +200,14 @@ test("names that try to be markup become text, and nothing of them runs", async 
 });
 
 test("a notice that tries to be markup is shown as text", async ({ page }) => {
-  await desktop(page, [CALC]);
+  await desktop(page, [TERM]);
   await page.evaluate(() => window.__cdSendNotice("warn", "<img src=x onerror=alert(9)>"));
   await expect(page.getByRole("status")).toHaveText("<img src=x onerror=alert(9)>");
   expect(await page.locator(".noticebar img, .noticebar script, .noticebar svg").count()).toBe(0);
 });
 
 test("a notice the contract does not hold with is dropped without a word", async ({ page }) => {
-  await desktop(page, [CALC]);
+  await desktop(page, [TERM]);
   await page.evaluate(() => window.__cdSendNotice("warn", "Die eine Meldung."));
   await expect(page.getByRole("status")).toHaveText("Die eine Meldung.");
   // Too long for the wire, and an invented level: both are bodies the shell
@@ -243,7 +243,7 @@ test("a list that could not be fetched is not an empty desktop", async ({ page }
   // failed, and "here is room for your apps" over it would be telling the
   // person something that was never measured: the strip says what happened
   // and the desktop stays bare.
-  await desktop(page, [app({ id: "de.example.lang", name: "A".repeat(10000) }), CALC]);
+  await desktop(page, [app({ id: "de.example.lang", name: "A".repeat(10000) }), TERM]);
   await expect(page.getByRole("status")).toHaveText(REFUSED);
   await expect(page.locator("#dock .dapp")).toHaveCount(0);
   await expect(page.locator("#deskempty")).toBeHidden();

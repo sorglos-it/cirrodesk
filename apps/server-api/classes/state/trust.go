@@ -80,11 +80,19 @@ func (s *State) Refresh(ctx context.Context) (trust.Version, error) {
 // refreshLocked is Refresh with s.mu already held, so that AddVersion can
 // refresh without giving the cache up in the middle of its own step.
 func (s *State) refreshLocked(ctx context.Context) (trust.Version, error) {
-	cur := s.cur
 	// The anchor is read once per refresh, before the first row: it decides
 	// where the chain is read FROM, so reading it after the rows would let
 	// the rows decide where to look for the thing that is meant to judge them.
 	anchor, pinned := s.anchorFor()
+	return s.refreshFrom(ctx, anchor, pinned)
+}
+
+// refreshFrom is refreshLocked under the pin the caller hands in: pinned, the
+// version anchor names is the only root; unpinned, version 1 roots itself.
+// ResetAnchor is the one caller that does not take the file's word, because
+// the file is what it is there to mend.
+func (s *State) refreshFrom(ctx context.Context, anchor trust.Anchor, pinned bool) (trust.Version, error) {
+	cur := s.cur
 	from := uint64(1)
 	switch {
 	case cur.List != nil:
@@ -155,7 +163,17 @@ func (s *State) refreshLocked(ctx context.Context) (trust.Version, error) {
 	if cur.List == nil {
 		return trust.Version{}, ErrNoTrust
 	}
+	held := s.cur.List
 	s.cur = cur
+	// A29 (D): versions another API stored reach this one only here, and a
+	// pin that followed only this API's own AddVersion would lag behind them.
+	// They passed trust.Advance from the pinned root just as AddVersion's do,
+	// so the reason advanceAnchor gives holds for them too. Only when this
+	// refresh read something new, so a file that cannot be written is said
+	// once per version and not once per request.
+	if pinned && cur.List.Seq > anchor.Seq && (held == nil || cur.List.Seq > held.Seq) {
+		s.advanceAnchor(cur)
+	}
 	return cur, nil
 }
 
@@ -167,12 +185,13 @@ func (s *State) refreshLocked(ctx context.Context) (trust.Version, error) {
 // again). The file does.
 //
 // A missing file is not an error and not a finding, and an installation
-// without it behaves exactly as before. Who makes it is the design's
-// decision of 22.09.2026: the first controller that pairs writes it
-// (node.pair, config.SaveAnchor). From there this API moves it up itself, to
-// every version it verified and stored (advanceAnchor). This said "nothing
-// writes trust-anchor.json yet" until 12.10.2026, when both writers were
-// measured here.
+// without it behaves exactly as before. Who makes it: a controller that pairs
+// (node.pair, config.SaveAnchor), and since A29 (20.11.2026) the API itself,
+// at the setup (ResealAnchor), at a join (join.Run) and by root's hand after a
+// restore (ResetAnchor, cd-api anchor). From there this API moves it up
+// itself, to every version it verified, stored or read (advanceAnchor). This
+// said "nothing writes trust-anchor.json yet" until 12.10.2026, when both
+// writers were measured here.
 //
 // Any other fault of the file reads as "no anchor" and not as a refusal, on
 // purpose: an unreadable or half-written anchor would otherwise shut the
@@ -227,7 +246,10 @@ func (s *State) AnchorPath() string { return s.anchorPath() }
 //     since), and a pin that could be lowered would be no pin.
 //   - Only over a file that is already there. Whether the file exists is the
 //     installation's decision, and it belongs to whoever set it up, not to the
-//     next version that happens to be signed; see State.AnchorFile. An
+//     next version that happens to be signed; see State.AnchorFile. Since
+//     A29 the setup, a join and cd-api anchor make it, and those three only:
+//     a file born on a refresh would come and go with whichever API of a
+//     load balancer answers. An
 //     unreadable file reads as "no pin" here for the same reason it does in
 //     anchorFor -- this is not the place to tell a damaged one from a missing
 //     one.
@@ -282,28 +304,70 @@ func (s *State) advanceAnchor(v trust.Version) {
 // keeps the one guard the anchor is for and costs nothing beside it, so it
 // and not the removal is what take does.
 //
-// TWO BOUNDS, both the ones advanceAnchor keeps:
+// WHERE THERE IS NO FILE, IT MAKES ONE (A29, B, decided 20.11.2026). Until
+// then this only resealed a file that was already there, and an API server
+// without a paired controller never had a pin at all (measured in the lab on
+// 24.10.2026: api-1 and api-2 without the file, the list at version 3). The
+// setup is the one moment the API itself knows the root of the chain from
+// what it verified, so it writes it here; the join writes it from the code
+// (join.Run, C), and from there advanceAnchor and the refresh move it up (D).
+// It came only after the way back, cd-api anchor (ResetAnchor, E): a pin on
+// every API server would otherwise turn the restore of an older database
+// into a wall on every one of them. An unreadable file is overwritten: it
+// reads as "no pin" anyway (anchorFor), and the version just stored is the
+// best root there is.
 //
-//   - Only over a file that is already there. Whether this installation has
-//     an anchor belongs to whoever set it up, not to a setup that happens to
-//     run; an unreadable file reads as "no pin" for the same reason it does
-//     in anchorFor. An installation without the file never gets one here.
-//   - It never fails a version. The error is returned rather than swallowed,
-//     so the caller can say what happened in a log, but the version is stored
-//     and stands either way -- see the call in setup.take.
+// It never fails a version. The error is returned rather than swallowed, so
+// the caller can say what happened in a log, but the version is stored and
+// stands either way -- see the call in setup.take.
 func (s *State) ResealAnchor(v trust.Version) error {
 	if v.List == nil {
 		return nil
 	}
 	path := s.anchorPath()
-	cur, err := config.LoadAnchor(path)
-	if err != nil {
-		return nil
-	}
-	if cur.Seq == v.List.Seq && bytes.Equal(cur.Hash, v.Hash) {
+	if cur, err := config.LoadAnchor(path); err == nil && cur.Seq == v.List.Seq && bytes.Equal(cur.Hash, v.Hash) {
 		return nil
 	}
 	return config.SaveAnchor(path, trust.Anchor{Seq: v.List.Seq, Hash: v.Hash})
+}
+
+// ResetAnchor puts the pin in trust-anchor.json onto the newest version of the
+// trust list the database holds and returns the pin it wrote. It is the way
+// back of A29 (E), and cd-api anchor is its only caller: a step for root, by
+// hand, after a backup of the database was put back.
+//
+// WHY IT IS NEEDED. A pin outside the database is meant to stand above the
+// rows: a writer of the database who drops the newest versions puts an older
+// list back in force, and the pin is what refuses that (it names a version the
+// rows no longer carry, so the refresh ends in ErrNoTrust and a login in
+// E_NOT_SET_UP). A backup that is put back IS such a database. Without this
+// step that refusal is a wall with no door: the setup opens, and its version 1
+// fails on the row that is still there (AddVersion, ErrOldVersion).
+//
+// WHAT IT TAKES. Not the pin -- the pin is what is wrong here -- but the whole
+// chain from version 1 on, exactly as an API without the file reads it:
+// every row through trust.ParseSigned, version 1 rooted in the installation
+// ID the setup stored, every later one through trust.Advance, no hole
+// (refreshFrom). A list that does not verify that way is refused and the file
+// stays as it is; so is a database with no list at all, which has nothing to
+// pin. Where the file is missing it is made: the step is root's explicit
+// decision, and an API server without the file gets its pin this way.
+//
+// WHY IT IS NOT A HOLE. It hands nobody a new power. Whoever can run it is
+// root on this server and can delete the file with one unlink, which anchorFor
+// reads as "no pin" (it says so of itself). What the step adds is that the
+// pin comes back at once, at a version the chain verified, and that the
+// change is said in the journal (cd-api anchor).
+func (s *State) ResetAnchor(ctx context.Context) (trust.Anchor, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cur = trust.Version{}
+	v, err := s.refreshFrom(ctx, trust.Anchor{}, false)
+	if err != nil {
+		return trust.Anchor{}, err
+	}
+	a := trust.Anchor{Seq: v.List.Seq, Hash: v.Hash}
+	return a, config.SaveAnchor(s.anchorPath(), a)
 }
 
 // ownRows is what a fault of trust.Open or trust.Advance means inside a
