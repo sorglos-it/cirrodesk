@@ -970,3 +970,46 @@ func TestResetAnchorPinsOnlyAListThatVerifies(t *testing.T) {
 		t.Fatalf("a chain with a hole moved the pin to %v: %v", f, err)
 	}
 }
+
+// TestTheAnchorFollowsWhatAnotherAPIWrote is A29 (D). Two APIs on one
+// database, each with a file of its own, as on two machines: the versions
+// one of them stores reach the other only through its refresh, and there its
+// pin has to follow too -- else the other pin stays at the version it had
+// when it was made, and a writer of the database may cut the chain above it
+// unseen (TestTheRaisedAnchorRefusesATruncatedChain). Between the two, the
+// control: a refresh on a machine WITHOUT the file makes none, because only
+// the setup, a join and cd-api anchor make it.
+func TestTheAnchorFollowsWhatAnotherAPIWrote(t *testing.T) {
+	s, db := newTrusted(t)
+	admin, first := genesis(t)
+	v1, err := s.AddVersion(ctx, first)
+	if err != nil {
+		t.Fatalf("version 1: %v", err)
+	}
+	other := New(s.Cfg, db, s.Box, s.Pin)
+	other.AnchorFile = filepath.Join(t.TempDir(), "trust-anchor.json")
+	other.Now = s.Now
+	bare := New(s.Cfg, db, s.Box, s.Pin)
+	bare.AnchorFile = filepath.Join(t.TempDir(), "trust-anchor.json")
+	bare.Now = s.Now
+	writeAnchor(t, other, trust.Anchor{Seq: 1, Hash: v1.Hash})
+	for _, api := range []*State{other, bare} {
+		if _, err := api.Refresh(ctx); err != nil {
+			t.Fatalf("refresh at 1: %v", err)
+		}
+	}
+
+	newest := chainOf(t, s, admin, first, 2) // versions 2 and 3, stored by s
+	for _, api := range []*State{other, bare} {
+		if v, err := api.Refresh(ctx); err != nil || v.List.Seq != 3 {
+			t.Fatalf("refresh: %v %v", v.List, err)
+		}
+	}
+	a, err := config.LoadAnchor(other.AnchorFile)
+	if err != nil || a.Seq != 3 || !bytes.Equal(a.Hash, trust.Hash(newest)) {
+		t.Fatalf("the pin of the other API stands at %v: %v, want 3", a.Seq, err)
+	}
+	if _, err := os.Stat(bare.AnchorFile); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a refresh made the anchor file: %v", err)
+	}
+}
