@@ -2,6 +2,7 @@ package backup
 
 import (
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"testing"
@@ -113,6 +114,39 @@ func TestACrashedSwapComesBack(t *testing.T) {
 			if _, err := os.Lstat(filepath.Join(d, n)); !os.IsNotExist(err) {
 				t.Errorf("%s: %s is left: %v", c.step, n, err)
 			}
+		}
+	}
+}
+
+// TestACrashInEveryMoveComesBack stops each move after its n-th rename, for
+// every n: a file only the new content has (neu/b) must not stay beside the
+// old content once that is back.
+func TestACrashInEveryMoveComesBack(t *testing.T) {
+	for _, step := range []string{"move .", "move " + newDir} {
+		for n := 1; ; n++ {
+			d, root := dataDir(t)
+			seen := 0
+			crash = func(s string) bool {
+				if s == step {
+					seen++
+				}
+				return s == step && seen == n
+			}
+			err := swap(root)
+			crash = func(string) bool { return false }
+			if err == nil {
+				if n == 1 {
+					t.Fatalf("%s: no rename to stop at", step)
+				}
+				break
+			}
+			if !errors.Is(err, errCrash) {
+				t.Fatalf("%s #%d: %v", step, n, err)
+			}
+			if err := Recover(root); err != nil {
+				t.Fatalf("%s #%d: %v", step, n, err)
+			}
+			same(t, fmt.Sprintf("%s #%d", step, n), content(t, d), oldContent)
 		}
 	}
 }

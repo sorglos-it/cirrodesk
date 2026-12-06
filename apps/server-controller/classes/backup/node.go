@@ -307,20 +307,10 @@ func (n *Node) List(ctx context.Context) (core.BackupList, error) {
 // ended. While it runs the app is held (Locks): its container is stopped and
 // nothing starts it, and afterwards it starts again if it is active.
 func (n *Node) RestoreApp(ctx context.Context, run, app string) error {
-	a, err := n.Apps.App(ctx, app)
-	if errors.Is(err, dbapi.ErrNotFound) || err == nil && a.Version == "" {
-		return ErrNoApp
-	}
-	if err != nil {
+	// A quick refusal only: an activation or an update may change the row
+	// until the locks are held, so it is read again below and that row counts.
+	if _, _, _, err := n.restorable(ctx, run, app); err != nil {
 		return err
-	}
-	f, idx, p, err := n.Store.OpenPart(run, backup.AppPart(app))
-	if err != nil {
-		return fmt.Errorf("%w: %v", ErrNoRun, err)
-	}
-	f.Close()
-	if store.Newer(p.AppVersion, a.Version) {
-		return ErrNewer
 	}
 	unlock, err := n.Store.Lock()
 	if err != nil {
@@ -331,11 +321,19 @@ func (n *Node) RestoreApp(ctx context.Context, run, app string) error {
 		unlock()
 		return backup.ErrBusy
 	}
+	a, idx, p, err := n.restorable(ctx, run, app)
+	if err != nil {
+		release()
+		unlock()
+		return err
+	}
 	bg := context.WithoutCancel(ctx)
 	err = n.slot.Start(backup.Job{Kind: core.JobRestoreApp, Run: run, App: app}, n.Now, func() (string, error) {
 		defer unlock()
+		// Started before the app is let go: an update waiting for it would
+		// otherwise set up its container beside one started from this row.
+		defer release()
 		err := n.restore(bg, run, idx.Node, a, p)
-		release()
 		if a.Active {
 			n.Start(bg, a)
 		}
@@ -349,6 +347,27 @@ func (n *Node) RestoreApp(ctx context.Context, run, app string) error {
 		unlock()
 	}
 	return err
+}
+
+// restorable reads the row of app and the part of run, and refuses what
+// RestoreApp must not do.
+func (n *Node) restorable(ctx context.Context, run, app string) (dbapi.App, backup.Index, backup.Part, error) {
+	a, err := n.Apps.App(ctx, app)
+	if errors.Is(err, dbapi.ErrNotFound) || err == nil && a.Version == "" {
+		return a, backup.Index{}, backup.Part{}, ErrNoApp
+	}
+	if err != nil {
+		return a, backup.Index{}, backup.Part{}, err
+	}
+	f, idx, p, err := n.Store.OpenPart(run, backup.AppPart(app))
+	if err != nil {
+		return a, idx, p, fmt.Errorf("%w: %v", ErrNoRun, err)
+	}
+	f.Close()
+	if store.Newer(p.AppVersion, a.Version) {
+		return a, idx, p, ErrNewer
+	}
+	return a, idx, p, nil
 }
 
 func (n *Node) restore(ctx context.Context, run, node string, a dbapi.App, p backup.Part) error {
