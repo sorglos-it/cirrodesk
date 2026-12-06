@@ -32,7 +32,8 @@ func ReleaseFiles(part string) []string { return slices.Clone(releaseFiles[part]
 // WalkRelease reads the archive of a program part (ReleaseAPI,
 // ReleaseController) and calls fn for every program once its header has been
 // checked: a regular file, not sparse, named exactly as ReleaseFiles names it
-// (no "./", no directory), each name once, at most MaxProgram bytes.
+// (no "./", no directory), each name once, at least one and at most
+// MaxProgram bytes.
 //
 // Whether every name was there is only known after the last call to fn, so
 // on any error the caller must discard everything fn already received. An
@@ -56,7 +57,9 @@ func WalkRelease(r io.Reader, part string, fn func(name string, size int64, body
 			}
 			break
 		}
-		if err != nil || h.Typeflag != tar.TypeReg || sparse(h) || h.Size < 0 || h.Size > MaxProgram {
+		// An empty program is no program; refused here and not left to a
+		// health check after it is in place.
+		if err != nil || h.Typeflag != tar.TypeReg || sparse(h) || h.Size <= 0 || h.Size > MaxProgram {
 			return ErrReleaseFile
 		}
 		i := slices.Index(want, h.Name)
