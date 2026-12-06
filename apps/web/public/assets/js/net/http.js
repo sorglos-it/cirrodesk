@@ -28,7 +28,7 @@ import * as wire from "../contracts/wire.js";
 // different words are two places that drift apart.
 export class ApiError extends Error {
   constructor(code, retryAfter = 0) {
-    super(wire.message(code) || "Unbekannter Fehler.");
+    super(wire.message(code) || "net: unknown error");
     this.name = "ApiError";
     this.code = code;
     this.retryAfter = retryAfter;

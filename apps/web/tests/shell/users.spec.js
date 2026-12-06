@@ -697,7 +697,7 @@ test("a change the trust list would refuse is never signed and never sent", asyn
       return { threw: e.message, signed };
     }
   });
-  expect(out.threw).toBe("Diese Änderung ergibt keine gültige Vertrauensliste.");
+  expect(out.threw).toBe("users: this change makes no valid trust list");
   // The signature is the LAST thing to happen, so a change that does not hold
   // up never gives one away.
   expect(out.signed).toBe(0);

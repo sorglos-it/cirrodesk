@@ -231,7 +231,7 @@ export async function buildNextVersion(version, change, { now, signer }) {
   next.issued = now;
   change(next);
   sortAll(next); // users, roles, nodes, stores and auto by id, name or target
-  if (!trust.validateList(next)) throw new Error("Diese Änderung ergibt keine gültige Vertrauensliste.");
+  if (!trust.validateList(next)) throw new Error("users: this change makes no valid trust list");
   const payload = trust.encodeList(next);
   // The signature is the person's own, asked for by confirm.js, and a person
   // may say no: null is an answer and nothing is built out of it.
@@ -979,7 +979,7 @@ class Users {
   askNewRole(input, from, msg) {
     const name = input.value.trim();
     // Said HERE and not left to buildNextVersion: a refusal of the whole
-    // version would say "Diese Änderung ergibt keine gültige Vertrauensliste."
+    // version would say "users: this change makes no valid trust list"
     // about a typo in one field - the same reason askAddress says its own
     // sentence. And it is said BEFORE anybody is asked for their key: a
     // signature over bytes that were never going to be accepted is a password
@@ -1231,7 +1231,7 @@ class Users {
       // waiting one of that name (join.keep stores by node id). The admin then
       // saw this row with the other machine's fingerprint, pressed Aufnehmen,
       // and read "Die Anlage antwortet gerade nicht." - the error really
-      // thrown was "Diese Änderung ergibt keine gültige Vertrauensliste.", and
+      // thrown was "users: this change makes no valid trust list", and
       // reason() has no prefix for it, so it fell to the sentence about
       // reachability. Nothing was unreachable; the name was taken.
       const taken = this.nameTaken(n.node);
@@ -1388,7 +1388,7 @@ class Users {
           // is there; a list it is not in is not one this screen was drawn
           // from, and writing a second node of that id would be a fork of the
           // name rather than a change of the address.
-          if (!node) throw new Error("Dieser Server steht nicht mehr in der Vertrauensliste.");
+          if (!node) throw new Error("users: this server is no longer in the trust list");
           node.url = neu;
         });
         Users.say(box, t("users.addr.done", { name: n.id }));
@@ -1446,7 +1446,7 @@ class Users {
           // The version is built from the list the shell verified, so the node
           // is there; a list it is not in is not the one this screen was drawn
           // from.
-          if (!node) throw new Error("Dieser Server steht nicht mehr in der Vertrauensliste.");
+          if (!node) throw new Error("users: this server is no longer in the trust list");
           // Set, not merged: what the person ticked IS the answer, and the
           // version is built from the list in force - so a neighbour who
           // changed this node in between is overwritten by a choice that was
