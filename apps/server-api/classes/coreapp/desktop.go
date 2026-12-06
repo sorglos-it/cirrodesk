@@ -151,13 +151,14 @@ func (d *Dispatcher) apps(ctx context.Context, rq *Call) ([]byte, error) {
 	if err != nil {
 		return nil, failWhy(wire.CodeUnreachable, reason.DB)
 	}
-	out := make([]core.DesktopApp, 0, len(list)+2)
-	// The two core apps are always there and only for admins; their UI is part
-	// of the shell, so they carry no entry and no node.
+	out := make([]core.DesktopApp, 0, len(list)+3)
+	// The core apps are always there and only for admins; their UI is part of
+	// the shell, so they carry no entry and no node.
 	if rq.Admin {
 		out = append(out,
 			core.DesktopApp{ID: core.AppStore, Name: "App-Store", State: core.AppOK, Core: true},
-			core.DesktopApp{ID: core.AppUsers, Name: "Benutzer & Rechte", State: core.AppOK, Core: true})
+			core.DesktopApp{ID: core.AppUsers, Name: "Benutzer & Rechte", State: core.AppOK, Core: true},
+			core.DesktopApp{ID: core.AppBackup, Name: "Sicherung", State: core.AppOK, Core: true})
 	}
 	for _, a := range list {
 		if !a.Active || a.Version == "" || !rq.Rights[a.ID+"/"+core.RightUse] {

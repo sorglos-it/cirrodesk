@@ -214,6 +214,16 @@ func (s *Server) ensure(ctx context.Context, app, name string, l runtime.Limits)
 			return refuse(wire.CodeUnreachable), ReasonRunDir
 		}
 	}
+	// Held from the question to the start: a restore that takes the app in
+	// between would otherwise find its container started again on the data
+	// it is swapping.
+	if s.d.Guard != nil {
+		release, ok := s.d.Guard(app)
+		if !ok {
+			return refuse(wire.CodeUnreachable), ReasonRestoring
+		}
+		defer release()
+	}
 	up, err := s.d.Engine.Running(ctx, name)
 	if err != nil {
 		return refuse(wire.CodeUnreachable), ReasonContainer

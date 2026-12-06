@@ -322,7 +322,8 @@ func Critical(a Action, params Params) bool {
 	case *UninstallParams:
 		return !v.KeepData
 	}
-	return a.App == AppStore && (a.Name == ActUpload || a.Name == ActDeleteData)
+	return a.App == AppStore && (a.Name == ActUpload || a.Name == ActDeleteData) ||
+		a.App == AppBackup && a.Name == ActRestoreApp
 }
 
 // ValidRight reports whether r is "<app>/use" or "<app>/<action>" for an app from a store.

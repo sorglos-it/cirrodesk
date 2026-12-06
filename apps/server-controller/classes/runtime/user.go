@@ -573,3 +573,36 @@ func writeWhole(file, body string) error {
 	}
 	return nil
 }
+
+// IDsOf answers the numbers the files of app are owned by on this machine: its
+// user, its group, and the first id of its ranges in /etc/subuid and
+// /etc/subgid. A backup keeps them, because useradd and ensureSubIDs choose
+// other numbers on a new machine and a restore has to map the owners (A22).
+func IDsOf(app string) (uid, gid, subuid, subgid uint32, err error) {
+	if !wire.ValidAppID(app) {
+		return 0, 0, 0, 0, ErrApp
+	}
+	name := UserName(app)
+	u, err := ofUserDB(name, app)
+	if err != nil {
+		return 0, 0, 0, 0, err
+	}
+	starts := [2]uint32{}
+	for i, file := range []string{paths.subuid, paths.subgid} {
+		_, rs, err := readSubIDs(file)
+		if err != nil {
+			return 0, 0, 0, 0, err
+		}
+		found := false
+		for _, r := range rs {
+			if r.name == name && r.start <= 1<<32-SubIDCount {
+				starts[i], found = uint32(r.start), true
+				break
+			}
+		}
+		if !found {
+			return 0, 0, 0, 0, errors.Join(ErrSubID, errors.New("no range for "+name+" in "+file))
+		}
+	}
+	return u.UID, u.GID, starts[0], starts[1], nil
+}

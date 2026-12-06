@@ -183,6 +183,8 @@ type Deps struct {
 	// wiring rather than through this comment.
 	Store   Store
 	Updates Updates
+	// Backup carries out cd.backup/api/* (backup.go). nil: E_NOTFOUND.
+	Backup Backup
 	// Parts is what the minute round found about the nodes of the trust list
 	// (server/missing.go). It may be nil: then every API but this one reads
 	// as offline and no part counts as missing.
@@ -241,6 +243,7 @@ func New(d Deps) *Dispatcher {
 	dp.registerDesktop()
 	dp.registerUsers()
 	dp.registerStore()
+	dp.registerBackup()
 	return dp
 }
 
