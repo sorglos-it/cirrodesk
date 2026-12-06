@@ -202,7 +202,7 @@ Sie kommt als Vertragsänderung nach der Freigabe der Verträge und vor den Plä
 | `noise.json` | ein Ende-zu-Ende-Handschlag mit festen Schlüsseln und Transportnachrichten; `prologues`: je ein OPEN mit seinen `params`- und `task`-Bytes (base64url, leer, wenn das Feld fehlt), Prolog und Nachricht 1 | `noisep`: `TestVectors` |
 | `tunnel.json` | Kopplungscode (mit `tls`) mit MAC und Fingerabdruck, `pairCheck` (`tunnel.PairCode.Check`), `join` (Beitrittscode und Anfrage mit `node`, `tls`, `url`, MAC nach `tunnel.JoinMAC` und `fingerprint` nach `tunnel.JoinFingerprint`), `tlsPin` (Fingerabdruck von `tls/api.pem`) | `tunnel`: `TestVectors` |
 | `tls/` | `api.pem`: TLS-Zertifikat von `api-1` aus `trust.json`; `pin.sh` (von Hand) rechnet den Fingerabdruck wie `trust.TLSPin`, geprüft von `TestTLSPinScript` | `tunnel`: `TestVectors` |
-| `core.json` | ein Beispiel-Ergebnis je Kern-Aktion mit Ergebnis (auch `cd.desktop/ui-proof` und `cd.users/pending-api`; Kopplungs- und Beitrittscode sind echte Codes zur Fassung „genesis“ aus `trust.json`, `cd.store/catalog` ein echter Katalog des globalen Stores; `cd.users/nodes` ein Controller und ein fehlender API-Server mit `kind` und `since`, `entry` in `cd.desktop/apps` die erste Seite, `cd.store/updates` mit einer Zeile `needsgrants`), dazu `notice`; unter `empty` die elf Ergebnisse, die Listen sind, leer, wie `core.EncodeResult` sie schickt (`[]`) | `core`: `TestExamples` |
+| `core.json` | ein Beispiel-Ergebnis je Kern-Aktion mit Ergebnis (auch `cd.desktop/ui-proof` und `cd.users/pending-api`; Kopplungs- und Beitrittscode sind echte Codes zur Fassung „genesis“ aus `trust.json`, `cd.store/catalog` ein echter Katalog des globalen Stores; `cd.users/nodes` ein Controller, ein fehlender API-Server mit `kind` und `since` und ein MariaDB-Knoten mit `kind` `db`, dessen `node` `<host>:<port>` ist (`trust.ValidHostPort`, alle anderen `wire.ValidName`), `entry` in `cd.desktop/apps` die erste Seite, `cd.store/updates` mit einer Zeile `needsgrants`), dazu `notice`; unter `empty` die elf Ergebnisse, die Listen sind, leer, wie `core.EncodeResult` sie schickt (`[]`) | `core`: `TestExamples` |
 | `uiproof.json` | UI-Beweise gegen eine Vertrauensliste (`trust`): je Fall App, Version, Beweis, die UI-Prüfsumme, die er belegt, und ob er gilt | `core`: `TestUIProofVectors` |
 | `store.json`, `pack.json` | Katalog (mit `ui` je Version), Lizenz und Release, je mit abgelehnten: `catalogRejects` (darunter sieben Adressen, die die Grammatik brechen), `licenseRejects` (darunter eine Lizenz für eine andere App), `releaseRejects`; dazu die Werte zum Prüfen (`store`, `installation`, `installKey`, `licenseApp`, `catalogLastSeq`, `releaseLastSeq`); Verschlüsselung der Kauf-Apps | `store`: `TestVectors`, `TestPackVectors` |
 | `packui.json` | Pakete, wie `cd-store pack` sie schreibt, mit dem ui-tar von `store.PackageUI` und dessen SHA-256 | `store`: `TestPackageUIVectors` |
@@ -277,6 +277,7 @@ Vorher prüft das Budget in einem Durchgang, der nichts aufbaut:
 | Steuernachricht `hello` | `tunnel.ParseHello` | `tunnel.MaxHello` (4096) | `roles` 4 |
 | Steuernachricht `status` | `tunnel.ParseStatus` | `wire.MaxPayload` | `apps` 256 (`tunnel.MaxStatusApps`), `components` 3 (Map) |
 | Steuernachricht `notify` | `core.ParseNotice` | `core.MaxNotice` (1024) | keine |
+| Antwort von `cd.store/controller/license` (`core.LicenseResult`) | `core.ParseLicenseResult` | `core.MaxLicenseResult` (1024) | keine |
 | Steuernachricht `update` | `store.ParseUpdateReport` | 4096 | keine |
 | OPEN im Tunnel | `tunnel.ParseOpen` | `wire.MaxOpenPayload` (40 KiB) | keine |
 | Kopplungs- und Beitrittscode | `tunnel.ParsePairCode`, `tunnel.ParseJoinCode` | `tunnel.MaxPairCode` (1024, der ganze Code) | keine |
@@ -296,8 +297,8 @@ Vorher prüft das Budget in einem Durchgang, der nichts aufbaut:
 | `trust-anchor.json` | `config.LoadAnchor` | `config.MaxConfig` | keine |
 
 Antworten der API, für die Go keinen Parser hat (etwa `session.LoginResult` und die Ergebnisse in
-`core.json` außer dem UI-Beweis), liest das Webinterface nach den Regeln 1, 3 bis 8 und 12 bis 14;
-ein Ergebnis hat höchstens `wire.MaxCallResult` Byte.
+`core.json` außer dem UI-Beweis und `core.LicenseResult`), liest das Webinterface nach den Regeln 1,
+3 bis 8 und 12 bis 14; ein Ergebnis hat höchstens `wire.MaxCallResult` Byte.
 
 ## Vor dem WebSocket
 

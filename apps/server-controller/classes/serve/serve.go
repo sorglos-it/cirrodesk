@@ -295,7 +295,8 @@ const DefaultMaxApps = 128
 // New returns the server of these dependencies.
 func New(d Deps) *Server {
 	s := &Server{d: d}
-	s.acts = map[name]action{trustKey: s.trust, installKey: s.install, migrateKey: s.migrate}
+	s.acts = map[name]action{trustKey: s.trust, installKey: s.install, migrateKey: s.migrate,
+		licenseKey: s.license}
 	// ONLY WHAT THIS BUILD REALLY CARRIES OUT goes in. An activate channel on
 	// a server wired without an installer ends E_INTERNAL either way - with
 	// the key it ends there inside the action (activate.go), without it at the

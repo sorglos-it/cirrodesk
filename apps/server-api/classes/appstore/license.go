@@ -352,7 +352,7 @@ func (st *Stores) InstallKey(ctx context.Context) (core.InstallKey, error) {
 	return core.InstallKey{Installation: id, Key: enc.Bytes(key.PublicKey().Bytes())}, nil
 }
 
-// PushLicenses hands send the newest licence of every paid app, for the
+// PushLicenses hands send the newest licence of every active paid app, for the
 // controller the app runs on (cd.store/controller/license).
 //
 // Who calls it: server.Server.hello, on every tunnel that comes up -- so a
@@ -384,6 +384,11 @@ func (st *Stores) PushLicenses(ctx context.Context, send func(node, app string, 
 	}
 	var failed []error
 	for _, a := range apps {
+		// A controller takes no licence for an app it does not run (E_NOTFOUND),
+		// and an inactive row would put that refusal into the log at every hello.
+		if !a.Active {
+			continue
+		}
 		_, env, ok, err := st.License(ctx, a.ID)
 		if errors.Is(err, ErrLicense) {
 			// A licence this API cannot judge is not sent on; the app stays

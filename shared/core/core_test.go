@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"reflect"
 	"runtime"
@@ -317,6 +318,53 @@ func TestParseNotice(t *testing.T) {
 	for _, c := range bad {
 		if _, err := ParseNotice([]byte(c.body)); err != ErrNotice {
 			t.Errorf("%s: got %v, want %v", c.name, err, ErrNotice)
+		}
+	}
+}
+
+func TestParseLicenseResult(t *testing.T) {
+	for _, state := range []string{LicenseNone, LicenseValid, LicenseGrace, LicenseExpired} {
+		want := LicenseResult{App: "org.sorglos.terminal", State: state}
+		b, err := json.Marshal(want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Round trip: what Go writes is what it reads back.
+		if got, err := ParseLicenseResult(b); err != nil || got != want {
+			t.Errorf("%s: got %+v, %v", state, got, err)
+		}
+	}
+	// The longest app ID, every byte written as a \u escape: the budget has to
+	// take what the JSON may legally say, not only what Go writes.
+	long := "org.sorglos." + strings.Repeat("a", 88)
+	if !wire.ValidAppID(long) || wire.ValidAppID(long+"a") {
+		t.Fatal("the longest app ID of this case is not the longest")
+	}
+	var escaped strings.Builder
+	for _, c := range []byte(long) {
+		fmt.Fprintf(&escaped, `\u%04x`, c)
+	}
+	if got, err := ParseLicenseResult([]byte(`{"app":"` + escaped.String() + `","state":"valid"}`)); err != nil || got.App != long {
+		t.Errorf("an escaped app ID of the longest length: %+v, %v", got, err)
+	}
+	bad := []struct{ name, body string }{
+		{"unknown state", `{"app":"org.sorglos.terminal","state":"paid"}`},
+		{"state in other case", `{"app":"org.sorglos.terminal","state":"Valid"}`},
+		{"no state", `{"app":"org.sorglos.terminal"}`},
+		{"no app", `{"state":"valid"}`},
+		{"core app", `{"app":"cd.store","state":"valid"}`},
+		{"invalid app id", `{"app":"Terminal","state":"valid"}`},
+		{"unknown member", `{"app":"org.sorglos.terminal","state":"valid","x":1}`},
+		{"member in other case", `{"App":"org.sorglos.terminal","state":"valid"}`},
+		{"duplicate member", `{"app":"org.sorglos.terminal","state":"valid","state":"expired"}`},
+		{"null", `{"app":"org.sorglos.terminal","state":null}`},
+		{"not an object", `["org.sorglos.terminal","valid"]`},
+		{"trailing data", `{"app":"org.sorglos.terminal","state":"valid"} {}`},
+		{"over MaxLicenseResult", `{"app":"org.sorglos.terminal","state":"valid"}` + strings.Repeat(" ", MaxLicenseResult)},
+	}
+	for _, c := range bad {
+		if _, err := ParseLicenseResult([]byte(c.body)); err != ErrLicenseResult {
+			t.Errorf("%s: got %v, want %v", c.name, err, ErrLicenseResult)
 		}
 	}
 }
@@ -1149,7 +1197,8 @@ func examples(t testing.TB) map[string]any {
 		"cd.users/pair-code":    PairCodeResult{Code: pair.String(), Expires: 1790086400},
 		"cd.users/join-code":    PairCodeResult{Code: join.String(), Expires: 1790086400},
 		"cd.users/nodes": []NodeInfo{{Node: "ctl-1", Kind: string(trust.NodeController), Online: true, Roles: []string{tunnel.RoleServices}, Version: "1.0.0", Arch: "amd64"},
-			{Node: "api-2", Kind: string(trust.NodeAPI), Since: 1790000000}},
+			{Node: "api-2", Kind: string(trust.NodeAPI), Since: 1790000000},
+			{Node: "db-1.cd.test:3306", Kind: PartDB, Online: true}},
 		"cd.users/pending": []Pending{{Name: "dienste", Key: bytes.Repeat([]byte{0xC1}, 32), Since: 1790000000}},
 		"cd.users/pending-api": []PendingAPI{{Node: "api-2", Noise: apiDH.Public, Sign: enc.Bytes(apiSign.Public().(ed25519.PublicKey)),
 			TLS: apiPin, URL: "wss://api-2.test:7443/tunnel", Since: 1790000000}},
@@ -1204,7 +1253,7 @@ func TestExamples(t *testing.T) {
 	}
 	// The rows are hints, but they name real nodes and real roles.
 	for _, n := range examples["cd.users/nodes"].([]NodeInfo) {
-		if !wire.ValidName(n.Node) {
+		if !validNodeRow(n) {
 			t.Errorf("node row %q", n.Node)
 		}
 		switch n.Kind {
@@ -1488,6 +1537,26 @@ func FuzzParseNotice(f *testing.F) {
 	})
 }
 
+func FuzzParseLicenseResult(f *testing.F) {
+	f.Add([]byte(`{"app":"org.sorglos.terminal","state":"valid"}`))
+	f.Add([]byte(`{"app":"org.sorglos.terminal","state":"expired"}`))
+	f.Fuzz(func(t *testing.T, b []byte) {
+		r, err := ParseLicenseResult(b)
+		if err != nil {
+			return
+		}
+		// What passes encodes to a result that passes again, unchanged.
+		out, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		back, err := ParseLicenseResult(out)
+		if err != nil || back != r {
+			t.Fatalf("%q -> %s: %+v, %v", b, out, back, err)
+		}
+	})
+}
+
 func FuzzReadTransfer(f *testing.F) {
 	for _, tr := range []Transfer{testTransfer(), testRelease()} {
 		var buf bytes.Buffer
@@ -1541,4 +1610,33 @@ func FuzzParseUIProof(f *testing.F) {
 			t.Fatalf("%s -> %s, %v", out, again, err)
 		}
 	})
+}
+
+// validNodeRow is the rule for NodeInfo.Node: a database node is named by its
+// host:port, every other part by its trust list ID. contracts/core.js
+// nodeInfoFault holds the same.
+func validNodeRow(n NodeInfo) bool {
+	if n.Kind == PartDB {
+		return trust.ValidHostPort(n.Node)
+	}
+	return wire.ValidName(n.Node)
+}
+
+// TestANodeIsNamedByItsKind: neither name passes under the other kind.
+func TestANodeIsNamedByItsKind(t *testing.T) {
+	for _, c := range []struct {
+		n  NodeInfo
+		ok bool
+	}{
+		{NodeInfo{Node: "db-1.cd.test:3306", Kind: PartDB}, true},
+		{NodeInfo{Node: "10.0.0.5:3306", Kind: PartDB}, true},
+		{NodeInfo{Node: "api-2", Kind: string(trust.NodeAPI)}, true},
+		{NodeInfo{Node: "db-1", Kind: PartDB}, false},
+		{NodeInfo{Node: "db-1.cd.test:3306", Kind: string(trust.NodeAPI)}, false},
+		{NodeInfo{Node: "db-1.cd.test:3306", Kind: string(trust.NodeController)}, false},
+	} {
+		if got := validNodeRow(c.n); got != c.ok {
+			t.Errorf("%s %q: %v, want %v", c.n.Kind, c.n.Node, got, c.ok)
+		}
+	}
 }
