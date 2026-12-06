@@ -99,11 +99,14 @@ func TestTable(t *testing.T) {
 	// cd.users/controller/trust only the API, without a user. Every action has
 	// someone who opens it.
 	shellRoot := map[string]bool{
-		AppStore + "/" + ServiceController + "/" + ActActivate:   true,
-		AppStore + "/" + ServiceController + "/" + ActDeactivate: true,
-		AppStore + "/" + ServiceController + "/" + ActUninstall:  true,
-		AppStore + "/" + ServiceController + "/" + ActDeleteData: true,
-		AppStore + "/" + ServiceController + "/" + ActInstall:    true,
+		AppStore + "/" + ServiceController + "/" + ActActivate:    true,
+		AppStore + "/" + ServiceController + "/" + ActDeactivate:  true,
+		AppStore + "/" + ServiceController + "/" + ActUninstall:   true,
+		AppStore + "/" + ServiceController + "/" + ActDeleteData:  true,
+		AppStore + "/" + ServiceController + "/" + ActInstall:     true,
+		AppBackup + "/" + ServiceController + "/" + ActBackup:     true,
+		AppBackup + "/" + ServiceController + "/" + ActList:       true,
+		AppBackup + "/" + ServiceController + "/" + ActRestoreApp: true,
 	}
 	n = 0
 	for _, a := range All() {
@@ -431,6 +434,8 @@ func TestCritical(t *testing.T) {
 		{"upload", action(t, AppStore, ServiceAPI, ActUpload), nil, true},
 		{"delete kept data", action(t, AppStore, ServiceController, ActDeleteData), &AppParams{}, true},
 		{"list users", action(t, AppUsers, ServiceAPI, ActList), nil, false},
+		{"restore the data of an app", action(t, AppBackup, ServiceController, ActRestoreApp), nil, true},
+		{"back up", action(t, AppBackup, ServiceController, ActBackup), nil, false},
 	}
 	for _, c := range cases {
 		if got := Critical(c.a, c.p); got != c.want {
