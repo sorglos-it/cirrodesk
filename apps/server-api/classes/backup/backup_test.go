@@ -1,0 +1,107 @@
+package backup
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+
+	sbackup "github.com/sorglos-it/cirrodesk/shared/backup"
+	"github.com/sorglos-it/cirrodesk/shared/core"
+)
+
+func newNode(t *testing.T) *Node {
+	t.Helper()
+	base := t.TempDir()
+	k, err := sbackup.Derive(bytes.Repeat([]byte{9}, 64))
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.Mkdir(filepath.Join(base, "runs"), 0o700)
+	s, err := sbackup.OpenStore(filepath.Join(base, "runs"), k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	s.Free = func(string) (int64, error) { return 1 << 40, nil }
+	db := filepath.Join(base, "api.db")
+	os.WriteFile(db, []byte("sqlite"), 0o600)
+	clock := time.Date(2026, 12, 6, 12, 10, 0, 0, time.UTC)
+	return &Node{Store: s, Node: "api-1", Program: "cd-api 1.2.3", DBFile: db,
+		Copy: func(_ context.Context, target string) error {
+			b, err := os.ReadFile(db)
+			if err != nil {
+				return err
+			}
+			return os.WriteFile(target, b, 0o600)
+		},
+		Tmp: filepath.Join(base, "tmp"), DataRoot: base,
+		Now: func() time.Time { clock = clock.Add(time.Second); return clock }}
+}
+
+func TestBackupAndRestoreTheDatabase(t *testing.T) {
+	n := newNode(t)
+	ctx := context.Background()
+	run, err := n.Backup(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var l core.BackupList
+	for range 2000 {
+		if l, _ = n.List(ctx); l.Job != nil && l.Job.State != core.JobRunning {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if l.Job == nil || l.Job.State != core.JobOK || len(l.Runs) != 1 || l.Runs[0].Run != run ||
+		len(l.Runs[0].Parts) != 1 || l.Runs[0].Parts[0].Part != sbackup.PartAPI {
+		t.Fatalf("%+v %+v", l, l.Job)
+	}
+	if _, err := os.Stat(n.Tmp); !os.IsNotExist(err) {
+		t.Fatalf("the copy is left: %v", err)
+	}
+	// The way back: no database in place, then the same one, then another.
+	os.Remove(n.DBFile)
+	if err := n.Restore(run, io.Discard); err != nil {
+		t.Fatal(err)
+	}
+	if b, _ := os.ReadFile(n.DBFile); string(b) != "sqlite" {
+		t.Fatalf("restored %q", b)
+	}
+	if err := n.Restore(run, io.Discard); err != nil {
+		t.Fatalf("again: %v", err)
+	}
+	os.WriteFile(n.DBFile, []byte("lebt"), 0o600)
+	if err := n.Restore(run, io.Discard); !errors.Is(err, ErrDBThere) {
+		t.Fatalf("a living database: %v", err)
+	}
+	if b, _ := os.ReadFile(n.DBFile); string(b) != "lebt" {
+		t.Fatalf("overwritten: %q", b)
+	}
+	if err := n.Restore("2026-12-06T000000Z", io.Discard); !errors.Is(err, ErrNoRun) {
+		t.Fatalf("a run that is not there: %v", err)
+	}
+}
+
+func TestATamperedBackupIsNotRestored(t *testing.T) {
+	n := newNode(t)
+	run, _, err := n.Run(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	part := filepath.Join(n.Store.Dir(), run, sbackup.FileOf(sbackup.PartAPI))
+	b, _ := os.ReadFile(part)
+	b[len(b)-40] ^= 1
+	os.WriteFile(part, b, 0o600)
+	os.Remove(n.DBFile)
+	if err := n.Restore(run, io.Discard); err == nil {
+		t.Fatal("restored")
+	}
+	if _, err := os.Stat(n.DBFile); !os.IsNotExist(err) {
+		t.Fatalf("a database was written: %v", err)
+	}
+}

@@ -51,6 +51,13 @@ func TestRunKnowsFourWaysAndNoMore(t *testing.T) {
 		// reaches a default path: the admin would not see which file they got.
 		{"backup without a target", []string{"backup"}, 2},
 		{"backup with two targets", []string{"backup", "/tmp/a.db", "/tmp/b.db"}, 2},
+		{"sicherung", []string{"sicherung"}, 1},
+		{"sicherung with an argument", []string{"sicherung", "/tmp/x"}, 2},
+		{"restore", []string{"restore", "2026-12-06T121000Z"}, 1},
+		// A run is a name in backup.Dir, never a path.
+		{"restore without a run", []string{"restore"}, 2},
+		{"restore of a path", []string{"restore", "/tmp/2026-12-06T121000Z"}, 2},
+		{"restore of a path up", []string{"restore", "../2026-12-06T121000Z"}, 2},
 		{"join", []string{"-join", "CDJOIN-xyz"}, 1},
 		{"an unknown subcommand", []string{"zerstoere-alles"}, 2},
 		{"a subcommand with an argument too many", []string{"migrate", "now"}, 2},

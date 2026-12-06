@@ -24,9 +24,11 @@ import (
 	"time"
 
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/apitls"
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/backup"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/dbopen"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/join"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/server"
+	sbackup "github.com/sorglos-it/cirrodesk/shared/backup"
 	"github.com/sorglos-it/cirrodesk/shared/config"
 
 	// The database part of this installation. Blank, because nothing of this
@@ -72,6 +74,10 @@ func run(args []string) int {
 		return migrate(ctx, *path)
 	case cmd == "backup":
 		return backupRun(ctx, *path, arg)
+	case cmd == "sicherung":
+		return sicherungRun(ctx, *path)
+	case cmd == "restore":
+		return restoreRun(*path, arg)
 	case *joinCode != "":
 		return joinRun(ctx, *path, *joinCode)
 	}
@@ -110,12 +116,12 @@ func subcommand(args []string) (rest []string, cmd, arg string, ok bool) {
 		// two and say nothing about the other.
 		switch {
 		case cmd == "":
-			if a != "migrate" && a != "backup" {
+			if a != "migrate" && a != "backup" && a != "sicherung" && a != "restore" {
 				fmt.Fprintf(os.Stderr, "cd-api: unbekannter Befehl %q\n", a)
 				return nil, "", "", false
 			}
 			cmd = a
-		case cmd == "backup" && arg == "":
+		case (cmd == "backup" || cmd == "restore") && arg == "":
 			arg = a
 		default:
 			fmt.Fprintf(os.Stderr, "cd-api: zu viele Angaben hinter %q: %q\n", cmd, a)
@@ -129,7 +135,56 @@ func subcommand(args []string) (rest []string, cmd, arg string, ok bool) {
 		fmt.Fprintln(os.Stderr, "cd-api: backup braucht den Namen der Datei, die geschrieben werden soll: cd-api backup /pfad/sicherung.db")
 		return nil, "", "", false
 	}
+	// restore takes the name of a run and nothing else: never a path.
+	if cmd == "restore" && !sbackup.ValidRun(arg) {
+		fmt.Fprintln(os.Stderr, "cd-api: restore braucht den Namen einer Sicherung in "+backup.Dir+", etwa 2026-12-06T121000Z")
+		return nil, "", "", false
+	}
 	return rest, cmd, arg, true
+}
+
+// sicherungRun is cd-api sicherung: one run of this API's own SQLite into
+// backup.Dir, for the nightly timer; the API may keep running.
+func sicherungRun(ctx context.Context, path string) int {
+	cfg, ok := load(path)
+	if !ok {
+		return 1
+	}
+	n, err := backup.Of(cfg, Version)
+	if errors.Is(err, backup.ErrNotSQLite) {
+		fmt.Println("Diese API hat keine eigene Datenbank (MariaDB): gesichert wird sie auf den Datenbankservern mit cd-controller sicherung.")
+		return 0
+	}
+	if err != nil {
+		slog.Error("die Sicherung kann nicht beginnen", "dir", backup.Dir, "error", err)
+		return 1
+	}
+	run, msg, err := n.Run(ctx)
+	if err != nil {
+		slog.Error("die Sicherung ist fehlgeschlagen", "error", err)
+		return 1
+	}
+	fmt.Printf("Sicherung %s geschrieben: %s.\n", run, msg)
+	return 0
+}
+
+// restoreRun is cd-api restore <run>: the database of a run goes where none is.
+// The API is stopped - a database file in place is never overwritten.
+func restoreRun(path, run string) int {
+	cfg, ok := load(path)
+	if !ok {
+		return 1
+	}
+	n, err := backup.Of(cfg, Version)
+	if err != nil {
+		slog.Error("das Zurückspielen kann nicht beginnen", "dir", backup.Dir, "error", err)
+		return 1
+	}
+	if err := n.Restore(run, os.Stdout); err != nil {
+		slog.Error("das Zurückspielen ist fehlgeschlagen", "error", err)
+		return 1
+	}
+	return 0
 }
 
 // load reads api.json and says so in German when it cannot.

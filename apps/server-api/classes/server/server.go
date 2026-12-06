@@ -26,6 +26,7 @@ import (
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/apitls"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/appstore"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/audit"
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/backup"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/browser"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/controllers"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/coreapp"
@@ -237,9 +238,18 @@ func Build(ctx context.Context, cfg *config.API, version string) (*Server, error
 	// operating system's directory, which is a RAM disk on many systems.
 	up := &updates.Updates{S: s, Stores: st, Tunnels: updates.FromRegistry(tunnels),
 		Send: st.Send, Log: lg, Spool: SpoolDir}
+	// The backup of this API's own SQLite (A22). Assigned only when there: a
+	// nil *Node in the interface would be a Backup that is not nil.
+	var bk coreapp.Backup
+	if n, err := backup.Of(cfg, version); err == nil {
+		bk = n
+	} else if !errors.Is(err, backup.ErrNotSQLite) {
+		slog.Info("this API has no folder for its backups, cd.backup/api is not served",
+			"dir", backup.Dir, "err", err)
+	}
 	d := coreapp.New(coreapp.Deps{S: s, Log: lg, Login: lh, Tunnels: tunnels,
 		Controllers: ctl, Sessions: sessions, Join: jn, Relay: coreRelay{rl},
-		Store: st, Updates: up})
+		Store: st, Updates: up, Backup: bk})
 	bs := &browser.Server{S: s, Login: lh, Open: d, Sessions: sessions}
 	sh := &setup.Handler{S: s, CodeFile: SetupCodeFile}
 	if _, err := sh.EnsureCode(); err != nil {

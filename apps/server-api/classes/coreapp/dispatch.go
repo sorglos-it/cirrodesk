@@ -180,6 +180,8 @@ type Deps struct {
 	// wiring rather than through this comment.
 	Store   Store
 	Updates Updates
+	// Backup carries out cd.backup/api/* (backup.go). nil: E_NOTFOUND.
+	Backup Backup
 }
 
 // Call is one core action the API carries out itself.
@@ -228,6 +230,7 @@ func New(d Deps) *Dispatcher {
 	dp.registerDesktop()
 	dp.registerUsers()
 	dp.registerStore()
+	dp.registerBackup()
 	return dp
 }
 
