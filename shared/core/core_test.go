@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"fmt"
 	"io"
 	"reflect"
 	"runtime"
@@ -317,6 +318,53 @@ func TestParseNotice(t *testing.T) {
 	for _, c := range bad {
 		if _, err := ParseNotice([]byte(c.body)); err != ErrNotice {
 			t.Errorf("%s: got %v, want %v", c.name, err, ErrNotice)
+		}
+	}
+}
+
+func TestParseLicenseResult(t *testing.T) {
+	for _, state := range []string{LicenseNone, LicenseValid, LicenseGrace, LicenseExpired} {
+		want := LicenseResult{App: "org.sorglos.terminal", State: state}
+		b, err := json.Marshal(want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		// Round trip: what Go writes is what it reads back.
+		if got, err := ParseLicenseResult(b); err != nil || got != want {
+			t.Errorf("%s: got %+v, %v", state, got, err)
+		}
+	}
+	// The longest app ID, every byte written as a \u escape: the budget has to
+	// take what the JSON may legally say, not only what Go writes.
+	long := "org.sorglos." + strings.Repeat("a", 88)
+	if !wire.ValidAppID(long) || wire.ValidAppID(long+"a") {
+		t.Fatal("the longest app ID of this case is not the longest")
+	}
+	var escaped strings.Builder
+	for _, c := range []byte(long) {
+		fmt.Fprintf(&escaped, `\u%04x`, c)
+	}
+	if got, err := ParseLicenseResult([]byte(`{"app":"` + escaped.String() + `","state":"valid"}`)); err != nil || got.App != long {
+		t.Errorf("an escaped app ID of the longest length: %+v, %v", got, err)
+	}
+	bad := []struct{ name, body string }{
+		{"unknown state", `{"app":"org.sorglos.terminal","state":"paid"}`},
+		{"state in other case", `{"app":"org.sorglos.terminal","state":"Valid"}`},
+		{"no state", `{"app":"org.sorglos.terminal"}`},
+		{"no app", `{"state":"valid"}`},
+		{"core app", `{"app":"cd.store","state":"valid"}`},
+		{"invalid app id", `{"app":"Terminal","state":"valid"}`},
+		{"unknown member", `{"app":"org.sorglos.terminal","state":"valid","x":1}`},
+		{"member in other case", `{"App":"org.sorglos.terminal","state":"valid"}`},
+		{"duplicate member", `{"app":"org.sorglos.terminal","state":"valid","state":"expired"}`},
+		{"null", `{"app":"org.sorglos.terminal","state":null}`},
+		{"not an object", `["org.sorglos.terminal","valid"]`},
+		{"trailing data", `{"app":"org.sorglos.terminal","state":"valid"} {}`},
+		{"over MaxLicenseResult", `{"app":"org.sorglos.terminal","state":"valid"}` + strings.Repeat(" ", MaxLicenseResult)},
+	}
+	for _, c := range bad {
+		if _, err := ParseLicenseResult([]byte(c.body)); err != ErrLicenseResult {
+			t.Errorf("%s: got %v, want %v", c.name, err, ErrLicenseResult)
 		}
 	}
 }
@@ -1474,6 +1522,26 @@ func FuzzParseNotice(f *testing.F) {
 		}
 		back, err := ParseNotice(out)
 		if err != nil || back != n {
+			t.Fatalf("%q -> %s: %+v, %v", b, out, back, err)
+		}
+	})
+}
+
+func FuzzParseLicenseResult(f *testing.F) {
+	f.Add([]byte(`{"app":"org.sorglos.terminal","state":"valid"}`))
+	f.Add([]byte(`{"app":"org.sorglos.terminal","state":"expired"}`))
+	f.Fuzz(func(t *testing.T, b []byte) {
+		r, err := ParseLicenseResult(b)
+		if err != nil {
+			return
+		}
+		// What passes encodes to a result that passes again, unchanged.
+		out, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		back, err := ParseLicenseResult(out)
+		if err != nil || back != r {
 			t.Fatalf("%q -> %s: %+v, %v", b, out, back, err)
 		}
 	})
