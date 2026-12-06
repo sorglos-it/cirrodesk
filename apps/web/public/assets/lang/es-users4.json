@@ -8,5 +8,11 @@
   "users.nochange": "No se ha cambiado nada.",
   "users.unreadable": "Un dato de este servidor no se puede leer ({what}).",
   "users.addr.aria": "Dirección {addr}",
-  "users.right.use": "usar"
+  "users.right.use": "usar",
+  "users.col.kind": "Tipo",
+  "users.col.since": "Falta desde",
+  "users.kind.controller": "Controlador",
+  "users.kind.api": "Servidor API",
+  "users.kind.db": "Base de datos",
+  "users.missing": "Falta una parte: {kind} «{name}» no está accesible desde {when}."
 }

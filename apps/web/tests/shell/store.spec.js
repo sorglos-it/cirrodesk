@@ -537,10 +537,12 @@ test("a refusal with nothing to say keeps the sentence the shell has", async ({ 
 test("the target list offers only controllers that are online and run services", async ({ page }) => {
   await store(page, {
     nodes: [
-      { node: "pi-1", online: true, roles: ["services"], version: "1.0.0", arch: "arm64" },
-      { node: "pi-2", online: false, roles: ["services"], version: "1.0.0", arch: "arm64" },
-      { node: "api-1", online: true, roles: ["api"], version: "1.0.0", arch: "amd64" },
-      { node: "pi-3", online: true, roles: ["services", "db"], version: "1.0.0", arch: "arm64" },
+      { node: "pi-1", kind: "controller", online: true, roles: ["services"], version: "1.0.0", arch: "arm64" },
+      { node: "pi-2", kind: "controller", online: false, roles: ["services"], version: "1.0.0", arch: "arm64" },
+      { node: "api-1", kind: "controller", online: true, roles: ["api"], version: "1.0.0", arch: "amd64" },
+      { node: "pi-3", kind: "controller", online: true, roles: ["services", "db"], version: "1.0.0", arch: "arm64" },
+      // A row of another kind is no target even with the role (A8a).
+      { node: "api-2", kind: "api", online: true, roles: ["services"] },
     ],
   });
   await tab(page, "Hochladen").click();
@@ -569,8 +571,8 @@ test("a controller whose version is unreadable is still offered as a target", as
   // read.
   await store(page, {
     nodes: [
-      { node: "pi-1", online: true, roles: ["services"], version: "0.0.0-dev", arch: "arm64" },
-      { node: "pi-2", online: true, roles: ["services"], version: "1.0.0", arch: "arm64" },
+      { node: "pi-1", kind: "controller", online: true, roles: ["services"], version: "0.0.0-dev", arch: "arm64" },
+      { node: "pi-2", kind: "controller", online: true, roles: ["services"], version: "1.0.0", arch: "arm64" },
     ],
   });
   await tab(page, "Hochladen").click();
@@ -597,7 +599,7 @@ test("a role the contract does not know throws the list away, and the box names 
     // opened again, which would have changed nothing.
     await store(page, {
       nodes: [
-        { node: "pi-1", online: true, roles: ["dienste"], version: "1.0.0", arch: "arm64" },
+        { node: "pi-1", kind: "controller", online: true, roles: ["dienste"], version: "1.0.0", arch: "arm64" },
       ],
     });
     await tab(page, "Hochladen").click();

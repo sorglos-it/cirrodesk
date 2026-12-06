@@ -591,8 +591,10 @@ class Store {
       return box;
     }
     // Only a controller that is up and carries the services role can run an
-    // app. Offering any other is offering a machine the task would die on.
-    const usable = nodes.filter((n) => n.online && n.roles.includes(ROLE_SERVICES));
+    // app. Offering any other is offering a machine the task would die on;
+    // the rows of API servers and databases (A8a) are no target at all.
+    const usable = nodes.filter((n) => n.kind === trust.NODE_CONTROLLER && n.online
+      && n.roles.includes(ROLE_SERVICES));
     if (usable.length === 0) {
       box.append(el("p", "fail", t("store.act.nonode")));
       return box;

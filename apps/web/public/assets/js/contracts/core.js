@@ -60,6 +60,10 @@ export const ACT_JOIN_CODE = "join-code";
 export const ACT_PENDING = "pending";
 export const ACT_PENDING_API = "pending-api";
 export const ACT_NODES = "nodes";
+// PART_DB is the kind of a database node in cd.users/nodes (core.PartDB);
+// the other two kinds are the node kinds of the trust list.
+export const PART_DB = "db";
+const NODE_KINDS = new Set([trust.NODE_CONTROLLER, trust.NODE_API, PART_DB]);
 export const ACT_LOG = "log";
 
 export const ACT_SOURCES = "sources";
@@ -516,7 +520,9 @@ const roleRightsShape = S({ role: str, rights: A(str) });
 const pairCodeShape = S({ code: str, expires: int });
 const pendingShape = S({ name: str, key: bytes, since: int });
 const pendingAPIShape = S({ node: str, noise: bytes, sign: bytes, tls: bytes, url: str, since: int });
-const nodeInfoShape = S({ node: str, online: bool, roles: A(str), version: str, arch: str });
+const nodeInfoShape = S({
+  node: str, kind: str, online: bool, since: int, roles: A(str), version: str, arch: str,
+});
 const logEntryShape = S({
   id: str, time: int, user: str, kind: str, app: str, action: str, node: str, result: str, detail: str,
 });
@@ -768,6 +774,10 @@ const checkPendingAPI = (v) => pendingAPIFault(v) === "";
 // (docs/vertraege-v1.2.md, point 71).
 function nodeInfoFault(v) {
   if (!validName(v.node)) return "node";
+  if (!NODE_KINDS.has(v.kind)) return "kind";
+  // since is set only while a part is missing, and a part that is online
+  // is not missing: both at once is an answer nobody can show.
+  if (v.since < 0 || (v.online && v.since !== 0)) return "since";
   if (v.roles.length > MAX_NODE_ROLES || !noDuplicate(v.roles)
     || !v.roles.every((r) => NODE_ROLES.has(r))) return "roles";
   return "";
@@ -786,6 +796,10 @@ const checkNodeInfo = (v) => nodeInfoFault(v) === "";
 // caller holds it yet.
 function softenNodes(v) {
   for (const n of v) {
+    // An API one update behind this shell sends no kind (A8a): its rows
+    // are all controllers, the only kind it ever listed. A missing since
+    // reads as 0 already, which is "not missing".
+    if (n.kind === "") n.kind = trust.NODE_CONTROLLER;
     if (!optVersion(n.version)) n.version = "";
     if (n.arch !== "" && !ARCHS.has(n.arch)) n.arch = "";
   }

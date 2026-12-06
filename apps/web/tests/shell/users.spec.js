@@ -75,7 +75,7 @@ export const DEFAULTS = {
     },
   ],
   "cd.users/nodes": [
-    { node: "ctl-1", online: true, roles: ["services"], version: "1.0.0", arch: "amd64" },
+    { node: "ctl-1", kind: "controller", online: true, roles: ["services"], version: "1.0.0", arch: "amd64" },
   ],
   // A FULL page (the app asks for 50) and then one more, so that "Mehr laden"
   // has something to fetch and the end of the log is reached on the second
@@ -1556,11 +1556,11 @@ test("without a session nothing about a listed server is offered", async ({ page
 // and the window could say nothing but that it got nothing.
 test("a version the contract cannot read empties the column and keeps the row", async ({ page }) => {
   await mount(page, { answers: { "cd.users/nodes": [
-    { node: "ctl-1", online: true, roles: ["services"], version: "1.0.0", arch: "amd64" },
+    { node: "ctl-1", kind: "controller", online: true, roles: ["services"], version: "1.0.0", arch: "amd64" },
     // The row that used to take the other two with it. arch is wrong as well,
     // so both fields that are only shown are measured in one row.
-    { node: "ctl-2", online: true, roles: ["services"], version: "0.0.0-dev", arch: "riscv64" },
-    { node: "api-1", online: true, roles: ["api"], version: "1.0.0", arch: "amd64" },
+    { node: "ctl-2", kind: "controller", online: true, roles: ["services"], version: "0.0.0-dev", arch: "riscv64" },
+    { node: "api-1", kind: "controller", online: true, roles: ["api"], version: "1.0.0", arch: "amd64" },
   ] } });
   await openTab(page, "Server");
   const rows = app(page).locator(".known tbody tr.row");
@@ -1579,6 +1579,53 @@ test("a version the contract cannot read empties the column and keeps the row", 
   // one section() builds, never a sentence about an answer that did not hold.
   await expect(app(page).locator(".known .note")).toHaveText("");
 });
+
+// A8a: a part the API counts as missing - since is set, after two minute
+// rounds away - is named above the table, with its kind and the time; a part
+// that is merely offline right now (a restart) is a row and no warning.
+test("a missing part is named above the table, a short gap is not", async ({ page }) => {
+  await mount(page, { answers: { "cd.users/nodes": [
+    { node: "ctl-1", kind: "controller", online: false, since: 1790000000 },
+    { node: "ctl-2", kind: "controller", online: false, roles: ["services"] },
+    { node: "api-1", kind: "api", online: true },
+    { node: "api-2", kind: "api", online: false, since: 1790000060 },
+  ] } });
+  await openTab(page, "Server");
+  const warn = app(page).locator(".known .missing p");
+  await expect(warn).toHaveCount(2);
+  await expect(warn.nth(0)).toContainText("Mir fehlt ein Teil: Controller »ctl-1«");
+  await expect(warn.nth(1)).toContainText("API-Server »api-2«");
+  await expect(app(page).locator(".known .missing")).not.toContainText("ctl-2");
+  const rows = app(page).locator(".known tbody tr.row");
+  await expect(rows).toHaveCount(4);
+  await expect(rows.nth(1).locator(".since")).toHaveText("");
+  await expect(rows.nth(2).locator(".kind")).toHaveText("API-Server");
+  await expect(rows.nth(3).locator(".since")).not.toHaveText("");
+});
+
+// An API one update behind the shell answers without kind and since. Its
+// rows are controllers, and the list is shown as before, with no warning.
+test("an answer of an older API without kind and since is read as controllers", async ({ page }) => {
+  await mount(page, { answers: { "cd.users/nodes": [
+    { node: "ctl-1", online: false, roles: ["services"], version: "1.0.0", arch: "amd64" },
+  ] } });
+  await openTab(page, "Server");
+  const rows = app(page).locator(".known tbody tr.row");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.nth(0).locator(".kind")).toHaveText("Controller");
+  await expect(app(page).locator(".known .missing p")).toHaveCount(0);
+  await expect(app(page).locator(".known .note")).toHaveText("");
+});
+
+test("a part that is online and missing at once is no answer, and the sentence names since",
+  async ({ page }) => {
+    await mount(page, { answers: { "cd.users/nodes": [
+      { node: "ctl-1", kind: "controller", online: true, since: 1790000000 },
+    ] } });
+    await openTab(page, "Server");
+    await expect(app(page).locator(".known tbody tr.row")).toHaveCount(0);
+    await expect(app(page).locator(".known .note")).toContainText("since");
+  });
 
 test("a key of the wrong length still throws the whole answer away, and the sentence names it",
   async ({ page }) => {
