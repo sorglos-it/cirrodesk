@@ -59,6 +59,10 @@ func TestRunKnowsFourWaysAndNoMore(t *testing.T) {
 		{"restore of a path", []string{"restore", "/tmp/2026-12-06T121000Z"}, 2},
 		{"restore of a path up", []string{"restore", "../2026-12-06T121000Z"}, 2},
 		{"join", []string{"-join", "CDJOIN-xyz"}, 1},
+		// The way back of A29 (E): refused for whoever is not root, and for
+		// root by the missing configuration -- 1 either way, never 2.
+		{"anchor", []string{"anchor"}, 1},
+		{"anchor with an argument", []string{"anchor", "/etc/cd/x.json"}, 2},
 		{"an unknown subcommand", []string{"zerstoere-alles"}, 2},
 		{"a subcommand with an argument too many", []string{"migrate", "now"}, 2},
 		{"an unknown flag", []string{"-wipe"}, 2},
@@ -291,5 +295,33 @@ func TestBackupTakesItsTargetAndTheConfigurationBehindIt(t *testing.T) {
 	_, _, arg, ok = subcommand([]string{"backup", "-config", target, "/mnt/b.db"})
 	if !ok || arg != "/mnt/b.db" {
 		t.Fatalf("the value of -config was taken for the target: arg %q", arg)
+	}
+}
+
+// TestAnchorIsForRootAlone: cd-api anchor moves the pin every API of this
+// server opens its trust list by (A29, E), so anybody else is turned away
+// before a file or a database is touched -- and told why, which the missing
+// configuration behind it would otherwise answer for. Run as root, the step is
+// allowed, and this case has nothing to measure.
+func TestAnchorIsForRootAlone(t *testing.T) {
+	if os.Geteuid() == 0 {
+		t.Skip("as root cd-api anchor is allowed; this case measures the refusal")
+	}
+	missing := filepath.Join(t.TempDir(), "api.json")
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stderr
+	os.Stderr = w
+	code := run([]string{"anchor", "-config", missing})
+	os.Stderr = old
+	w.Close()
+	said, err := io.ReadAll(r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if code != 1 || !strings.Contains(string(said), "nur root") {
+		t.Fatalf("cd-api anchor as a user: exit %d, said %q; want 1 and the word that it is root's step", code, said)
 	}
 }

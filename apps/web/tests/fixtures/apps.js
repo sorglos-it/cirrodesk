@@ -21,16 +21,15 @@ export function app(o) {
   };
 }
 
-// CALC is the one honest app the hostile cases keep beside the bad ones: it
+// TERM is the one honest app the hostile cases keep beside the bad ones: it
 // is how a case tells "the desktop refused the whole list" from "the desktop
 // is broken".
 //
-// THE ID IS THE REAL ONE SINCE TASK 25 ("cd.calc" before). It is a row of a
-// list and nothing more here - the link above answers nothing but
-// cd.desktop/apps, so a window opened on it shows the frame's refusal and not
-// a calculator. That is enough for what these cases measure: names, icons,
+// It is a row of a list and nothing more here - the link above answers nothing
+// but cd.desktop/apps, so a window opened on it shows the frame's refusal and
+// not a terminal. That is enough for what these cases measure: names, icons,
 // titles and taskbar entries.
-export const CALC = app({ id: "org.sorglos.calculator", name: "Rechner", width: 300, height: 420 });
+export const TERM = app({ id: "org.sorglos.terminal", name: "Terminal", width: 600, height: 360 });
 
 // linkModule builds the module the page gets in place of shell/fake-link.js.
 // It is written out as source, not as an object: the page imports a module,

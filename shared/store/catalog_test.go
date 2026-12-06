@@ -9,6 +9,7 @@ import (
 	"encoding/pem"
 	"flag"
 	"fmt"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -654,7 +655,7 @@ func catalogRejects(t testing.TB) []catalogReject {
 		{Name: "version without ui", Catalog: withoutUI, want: ErrCatalog},
 		{Name: "ui of 31 bytes", Catalog: signed(func(c *Catalog) { c.Apps[0].Versions[0].UI = c.Apps[0].Versions[0].UI[:31] }), want: ErrCatalog},
 		{Name: "plain http url", Catalog: signed(func(c *Catalog) { c.Apps[1].Versions[0].URL = "http://cdn.cd.test/terminal-1.0.0.cd" }), want: ErrCatalog},
-		// The address grammar (validHTTPSURL): the host as trust.ValidHost
+		// The address grammar (ValidDownloadURL): the host as trust.ValidHost
 		// writes it, no user info, no fragment, nothing unprintable, at most
 		// 512 bytes. A JavaScript verifier that keeps the old loose rule
 		// passes every other case in this file and fails these.
@@ -1142,6 +1143,49 @@ func FuzzParseUpdateReport(f *testing.F) {
 		back, err := ParseUpdateReport(again)
 		if err != nil || back != r {
 			t.Fatalf("round trip of %+v: %+v, %v", r, back, err)
+		}
+	})
+}
+
+// FuzzValidDownloadURL holds what ValidDownloadURL promises whoever downloads
+// (shared/README.md, "Adressen"): an accepted address is https, at most 512
+// bytes, has a host trust accepts and a path and query of printable ASCII
+// without " ' < > \ and #. And net/url, which the HTTP client reads it with,
+// finds the same host in it, no user info and no fragment, wherever it reads
+// the address at all.
+func FuzzValidDownloadURL(f *testing.F) {
+	for _, u := range []string{
+		"https://cdn.cd.test/terminal-1.0.0.cd",
+		"https://cdn.cd.test:8443/a/b.cd?token=x&y=z",
+		"https://[2001:db8::1]:8443/x.cd",
+		"https://10.0.0.1",
+		"https://user@cdn.cd.test/x.cd",
+		"https://cdn.cd.test/x.cd#top",
+		"https://cdn.cd.test/x y",
+		"https://cdn.cd.test\\@evil.test/",
+		"http://cdn.cd.test/x.cd",
+	} {
+		f.Add(u)
+	}
+	f.Fuzz(func(t *testing.T, u string) {
+		if !ValidDownloadURL(u) {
+			return
+		}
+		rest, ok := strings.CutPrefix(u, "https://")
+		if !ok || len(u) > 512 {
+			t.Fatalf("accepted %q: not https, or longer than 512 bytes", u)
+		}
+		authority, pathQuery, _ := strings.Cut(rest, "/")
+		if !trust.ValidHost(authority) && !trust.ValidHostPort(authority) {
+			t.Fatalf("accepted %q: host %q", u, authority)
+		}
+		for i := 0; i < len(pathQuery); i++ {
+			if c := pathQuery[i]; c < 0x21 || c > 0x7e || strings.IndexByte(`"'<>\#`, c) >= 0 {
+				t.Fatalf("accepted %q: byte %#x in path or query", u, c)
+			}
+		}
+		if p, err := url.Parse(u); err == nil && (p.Scheme != "https" || p.Host != authority || p.User != nil || p.Fragment != "") {
+			t.Fatalf("accepted %q: net/url reads scheme %q, host %q, user %v, fragment %q", u, p.Scheme, p.Host, p.User, p.Fragment)
 		}
 	})
 }

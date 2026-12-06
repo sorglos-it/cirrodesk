@@ -18,16 +18,15 @@ import { test, expect, signIn, expectDesktop, skipWithoutLogin } from "../fixtur
 // output is split over the wire, and whether a real pty echo looks like the
 // stand-in's.
 //
-// THE BRIEF'S FOUR CASES ARE ALL HERE. Three of them are the brief's own; its
-// fourth is the calculator's and lives in calc.spec.js, where the nine other
-// cases about the calculator stand. What was added: the skip below, which every
+// THE BRIEF'S FOUR CASES: three of them are here; its fourth was the
+// calculator's, which no longer ships. What was added: the skip below, which every
 // case that needs a desktop has (the brief had none, and four cases would have
 // been red on an engine without Ed25519), and four more after the brief's own -
 // an ending that is NOT an error, which is what lets the cut-off case fail for
 // its own reason; the window closing on an open channel; the keyboard; the names
 // a screen reader reads. The four at the FOOT of the file came later and are
-// about the format of the channel; they have their own heading there. Eleven in
-// all, counted against `--list`.
+// about the format of the channel; they have their own heading there, and so
+// do the shell mechanisms below them that moved here from the calculator's file.
 test.beforeEach(async ({ shell }) => {
   await skipWithoutLogin(shell);
   await signIn(shell);
@@ -35,9 +34,8 @@ test.beforeEach(async ({ shell }) => {
 });
 
 // winOf finds a window by the name in its title bar. NOT by any text the window
-// holds: the app store's own surface says "Rechner" too - about a machine - and
-// since task 25 it lists the Rechner among the apps of the store, so a window
-// matched by its text is two windows.
+// holds: since task 25 the app store lists the Terminal among the apps of the
+// store, so a window matched by its text is two windows.
 const winOf = (shell, title) =>
   shell.locator(".win").filter({ has: shell.locator(".titlebar .t", { hasText: title }) });
 
@@ -384,4 +382,106 @@ test("a window wider than the service allows is reported as the limit", async ({
   // that only looked at the columns.
   expect(last.rows).toBeLessThan(MAX_DIM);
   expect(last.rows).toBeGreaterThanOrEqual(1);
+});
+
+// ---- shell mechanisms, measured on the terminal --------------------------
+//
+// These cases stood in calc.spec.js until the calculator stopped shipping.
+// They are about the frame and the shell, not about any app's own work, so
+// they moved to the one app that still runs in the frame.
+
+test("the keyboard belongs to the window in front", async ({ shell }) => {
+  const t = await terminal(shell);
+  await ready(t);
+  await expect(t.input).toBeFocused();
+  await shell.keyboard.type("5");
+  await expect(t.input).toHaveValue("5");
+  // A second window takes the focus; the terminal behind it must not eat the
+  // keys meant for that one. The app has a document of its own, and a document
+  // that does not hold the focus is handed no keys.
+  await shell.getByRole("button", { name: "Start" }).click();
+  await shell.getByRole("menuitem", { name: "App-Store", exact: true }).click();
+  await shell.keyboard.press("7");
+  await expect(t.input).toHaveValue("5");
+  // And it gets them back when it is in front again.
+  await t.win.locator(".titlebar").click();
+  await t.input.click();
+  await shell.keyboard.press("7");
+  await expect(t.input).toHaveValue("57");
+});
+
+test("typing into the start menu's search does not reach the app", async ({ shell }) => {
+  const t = await terminal(shell);
+  await ready(t);
+  await expect(t.input).toBeFocused();
+  await shell.keyboard.type("5");
+  // The open menu takes the keyboard to its search field, and the app's
+  // document is not where it is any more.
+  await shell.getByRole("button", { name: "Start" }).click();
+  await shell.keyboard.type("777");
+  await expect(shell.locator("#smsearch")).toHaveValue("777");
+  await expect(t.input).toHaveValue("5");
+});
+
+test("a closed app leaves nothing of itself in the shell", async ({ shell }) => {
+  // An app listens in its own document, so the number of keydown listeners on
+  // the shell's window is ZERO at every moment: the shell never hears a key of
+  // an app. What takes the app's listeners away is the window taking the whole
+  // document with it, which is what the frame count below says.
+  await shell.evaluate(() => {
+    window.__keydowns = 0;
+    const add = window.addEventListener.bind(window);
+    const rm = window.removeEventListener.bind(window);
+    window.addEventListener = (t, ...rest) => { if (t === "keydown") window.__keydowns++; return add(t, ...rest); };
+    window.removeEventListener = (t, ...rest) => { if (t === "keydown") window.__keydowns--; return rm(t, ...rest); };
+  });
+  for (let round = 0; round < 3; round++) {
+    const t = await terminal(shell);
+    await ready(t);
+    await expect(shell.locator(".appframe")).toHaveCount(1);
+    expect(await shell.evaluate(() => window.__keydowns)).toBe(0);
+    await expect(t.input).toBeFocused();
+    await shell.keyboard.type("5");
+    await expect(t.input).toHaveValue("5");
+    await t.win.getByRole("button", { name: "Schließen" }).click();
+    await expect(t.win).toHaveCount(0);
+    await expect(shell.locator(".appframe")).toHaveCount(0);
+    expect(await shell.evaluate(() => window.__keydowns)).toBe(0);
+  }
+  // And nothing is left over: a fresh window starts empty, and the key pressed
+  // while no window stood reached nobody.
+  await shell.keyboard.press("7");
+  const again = await terminal(shell);
+  await ready(again);
+  await expect(again.input).toHaveValue("");
+});
+
+test("the app is painted in the shell's colours, and follows when they change", async ({ shell }) => {
+  // The shell writes the theme on <html> of the app's document before the first
+  // paint; afterwards the app follows through cd.onTheme. The shell's own
+  // document carries no design until somebody chooses (docs/gestaltung.md
+  // point 7), so the frame is handed the design actually on screen, and the
+  // fixture's machine is light (playwright.config.js).
+  const t = await terminal(shell);
+  await expect(shell.locator("html")).not.toHaveAttribute("data-theme", /.*/);
+  await expect(t.frame.locator("html")).toHaveAttribute("data-theme", "light");
+  await shell.getByRole("button", { name: "Design wechseln" }).click();
+  await expect(shell.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(t.frame.locator("html")).toHaveAttribute("data-theme", "dark");
+  // The accent is a colour no stylesheet can read out of an attribute: the
+  // app writes it into a property of its own.
+  const accent = await t.frame.locator("html").evaluate((h) =>
+    getComputedStyle(h).getPropertyValue("--accent").trim());
+  expect(accent).toMatch(/^#[0-9a-fA-F]{3,8}$/);
+});
+
+test("the app is told the shell's language", async ({ shell }) => {
+  // Whatever lang.js chose is what the frame must carry - read from the shell,
+  // not written down here.
+  const t = await terminal(shell);
+  await ready(t);
+  const want = await shell.evaluate(async () => (await import("/assets/js/shell/lang.js")).language());
+  expect(["de", "en", "fr", "it", "es"]).toContain(want);
+  await expect(t.frame.locator("html")).toHaveAttribute("lang", want);
+  expect(await t.frame.locator("html").evaluate(() => window.cd.lang)).toBe(want);
 });

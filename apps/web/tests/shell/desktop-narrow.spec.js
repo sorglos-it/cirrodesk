@@ -48,12 +48,12 @@ test("every app is reachable on a phone, through the start menu", async ({ shell
   // None of the apps is lost with the icons: the three the other cases of
   // this file open on a wide screen are all in the menu on a narrow one.
   const inMenu = await shell.locator("#smlist .smitem .n").allTextContents();
-  for (const name of ["Rechner", "App-Store", "Benutzer und Rechte"]) {
+  for (const name of ["Terminal", "App-Store", "Benutzer und Rechte"]) {
     expect(inMenu, name + " is in the menu at 375 px").toContain(name);
   }
   // And one of them really opens, which is what "a way to the apps" means.
-  await shell.getByRole("menuitem", { name: "Rechner", exact: true }).click();
-  await expect(shell.locator(".win", { hasText: "Rechner" })).toBeVisible();
+  await shell.getByRole("menuitem", { name: "Terminal", exact: true }).click();
+  await expect(shell.locator(".win", { hasText: "Terminal" })).toBeVisible();
 });
 
 test("the icons step aside and the taskbar keeps its words to itself", async ({ shell }) => {
@@ -61,12 +61,12 @@ test("the icons step aside and the taskbar keeps its words to itself", async ({ 
   // on a narrow screen is the dock, so that is what is asked for here.
   await expect(shell.locator("#dock")).toBeVisible();
   await shell.getByRole("button", { name: "Start" }).click();
-  await shell.getByRole("menuitem", { name: "Rechner", exact: true }).click();
+  await shell.getByRole("menuitem", { name: "Terminal", exact: true }).click();
   const tab = shell.locator("#tasks .task");
   await expect(tab).toBeVisible();
   await expect(tab.locator(".lbl")).toBeHidden();
   // The word is gone from the screen, not from the screen reader.
-  await expect(tab).toHaveAttribute("aria-label", "Fenster Rechner");
+  await expect(tab).toHaveAttribute("aria-label", "Fenster Terminal");
   // Nothing in the bar pushes past the edge, and there is no sideways scroll.
   expect(await shell.evaluate(() => {
     const out = [];
@@ -128,16 +128,16 @@ test("the notice strip stays on the screen", async ({ shell }) => {
   await expect(shell.locator(".status")).toHaveText("");
 });
 
-test("the calculator's twenty keys all fit in the window it opens in", async ({ shell }) => {
+test("the terminal's controls all fit in the window it opens in", async ({ shell }) => {
   await shell.getByRole("button", { name: "Start" }).click();
-  await shell.getByRole("menuitem", { name: "Rechner", exact: true }).click();
-  // SINCE TASK 25 the keys are in the app's own document, and so is the box they
-  // have to fit into: the frame fills the window's body edge to edge, so "inside
-  // the frame" and "inside the window" are the same room - which the line below
+  await shell.getByRole("menuitem", { name: "Terminal", exact: true }).click();
+  // The controls are in the app's own document, and so is the box they have to
+  // fit into: the frame fills the window's body edge to edge, so "inside the
+  // frame" and "inside the window" are the same room - which the line below
   // measures, by asking the app's own document for both.
-  const keys = shell.frameLocator(".appframe").locator(".calc .keys button");
-  await expect(keys).toHaveCount(20);
-  // Every key inside the window, and none of them smaller than a fingertip
+  const keys = shell.frameLocator(".appframe").locator("input, button");
+  await expect(keys.first()).toBeVisible();
+  // Every control inside the window, and none of them smaller than a fingertip
   // can hit. 24 px is the smallest a touch target may be by WCAG 2.2.
   expect(await keys.evaluateAll((bs) => {
     const w = document.documentElement.getBoundingClientRect();
@@ -155,7 +155,7 @@ test("Fenster anordnen keeps every window inside the desktop", async ({ shell })
   //
   // Measured as DRAWN, not as written: getBoundingClientRect is what the
   // person sees, and that is where the two numbers disagreed.
-  for (const name of ["Rechner", "App-Store", "Benutzer und Rechte"]) {
+  for (const name of ["Terminal", "App-Store", "Benutzer und Rechte"]) {
     await shell.getByRole("button", { name: "Start" }).click();
     await shell.getByRole("menuitem", { name, exact: true }).click();
   }

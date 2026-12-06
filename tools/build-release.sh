@@ -20,12 +20,12 @@
 #
 # It writes the five archives a release lists and nothing else:
 #   cd-web-all.tar          through tools/pack-release.sh
-#   cd-api-amd64.tar        exactly cd-api and cd-store, no folders
-#   cd-api-arm64.tar        the same two
+#   cd-api-amd64.tar        exactly cd-api, cd-store and cd-db, no folders
+#   cd-api-arm64.tar        the same three
 #   cd-controller-amd64.tar exactly cd-controller
 #   cd-controller-arm64.tar the same one
-# The shape is the contract's (docs/vertraege-v1.2.md, Punkt 60): two plain
-# files for cd-api, one for cd-controller, and NO "./" entry - cd-store
+# The shape is the contract's (docs/vertraege-v1.2.md, Punkt 60, and S9 since
+# 06.12.2026): three plain files for cd-api, one for cd-controller, and NO "./" entry - cd-store
 # contents refuses one, measured on 18.10.2026 when a hand-built web archive
 # carried it.
 #
@@ -193,18 +193,22 @@ done
 
 cd -- "$root"
 
-# The programs of a release, and which package each comes from. The three
+# The programs of a release, and which package each comes from. The four
 # main.Version variables they stamp sit in apps/server-api/main.go:44,
-# apps/cli/main.go:14 and apps/server-controller/main.go:12.
+# apps/cli/main.go:14, apps/server-controller/main.go:12 and
+# apps/server-db/main.go:12.
 #
 # The grouping is the archive shape of the contract: cd-api travels WITH
-# cd-store, because cd-all.sh needs the tool beside the server.
-api_progs="cd-api cd-store"
+# cd-store, because cd-all.sh needs the tool beside the server, and WITH cd-db
+# (S9), because a new release part would make every installed reader refuse
+# the whole release (store.Release.Validate); cd-db.sh takes only that file out.
+api_progs="cd-api cd-store cd-db"
 controller_progs="cd-controller"
 pkg_for() {
 	case $1 in
 	cd-api) printf './apps/server-api' ;;
 	cd-store) printf './apps/cli' ;;
+	cd-db) printf './apps/server-db' ;;
 	cd-controller) printf './apps/server-controller' ;;
 	*) return 1 ;;
 	esac

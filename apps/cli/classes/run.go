@@ -43,7 +43,7 @@ Von null zu einem geprüften Release:
        cd-web-all.tar           darin  ui/public/index.php
                                         ui/templates/apache-vhost.conf
                                  (packt "cd-store web" aus apps/web)
-       cd-api-amd64.tar         darin  genau die Dateien cd-api und cd-store
+       cd-api-amd64.tar         darin  genau die Dateien cd-api, cd-store und cd-db
        cd-controller-amd64.tar  darin  genau die Datei cd-controller
      Für arm64 heißen sie cd-api-arm64.tar und cd-controller-arm64.tar.
      Ein Teil darf fehlen; ein falsch benannter wird übergangen.

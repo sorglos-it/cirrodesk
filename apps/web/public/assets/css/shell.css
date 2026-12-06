@@ -52,8 +52,8 @@
      As rgba these two were silently dropped, so every app painted its own
      fallback instead of the shell's design - which is exactly what the three
      cases in tests/shell/appframe.spec.js are for, and they had never run.
-     The values are the ones both app.css already ship, identical in
-     calculator and terminal, from the app-farben round. */
+     The values are the ones the terminal's app.css already ships, from the
+     app-farben round. */
   --win-border: #3d3d3d;
   /* ONE title colour, because the SHADOW says which window is in front -
      LordOS does it that way, and this file carried a second colour only
@@ -441,7 +441,7 @@ body{font:var(--fs)/1.45 "Inter","Segoe UI",system-ui,Roboto,sans-serif;overflow
    second padding: a padding of 120 on both sides of the smallest window CirroDesk
    allows - 240 across - would leave the title exactly 0 px to live in.
    It gives way FIRST, and not in step with the title: with both yielding
-   together, a 300 px window cut "Rechner" down to "Rech..." while the empty
+   together, a 300 px window cut "Terminal" down to "Term..." while the empty
    box still held 96 px - room given to nothing at the cost of the only thing
    in the bar that says anything. The 9999 at .titlebar::after is not a
    width, it is an order of precedence: the box yields everything before the
@@ -511,11 +511,10 @@ button.b,.b{padding:calc(var(--pad) * .7) 12px;border-radius:7px;border:1px soli
 button.b:hover{border-color:var(--accent)}
 button.b.on{border-color:var(--accent);background:var(--accent);color:#fff}
 
-/* The look of an app that ships with CirroDesk does NOT stand here. Until task 25
-   the calculator's did, and the rules reached it because it was built straight
-   into the window. It runs in the frame now, which is a document with an origin
-   of its own: nothing of this stylesheet gets in there. Every app brings its
-   own look - public/assets/apps/<app>/app.css for the two that ship with CirroDesk. */
+/* The look of an app that ships with CirroDesk does NOT stand here. An app runs in
+   the frame, which is a document with an origin of its own: nothing of this
+   stylesheet gets in there. Every app brings its own look -
+   assets/apps/<app>/app.css for the one that ships with CirroDesk. */
 
 /* App-Store */
 .store{display:flex;flex-direction:column;height:100%}

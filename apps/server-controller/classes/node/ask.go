@@ -21,13 +21,11 @@ import (
 // the API, because the request binds the key of whoever sends it
 // (tunnel.PairMAC) and nothing else.
 //
-// How long "still good" is, measured 12.10.2026: tunnel.PairLifetime = 86400,
-// so 24 HOURS, not the thirty seconds this comment claimed until today. The
-// thirty seconds are pairing.Timeout and bound the HTTP request, nothing else.
-// The window is 2880 times what the old text said, which does not change the
-// decision here - it only makes it matter more. Whether 24 hours is the right
-// life for a pairing code is a security question for the coordinator; it is
-// written down in docs/controller-abnahme.md.
+// How long "still good" is: tunnel.PairLifetime, one hour since question 18 of
+// docs/thomas-entscheidet.md. Measured 12.10.2026 it was 24 HOURS, not the
+// thirty seconds this comment claimed until then. The thirty seconds are
+// pairing.Timeout and bound the HTTP request, nothing else. The hour is still
+// 120 times what the old text said, which does not change the decision here.
 //
 // The code is a secret: it goes from here into a config.SecretText and into
 // nothing else. It is in no message, no error and no log, and only
