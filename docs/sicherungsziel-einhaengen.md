@@ -97,8 +97,8 @@ haben; empfohlen ist `0700` je Unterordner und `0755` für `/var/backups/cd`.
   und `no_root_squash` gäbe dem Rechner root auf dem NAS. Nimm `no_root_squash` nur als
   Notlösung. Auf SMB setze `uid=` und `gid=` dieses Benutzers statt `0`.
 - Die Dienste öffnen den Ordner beim Start. Wer das Gerät **danach** einhängt, startet sie neu; bis
-dahin lehnen Sicherung und Liste mit „backup folder was mounted or replaced after the start;
-restart the service" ab, statt in den verdeckten Ordner auf der Systemplatte zu schreiben:
+dahin lehnen Sicherung und Liste mit „Der Sicherungsordner wurde nach dem Start eingehängt oder
+ersetzt. Bitte den Dienst neu starten." ab, statt in den verdeckten Ordner auf der Systemplatte zu schreiben:
 
 ```bash
 systemctl restart cd-controller
@@ -145,6 +145,11 @@ richtigen verwahrten Schlüssel findest.
   überschrieben.
 - `cd-api restore <Lauf>`: stellt nur die **eigene SQLite** der API wieder her. Die API muss
   gestoppt sein, und eine schon vorhandene andere Datenbank wird nie überschrieben (wie `state.db`).
+  Liegt neben der fehlenden Datenbank noch eine Journal-Datei (`api.db-wal` oder `api.db-shm`)
+  einer anderen Datenbank, lehnt der Befehl ebenfalls ab, denn SQLite würde sie auf die
+  zurückgelegte anwenden. Sie wird nie gelöscht, weil sie die letzten Schreibvorgänge jener
+  Datenbank enthalten kann: **verschiebe** beide Dateien an einen anderen Ort und rufe den Befehl
+  noch einmal auf.
 - `<Lauf>` ist der Ordnername, zum Beispiel `2026-12-06T121000Z`.
 - Container entstehen nicht aus der Sicherung. Nach dem Zurückspielen eines ganzen Rechners
   aktivierst du jede App in der Oberfläche erneut.
