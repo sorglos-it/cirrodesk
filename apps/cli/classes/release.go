@@ -50,6 +50,19 @@ var ErrVersion = errors.New("cd-store: the version must be MAJOR.MINOR.PATCH or 
 	"MAJOR.MINOR.PATCH.BUILD, three or four numbers without leading zeros " +
 	"(for example 1.1.0 or 1.1.0.3)")
 
+// ErrReleaseSeq is ErrSeq for a release: a sequence number not higher than
+// the one of the release already in the directory, or a release there that
+// cannot be read. A sentinel of its own, because ErrSeq names the catalog and
+// the user running cd-store release is not looking at one.
+//
+// The second cause names both reasons a release.json there cannot be read,
+// because the one this sentinel was made for, an old release.json without
+// "programs" (ngc 0.2.x), is signed with the right key: pointing at the key
+// alone would send the user the wrong way.
+var ErrReleaseSeq = errors.New("cd-store: the release needs a higher sequence number than the " +
+	"last one, or the release.json already in the directory cannot be read: signed with another " +
+	"key, or written before cd (make the first cd release in a fresh directory)")
+
 // ErrPrograms reports a -programs value that does not name each of the five
 // programs of a release exactly once with a version (store.Programs).
 var ErrPrograms = errors.New("cd-store: -programs must name cd-web, cd-api, cd-store, cd-db and " +
@@ -101,7 +114,7 @@ var releaseParts = []struct{ part, arch string }{
 type ReleaseOpts struct {
 	Version  string         // store.ValidVersion: the release number
 	Programs store.Programs // the five program numbers beside it (ParsePrograms)
-	Seq      uint64         // higher than the last one in the directory, else ErrSeq
+	Seq      uint64         // higher than the last one in the directory, else ErrReleaseSeq
 	Issued   int64          // Unix seconds, must be > 0
 	Notes    string         // what changed, shown to admins; may be empty
 	BaseURL  string         // where the files lie; empty writes names beside release.json
@@ -161,7 +174,7 @@ func Release(dir, keyFile string, opts ReleaseOpts) (sign.Envelope, error) {
 		return sign.Envelope{}, err
 	}
 	if opts.Seq <= last {
-		return sign.Envelope{}, ErrSeq
+		return sign.Envelope{}, ErrReleaseSeq
 	}
 	files := make([]store.File, 0, len(releaseParts))
 	for _, p := range releaseParts {
@@ -230,7 +243,7 @@ func downloadURL(name, base string) (string, error) {
 // while there is none. It reads it the way an installation does: the
 // signature against this key, then the contract's parser.
 //
-// A release that lies there and cannot be read this way is ErrSeq, not a 0:
+// A release that lies there and cannot be read this way is ErrReleaseSeq, not a 0:
 // it says nothing about which sequence numbers readers have already seen,
 // and going on would risk signing one of them again.
 func lastReleaseSeq(dir string, pub ed25519.PublicKey) (uint64, error) {
@@ -243,11 +256,11 @@ func lastReleaseSeq(dir string, pub ed25519.PublicKey) (uint64, error) {
 	}
 	env, err := sign.ParseEnvelope(b, sign.MaxPayload)
 	if err != nil {
-		return 0, ErrSeq
+		return 0, ErrReleaseSeq
 	}
 	r, err := store.VerifyRelease(env, pub, 0)
 	if err != nil {
-		return 0, ErrSeq
+		return 0, ErrReleaseSeq
 	}
 	return r.Seq, nil
 }
