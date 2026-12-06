@@ -90,6 +90,8 @@ const (
 	ProofGone    Reason = "Der Nachweis zu dieser Oberfläche fehlt oder gilt nicht mehr."
 	Factor       Reason = "Der zweite Faktor stimmt nicht."
 	FactorBusy   Reason = "Es laufen zu viele Einrichtungen des zweiten Faktors."
+	FactorOn     Reason = "Der zweite Faktor ist schon eingeschaltet; zuerst mit einem Code ausschalten."
+	FactorLocked Reason = "Zu viele falsche Codes für den zweiten Faktor; bitte später erneut versuchen."
 	TrustRefused Reason = "Die neue Vertrauensliste wurde nicht angenommen."
 
 	// Of a store, a licence or a controller.
@@ -121,7 +123,7 @@ var all = []Reason{Trust, Defect, Link, DB, Result, Deliver, OwnTask, OwnProof,
 	ActionUnknown, ActionUnserved, Params, TooLarge,
 	AdminOnly, ShellClosed, NoRight, AppUnknown, NotRoot, NoTask, NoConfirm, BadTask,
 	TaskSpent, WithParams,
-	UserUnknown, RoleUnknown, RowGone, ProofGone, Factor, FactorBusy, TrustRefused,
+	UserUnknown, RoleUnknown, RowGone, ProofGone, Factor, FactorBusy, FactorOn, FactorLocked, TrustRefused,
 	StoreAnswer, Signature, License, NodeAway, NodeRefused, PairProof, JoinProof,
 	JoinWaits, InsideAPI, InsideNode}
 
