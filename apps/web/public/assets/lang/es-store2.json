@@ -48,5 +48,18 @@
   "store.confirm.short": "La confirmación no ha bastado. Inténtalo de nuevo.",
   "store.node.refused": "La máquina no lo ha aceptado. Inténtalo de nuevo.",
   "store.node.says": "La máquina dice: {text}",
-  "store.node.noroot": "En este servidor faltan los derechos de sistema para esto. Se asignan en «Usuarios y derechos», pestaña «Servidores», con «Cambiar derechos de sistema»."
+  "store.node.noroot": "En este servidor faltan los derechos de sistema para esto. Se asignan en «Usuarios y derechos», pestaña «Servidores», con «Cambiar derechos de sistema».",
+  "store.inst.deactivate": "Desactivar",
+  "store.inst.deactivate.for": "Desactivar {name}",
+  "store.inst.deactivated": "La aplicación está desactivada. Sus datos se conservan.",
+  "store.inst.dataonly": "Solo quedan datos conservados ({size})",
+  "store.inst.wipe": "Borrar datos conservados",
+  "store.inst.wipe.for": "Borrar los datos conservados de {name}",
+  "store.inst.wipe.ask": "Los datos conservados de {name} ({size}) se borrarán definitivamente. No se puede deshacer.",
+  "store.inst.wipe.yes": "Borrar definitivamente",
+  "store.inst.wipe.yes.for": "Borrar definitivamente los datos conservados de {name}",
+  "store.inst.wipe.no": "Cancelar",
+  "store.inst.wiped": "Los datos conservados se han borrado.",
+  "store.inst.dataonly.nosize": "Solo quedan datos conservados",
+  "store.inst.wipe.ask.nosize": "Los datos conservados de {name} se borrarán definitivamente. No se puede deshacer."
 }
