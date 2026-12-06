@@ -789,6 +789,9 @@ class Conn {
   async innerData(ch, data) {
     const answer = wire.e2e(wire.E2E_DATA, data);
     await ch.data(await ch.transport.seal(answer));
+    // closeAfter "data": the socket goes right behind the echo, in the middle
+    // of the channel, with no end and no result.
+    if (ch.behaviour.closeAfter === "data") this.stop();
   }
 
   async innerEnd(ch) {
@@ -796,6 +799,9 @@ class Conn {
     await ch.data(await ch.transport.seal(wire.e2e(wire.E2E_END, body)));
     await ch.eof();
     await ch.ok();
+    // closeAfter "end": the socket goes right behind the CLOSE, the way an
+    // API that is being restarted closes behind its last frame.
+    if (ch.behaviour.closeAfter === "end") this.stop();
     // The channel stays until the client's CLOSE comes: its EOF and its CLOSE
     // are on their way, and the mock that forgot the number here took them for
     // a protocol error and shut the whole socket - a race the client loses
@@ -1376,7 +1382,10 @@ export async function startMockAPI({ world, port, phpPort }) {
         if (setup === "1") startFresh(url.searchParams.get("offer") === "foreign");
         if (setup === "0") { fresh = null; restoreWorld(); }
         if (state !== undefined) {
-          state.behaviour = { failAfterData: url.searchParams.get("failAfterData") === "1" };
+          state.behaviour = {
+            failAfterData: url.searchParams.get("failAfterData") === "1",
+            closeAfter: url.searchParams.get("closeAfter") ?? "",
+          };
         }
         sendJSON(res, 200, utf8("{}"));
         return;

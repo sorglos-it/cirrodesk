@@ -422,9 +422,16 @@ export class Channel {
     const used = this.recvWindow - this.recvLeft;
     if (used >= this.recvWindow >> 1) {
       this.recvLeft = this.recvWindow;
-      await this.link.send({
-        type: wire.TYPE_GRANT, channel: this.number, payload: wire.grant(used, null),
-      });
+      try {
+        await this.link.send({
+          type: wire.TYPE_GRANT, channel: this.number, payload: wire.grant(used, null),
+        });
+      } catch (e) {
+        // The socket closed while the messages it had delivered are still
+        // being read: the grant has nowhere to go, and the data in this frame
+        // is still the answer. Anything else is the shell's own fault.
+        if (!this.link.ended) throw e;
+      }
     }
     if (!this.e2e) return this.take(payload);
     if (this.transport === null) return this.protocol();

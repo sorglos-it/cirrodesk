@@ -198,6 +198,86 @@ test("frames still under way after the service's CLOSE do not take the link down
   expect(out.second).toEqual({ seen: "BBBB", status: "ok" });
 });
 
+// THE SOCKET CLOSES BEHIND THE LAST FRAME. An API that is updated or restarted
+// closes right after what it was still sending, and the client reads one
+// message at a time: when the close event comes, the answer - a CLOSE "ok"
+// among it - may be in hand and not yet read. The link used to fail every
+// channel at that moment, so an action that had succeeded came out as
+// "unreachable". The mock closes behind the service's end (closeAfter "end").
+test("an answer that came before the socket closed is still delivered, and nothing is sent after the close", async ({ shell }) => {
+  const out = await shell.evaluate(async () => {
+    const { connectForTest } = await import("/assets/js/net/testlink.js");
+    const link = await connectForTest();
+    const ws = link.link.ws;
+    const realSend = ws.send.bind(ws);
+    let closed = false, sentAfterClose = 0;
+    ws.send = (b) => { if (closed) sentAfterClose++; return realSend(b); };
+    ws.addEventListener("close", () => { closed = true; });
+    await link.tellMock({ closeAfter: "end" });
+    const ch = await link.openE2E("org.sorglos.terminal", "terminal", "shell", { cols: 80, rows: 24 });
+    const seen = [];
+    ch.onData((d) => seen.push(new TextDecoder().decode(d)));
+    // Reading slowed to 150 ms a message, so that the close event is sure to
+    // find the answer still in the inbox.
+    const t = link.link.transport;
+    const realOpen = t.open.bind(t);
+    t.open = async (m) => { await new Promise((r) => setTimeout(r, 150)); return realOpen(m); };
+    let status = "none", failed = null;
+    try {
+      await ch.write(new TextEncoder().encode("AAAA"));
+      await ch.end();
+      status = (await ch.done()).status;
+    } catch (e) {
+      failed = e && e.code ? e.code : String(e);
+    }
+    const wasClosed = closed;
+    // done() is settled by the end of the service, a message or two before
+    // the CLOSE that the pump still has to answer. The link ends itself once
+    // it has read the last message it had.
+    for (let i = 0; i < 100 && !link.link.dead; i++) await new Promise((r) => setTimeout(r, 20));
+    const dead = link.link.dead;
+    link.close();
+    return { seen: seen.join(""), status, failed, wasClosed, sentAfterClose, dead };
+  });
+  expect(out.failed).toBe(null);
+  expect(out.seen).toBe("AAAA");
+  expect(out.status).toBe("ok");
+  expect(out.wasClosed, "the socket really was closed before the answer was read").toBe(true);
+  expect(out.dead, "the link ended once everything it had was read").toBe(true);
+  // The pump answers a CLOSE with a CLOSE; with the socket gone that goes
+  // nowhere, and the link must not even try.
+  expect(out.sentAfterClose).toBe(0);
+});
+
+test("a socket that closes in the middle of a channel fails it with E_UNREACHABLE and does not hang", async ({ shell }) => {
+  const out = await shell.evaluate(async () => {
+    const { connectForTest } = await import("/assets/js/net/testlink.js");
+    const link = await connectForTest();
+    await link.tellMock({ closeAfter: "data" });
+    const ch = await link.openE2E("org.sorglos.terminal", "terminal", "shell", { cols: 80, rows: 24 });
+    const seen = [];
+    ch.onData((d) => seen.push(new TextDecoder().decode(d)));
+    // Reading slowed to 150 ms a message, so that the close event is sure to
+    // find the answer still in the inbox.
+    const t = link.link.transport;
+    const realOpen = t.open.bind(t);
+    t.open = async (m) => { await new Promise((r) => setTimeout(r, 150)); return realOpen(m); };
+    let failed = null;
+    try {
+      await ch.write(new TextEncoder().encode("AAAA"));
+      await ch.done();
+    } catch (e) {
+      failed = e && e.code ? e.code : String(e);
+    }
+    link.close();
+    return { seen: seen.join(""), failed };
+  });
+  // What had arrived was read first, and the channel that never got its end
+  // is the one that fails.
+  expect(out.seen).toBe("AAAA");
+  expect(out.failed).toBe("E_UNREACHABLE");
+});
+
 // W2. Channel.take() put every piece into this.chunks for a result() that
 // never comes on a stream, and nothing took them out again: a terminal that
 // prints for an hour kept every byte of it in the tab. There is no number to
