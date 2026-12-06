@@ -233,9 +233,12 @@ func (s *store) userWrite(ctx context.Context, u dbapi.User, login bool) error {
 // "SET totp = NULL" breaks NOT NULL, and the memory store cannot show either,
 // since for it nil and empty are the same (dbtest, "user totp").
 //
-// was equal to next is answered before the UPDATE: MariaDB counts changed
-// rows, so an UPDATE that changes nothing reads as 0 and would be taken for a
-// writer in between.
+// was equal to next is answered before the UPDATE, so the answer does not hang
+// on how the driver counts: one that counts only changed rows reads an UPDATE
+// that changes nothing as 0, which would be taken for a writer in between. The
+// MariaDB connection counts matched rows today (nodeConfig sets
+// ClientFoundRows), but that is one flag away;
+// TestLoginAndTOTPAnswerTheSameHoweverRowsAreCounted holds both ways.
 func (s *store) UserSetTOTP(ctx context.Context, id string, was, next []byte) error {
 	if id == "" || !okKey(id) || !okDoc(next) {
 		return dbapi.ErrInvalid
