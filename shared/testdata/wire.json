@@ -377,6 +377,11 @@
       "valid": true
     },
     {
+      "name": "idle",
+      "payload": "eyJzdGF0dXMiOiJlcnJvciIsImNvZGUiOiJFX0lETEUiLCJtZXNzYWdlIjoiTmFjaCBsYW5nZXIgVW50w6R0aWdrZWl0IGJlZW5kZXQuIn0",
+      "valid": true
+    },
+    {
       "name": "unknown code",
       "payload": "eyJzdGF0dXMiOiJlcnJvciIsImNvZGUiOiJFX1dIQVQifQ",
       "valid": true

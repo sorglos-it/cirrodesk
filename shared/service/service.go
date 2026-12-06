@@ -35,6 +35,11 @@ const (
 	MaxTimeout     = 3600
 	MaxStderr      = 64 << 10
 	Path           = "/usr/local/bin:/usr/bin:/bin"
+	// ExitIdle is the exit code reserved for every app: the program ended
+	// itself because nothing came or went for its idle limit, and Result
+	// answers wire.CodeIdle for it instead of E_EXIT. 123 and not 124-127:
+	// timeout(1), podman and the shell already give those their own meaning.
+	ExitIdle = 123
 )
 
 // Call describes one run of a service program.
@@ -115,6 +120,8 @@ func Result(exitCode int, timedOut bool, startErr error) wire.Close {
 		return wire.Error(wire.CodeTimeout)
 	case exitCode == 0:
 		return wire.Close{Status: wire.StatusOK}
+	case exitCode == ExitIdle:
+		return wire.Error(wire.CodeIdle)
 	case exitCode < 0 || exitCode > 255:
 		return wire.Error(wire.CodeExit)
 	}

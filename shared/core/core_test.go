@@ -1196,8 +1196,9 @@ func examples(t testing.TB) map[string]any {
 		"cd.users/trust":        TrustResult{Seq: 4},
 		"cd.users/pair-code":    PairCodeResult{Code: pair.String(), Expires: 1790086400},
 		"cd.users/join-code":    PairCodeResult{Code: join.String(), Expires: 1790086400},
-		"cd.users/nodes":        []NodeInfo{{Node: "ctl-1", Online: true, Roles: []string{tunnel.RoleServices}, Version: "1.0.0", Arch: "amd64"}},
-		"cd.users/pending":      []Pending{{Name: "dienste", Key: bytes.Repeat([]byte{0xC1}, 32), Since: 1790000000}},
+		"cd.users/nodes": []NodeInfo{{Node: "ctl-1", Kind: string(trust.NodeController), Online: true, Roles: []string{tunnel.RoleServices}, Version: "1.0.0", Arch: "amd64"},
+			{Node: "api-2", Kind: string(trust.NodeAPI), Since: 1790000000}},
+		"cd.users/pending": []Pending{{Name: "dienste", Key: bytes.Repeat([]byte{0xC1}, 32), Since: 1790000000}},
 		"cd.users/pending-api": []PendingAPI{{Node: "api-2", Noise: apiDH.Public, Sign: enc.Bytes(apiSign.Public().(ed25519.PublicKey)),
 			TLS: apiPin, URL: "wss://api-2.test:7443/tunnel", Since: 1790000000}},
 		"cd.users/log":         []LogEntry{{ID: "000102030405060708090a0b0c0d0e0f", Time: 1790000000, User: "ISEhISEhISEhISEhISEhIQ", Kind: LogTask, App: "cd.store", Action: "activate", Node: "ctl-1", Result: "ok"}},
@@ -1253,6 +1254,14 @@ func TestExamples(t *testing.T) {
 	for _, n := range examples["cd.users/nodes"].([]NodeInfo) {
 		if !wire.ValidName(n.Node) {
 			t.Errorf("node row %q", n.Node)
+		}
+		switch n.Kind {
+		case string(trust.NodeController), string(trust.NodeAPI), PartDB:
+		default:
+			t.Errorf("node %s has kind %q", n.Node, n.Kind)
+		}
+		if n.Online && n.Since != 0 {
+			t.Errorf("node %s is online and missing", n.Node)
 		}
 		for _, r := range n.Roles {
 			if !tunnel.ValidRole(r) {
