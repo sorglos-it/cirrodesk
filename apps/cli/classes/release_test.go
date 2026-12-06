@@ -184,8 +184,14 @@ func TestReleaseRefusesASequenceThatDoesNotRise(t *testing.T) {
 		t.Fatalf("the way is not open: %v", err)
 	}
 	for _, seq := range []uint64{3, 2} {
-		if _, err := Release(f.dir, f.keyFile, releaseOpts(seq, "")); !errors.Is(err, ErrSeq) {
-			t.Errorf("seq %d: %v, want %v", seq, err, ErrSeq)
+		_, err := Release(f.dir, f.keyFile, releaseOpts(seq, ""))
+		if !errors.Is(err, ErrReleaseSeq) {
+			t.Errorf("seq %d: %v, want %v", seq, err, ErrReleaseSeq)
+		}
+		// The message names what the user is signing: until 06.12.2026 it
+		// was the catalog's ErrSeq and spoke of a catalog.
+		if err != nil && (!strings.Contains(err.Error(), "release") || strings.Contains(err.Error(), "catalog")) {
+			t.Errorf("seq %d: the message %q does not speak of the release", seq, err)
 		}
 	}
 	// And the contract itself still takes the equal one: this is what makes
@@ -198,7 +204,7 @@ func TestReleaseRefusesASequenceThatDoesNotRise(t *testing.T) {
 // TestReleaseRefusesAnOldReleaseBesideIt: a release.json from before
 // "programs" (ngc 0.2.x), signed with the right key, is no longer a release
 // store.VerifyRelease reads, so lastReleaseSeq cannot tell which sequence
-// numbers were handed out and refuses every one. The first cd release is made
+// numbers were handed out and refuses every one with ErrReleaseSeq. The first cd release is made
 // in a fresh directory (docs/release-weg.md, D4).
 func TestReleaseRefusesAnOldReleaseBesideIt(t *testing.T) {
 	f := newReleaseFixture(t, "cd-web-all")
@@ -225,8 +231,8 @@ func TestReleaseRefusesAnOldReleaseBesideIt(t *testing.T) {
 	}
 	write(t, filepath.Join(f.dir, ReleaseFile), b)
 	for _, seq := range []uint64{1, 4, 1000} {
-		if _, err := Release(f.dir, f.keyFile, releaseOpts(seq, "")); !errors.Is(err, ErrSeq) {
-			t.Errorf("seq %d beside an old release: %v, want %v", seq, err, ErrSeq)
+		if _, err := Release(f.dir, f.keyFile, releaseOpts(seq, "")); !errors.Is(err, ErrReleaseSeq) {
+			t.Errorf("seq %d beside an old release: %v, want %v", seq, err, ErrReleaseSeq)
 		}
 	}
 	// The same release.json with "programs" back in opens the way again, so

@@ -392,9 +392,11 @@ Release-Nummer, Stufe 2 (unveränderte Teile überspringen) ist offen. `store.Va
 seit dem 17.10.2026 auch vier Stellen.
 
 **Ein alter Release-Ordner:** Liegt im Ausgabeordner ein `release.json` ohne `programs` (ngc
-0.2.x), bricht `cd-store release` mit `ErrSeq` ab, bei jeder Seq: `lastReleaseSeq` liest es über
-`store.VerifyRelease`, und das lehnt ein Release ohne `programs` ab. Die Meldung spricht dann vom
-Katalog („the catalog needs a higher sequence number“), gemeint ist das Release daneben. Das
+0.2.x), bricht `cd-store release` mit `ErrReleaseSeq` ab, bei jeder Seq: `lastReleaseSeq` liest es über
+`store.VerifyRelease`, und das lehnt ein Release ohne `programs` ab. Die Meldung („the release
+needs a higher sequence number than the last one, or the release.json in the directory cannot
+be read with this key“) nennt beide Ursachen; bis zum 06.12.2026 kam hier das `ErrSeq` des
+Katalogs und sprach vom Katalog. Das
 erste cd-Release entsteht deshalb in einem frischen Ordner, und seine Seq beginnt neu. Das ist
 zulässig, weil jede Anlage mit dem ersten cd-Release neu aufgesetzt wird und keine sich eine
 höhere Seq gemerkt hat. Gemessen in `TestReleaseRefusesAnOldReleaseBesideIt` (`apps/cli`).
