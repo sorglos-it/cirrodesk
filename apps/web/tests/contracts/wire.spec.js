@@ -184,7 +184,7 @@ test("the limits are the numbers Go holds", async ({ shell }) => {
       "TYPE_OPEN", "TYPE_DATA", "TYPE_EOF", "TYPE_CLOSE", "TYPE_GRANT", "HEADER_SIZE", "MAX_FRAME",
       "MAX_PAYLOAD", "CONTROL_CHANNEL", "DEFAULT_WINDOW", "MIN_WINDOW", "MAX_WINDOW",
       "MAX_SESSION_CHANNELS", "MAX_OPEN_PAYLOAD", "MAX_BROWSER_OPEN", "MAX_CLOSE_PAYLOAD", "MAX_PARAMS",
-      "MAX_MESSAGE_TEXT", "HANDSHAKE_SIZE", "MAX_E2E_PLAINTEXT", "MAX_CALL_RESULT", "E2E_FIRST_TIMEOUT",
+      "MAX_MESSAGE_TEXT", "MAX_CODE", "HANDSHAKE_SIZE", "MAX_E2E_PLAINTEXT", "MAX_CALL_RESULT", "E2E_FIRST_TIMEOUT",
       "E2E_DATA", "E2E_END",
     ];
     return Object.fromEntries(names.map((n) => [n, w[n]]));
@@ -194,7 +194,7 @@ test("the limits are the numbers Go holds", async ({ shell }) => {
     HEADER_SIZE: 5, MAX_FRAME: 65519, MAX_PAYLOAD: 65514, CONTROL_CHANNEL: 0,
     DEFAULT_WINDOW: 262144, MIN_WINDOW: 4096, MAX_WINDOW: 1048576,
     MAX_SESSION_CHANNELS: 64, MAX_OPEN_PAYLOAD: 40960, MAX_BROWSER_OPEN: 16384,
-    MAX_CLOSE_PAYLOAD: 4096, MAX_PARAMS: 8192, MAX_MESSAGE_TEXT: 256, HANDSHAKE_SIZE: 48,
+    MAX_CLOSE_PAYLOAD: 4096, MAX_PARAMS: 8192, MAX_MESSAGE_TEXT: 256, MAX_CODE: 32, HANDSHAKE_SIZE: 48,
     MAX_E2E_PLAINTEXT: 65498, MAX_CALL_RESULT: 8388608, E2E_FIRST_TIMEOUT: 30,
     E2E_DATA: 1, E2E_END: 2,
   });
@@ -591,14 +591,18 @@ test("encodeClose writes what Go marshals, and keeps the exit code 0", async ({ 
       zeroBack: zero.exitCode,
       noneBack: none.exitCode,
       errorClose: w.errorClose(w.CODES.LOCKED),
+      // E_WHAT stood here as refused until v1.3 (P10): a code of the right
+      // form that the shell does not know is now taken, so the refusal moved
+      // to a code outside the form, and E_WHAT is the last entry, taken.
       refuses: [
-        tries({ status: "maybe" }), tries({ status: "error", code: "E_WHAT" }),
+        tries({ status: "maybe" }), tries({ status: "error", code: "E_what" }),
         tries({ status: "error", code: "E_EXIT", exitCode: 256 }),
         tries({ status: "error", code: "E_EXIT", exitCode: -1 }),
         tries({ status: "error", code: "E_EXIT", exitCode: 1.5 }),
         tries({ status: "error", code: "E_EXIT", message: "Zeile\u0007" }),
         tries({ status: 5 }), tries(null), tries({}),
         tries({ status: "ok", exitCode: 5 }),
+        tries({ status: "error", code: "E_WHAT" }),
       ],
     };
   });
@@ -609,7 +613,7 @@ test("encodeClose writes what Go marshals, and keeps the exit code 0", async ({ 
   expect(got.noneBack).toBe(null);
   expect(got.errorClose).toEqual({ status: "error", code: "E_LOCKED",
     message: "Zu viele Fehlversuche. Bitte später erneut versuchen.", exitCode: null });
-  expect(got.refuses).toEqual([false, false, false, false, false, false, false, false, false, true]);
+  expect(got.refuses).toEqual([false, false, false, false, false, false, false, false, false, true, true]);
 });
 
 // The inner end-to-end messages: e2e builds what parseE2E reads back, at the

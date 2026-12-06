@@ -74,8 +74,10 @@ func appEntries(t testing.TB, m *store.Manifest, pad int) []entry {
 type engine struct {
 	mu    sync.Mutex
 	calls []string
-	// fail names the call that fails, e.g. "Start"; its error is errEngine.
-	fail string
+	// fail names the call that fails, e.g. "Start"; its error is errEngine,
+	// or failWith where a case sets it.
+	fail     string
+	failWith error
 	// running is what Running answers.
 	running bool
 	// limits is what the last Start was told: the ceiling of the app, which
@@ -95,6 +97,9 @@ func (e *engine) did(call string) error {
 	defer e.mu.Unlock()
 	e.calls = append(e.calls, call)
 	if e.fail == call {
+		if e.failWith != nil {
+			return e.failWith
+		}
 		return errEngine
 	}
 	return nil

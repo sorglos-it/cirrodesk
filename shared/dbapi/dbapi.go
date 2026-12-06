@@ -31,6 +31,10 @@ const (
 	OncePair  = "pair"  // SHA-256 of a pairing secret
 	OnceJoin  = "join"  // SHA-256 of a join secret
 	OnceTask  = "task"  // ID of a signed task, against replay
+	// A wrong MAC against a pairing or join code: the code's value plus one
+	// byte, the number of the miss (1 to 3). The third locks the code.
+	OncePairMiss = "pairmiss"
+	OnceJoinMiss = "joinmiss"
 )
 
 // Setting keys and lock names.

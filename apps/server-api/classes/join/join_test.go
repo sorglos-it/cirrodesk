@@ -13,6 +13,7 @@ import (
 
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/audit"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/coreapp"
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/once"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/reason"
 
 	"github.com/sorglos-it/cirrodesk/shared/core"
@@ -530,4 +531,56 @@ func TestASecondRequestForAWaitingNameIsRefused(t *testing.T) {
 	if !found {
 		t.Fatalf("no log line names the waiting name: %+v", got)
 	}
+}
+
+// TestThreeWrongMACsLockAJoinCode is the second half of Frage 23 for the
+// join: peek, check, spend alone lets anybody with the hash guess at the MAC
+// for as long as the code lives, so once.Limit wrong MACs spend it, and the
+// server that holds the secret then finds nothing. One wrong MAC fewer leaves
+// it valid, which TestAcceptRefusesAForeignMAC holds for one.
+func TestThreeWrongMACsLockAJoinCode(t *testing.T) {
+	j, fx := newJoin(t)
+	secret, hash := newJoinSecret(t, j)
+	wrong, err := json.Marshal(fx.request(bytes.Repeat([]byte{0x5a}, tunnel.SecretSize)))
+	if err != nil {
+		t.Fatalf("body: %v", err)
+	}
+	good, err := json.Marshal(fx.request(secret))
+	if err != nil {
+		t.Fatalf("body: %v", err)
+	}
+	for i := 1; i < once.Limit; i++ {
+		w := httptest.NewRecorder()
+		j.Accept(w, post(hash, wrong))
+		if w.Code != http.StatusForbidden {
+			t.Fatalf("wrong MAC %d answered %d", i, w.Code)
+		}
+	}
+	// The way to the lock is open: below the limit the code is still there.
+	if _, err := j.S.DB.OncePeek(ctx, dbapi.OnceJoin, mustHash(t, hash), j.S.Now()); err != nil {
+		t.Fatalf("the code is gone after %d wrong MACs: %v", once.Limit-1, err)
+	}
+	w := httptest.NewRecorder()
+	j.Accept(w, post(hash, wrong))
+	if w.Code != http.StatusForbidden {
+		t.Fatalf("wrong MAC %d answered %d", once.Limit, w.Code)
+	}
+	w = httptest.NewRecorder()
+	j.Accept(w, post(hash, good))
+	if w.Code == http.StatusNoContent {
+		t.Fatalf("the code took the right request after %d wrong MACs", once.Limit)
+	}
+	if rows, err := j.Waiting(ctx); err != nil || len(rows) != 0 {
+		t.Fatalf("waiting %v: %v", rows, err)
+	}
+}
+
+// mustHash turns the query value back into the bytes of the one-time value.
+func mustHash(t *testing.T, q string) []byte {
+	t.Helper()
+	h, err := enc.B64.DecodeString(q)
+	if err != nil {
+		t.Fatalf("hash: %v", err)
+	}
+	return h
 }
