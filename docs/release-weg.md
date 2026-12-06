@@ -304,6 +304,17 @@ sagt, welche Form gewonnen hat.
 
 ### D3 — Was ist eine `ngc-api`- und `ngc-controller`-Release-Datei?
 
+> **Entschieden und gebaut am 06.12.2026: ein tar.** `installPart` packt die Release-Datei über
+> `store.WalkRelease` aus. Der Leser liegt in `shared/store/release.go` und ist derselbe, den
+> `cd-store contents` benutzt. Die SHA-256 wird beim Auspacken in derselben Lesung geprüft.
+> Eingesetzt werden `cd-api` und `cd-store` bzw. `cd-controller`, jedes mit eigenem `.prev` und
+> eigenem Rename. Bei einem Fehlschlag werden alle zurückgenommen. `cd-db` fährt im cd-api-Archiv
+> mit (S9), wird vom Controller aber nicht eingesetzt: Die Datenbankknoten bekommen es über ulh.
+> Ein db-Controller packt nur für die Migrationen aus, über dieselbe Funktion `unpackPart`; die
+> Umstellung von `update/migrate.go` folgt in einem eigenen PR von cd-migrate. Die Lücke unten („entpackt nichts“, Code 126)
+> ist damit geschlossen; `TestATarIsNotAProgram` heißt jetzt
+> `TestWhatTheControllerStartsIsTheProgramInsideTheTar`. Der Text darunter ist der Befund davor.
+
 **Dieselbe Form wie D2, und sie steht in keinem Vorschlag — auch nicht im V1.3-Vorschlag, der
 nur `ngc-web` nennt.** Sie ist die gefährlichste der vier.
 
