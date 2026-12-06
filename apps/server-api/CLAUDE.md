@@ -161,6 +161,11 @@ Der Vermittler und die Firewall zwischen Oberfläche und Servern. Führt nie App
   über `dbapi.LockUpdate`. Die Migrationen spielt genau ein Controller mit Rolle `db` ein: Die API
   mit der Sperre wählt unter den verbundenen Controllern mit Rolle `db` den mit der kleinsten
   Node-ID; scheitert er, den nächsten. Er bekommt dafür die Datei `cd-api` seiner Architektur.
+  Bei MariaDB im Modus `semi` legst du sie ihm in jeder Runde bereit und zeigst sie in
+  `cd.store/updates` als eigene Zeile mit `migrate` (`core.UpdateInfo.Migrate`): Ein Update von
+  `cd-api` per Klick schickt dorthin zuerst `migrate`, dann `install`. Ist kein Controller mit
+  Rolle `db` verbunden, stehen die Zeilen von `cd-api` auf `needsmigration`
+  (`core.UpdateNeedsMigration`), ohne `sha256`.
 - `cd.store/updates` rechnest du je Ziel und Controller aus Releases, Katalogen, den Meldungen der
   Controller und der Einstellung des Ziels (`dbapi.SettingUpdate`: `core.UpdateSetting` mit Modus
   und Zeitfenster); die Zeilen speicherst du nicht. `sha256` ist die Prüfsumme der Datei, die nach

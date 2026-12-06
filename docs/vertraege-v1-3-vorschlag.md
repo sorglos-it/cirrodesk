@@ -656,8 +656,14 @@ abweicht, steht der Grund dabei:
 
 **Noch offen:**
 
-- Updates per Klick (Modus `semi`, die Shell schickt `install` für cd-api) migrieren nicht. Dafür
-  müsste die Shell vorher `migrate` mit Aufgabe schicken; das ist Arbeit am Webinterface.
+- ~~Updates per Klick (Modus `semi`, die Shell schickt `install` für cd-api) migrieren nicht.~~
+  Erledigt im Zweig `web-klickmigrate` (06.12.2026), mehr als Arbeit am Webinterface: Bei MariaDB
+  im Modus `semi` legte die API cd-api nie auf dem Migrationsknoten bereit, und ein reiner db-Knoten
+  hat keine Zeile cd-api. Jetzt stagt die Runde dort auch im Modus `semi`, `cd.store/updates`
+  zeigt den Migrationsknoten als Zeile mit `migrate` (Vertrag: `core.UpdateInfo.Migrate`), und
+  ohne ihn stehen die cd-api-Zeilen auf `needsmigration` (`core.UpdateNeedsMigration`, kein Knopf).
+  Die Shell schickt `migrate` mit Aufgabe an diese Zeile und `install` erst nach `ok`. Noch offen:
+  Die API selbst lehnt ein `install` von cd-api ohne gelungene Migration nicht ab (eigener PR).
 - Scheitert der erste db-Knoten, nimmt die API nicht den nächsten
   (`apps/server-controller/CLAUDE.md` beschreibt das so). Der Durchgang bricht ab, der nächste
   Durchgang versucht es wieder.
