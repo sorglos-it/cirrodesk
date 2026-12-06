@@ -313,7 +313,13 @@ func createArgs(c Container) ([]string, error) {
 		// out of /data (store-files, uhr, terminal: their commands lie in the
 		// image). Not on the hold mount below: that one is the container's
 		// init and has to run.
-		"--volume", c.DataDir+":/data:rw,nosuid,nodev,noexec",
+		//
+		// The source is DataSub below the data directory and never the data
+		// directory itself: that one is the home of the app's user, where
+		// rootless podman reads containers.conf and keeps its store, so an app
+		// that saw it wrote the next podman call of the controller for it
+		// (data.go, DataSub; finding of 06.12.2026).
+		"--volume", c.DataDir+"/"+DataSub+":/data:rw,nosuid,nodev,noexec",
 		// cd-controller itself keeps the container alive, started with the
 		// subcommand hold. An app image brings nothing of its own for this.
 		// The same two here, although this one is ours and read-only: a mount
@@ -357,6 +363,12 @@ func (p *Podman) Create(ctx context.Context, c Container) error {
 		}
 	} else if !strings.HasPrefix(c.DataDir, config.AppDataDir+"/") {
 		return ErrHome
+	}
+	// The folder that becomes /data, looked at right before the mount and not
+	// believed from EnsureData: the path is the data directory that was just
+	// held against the user database, plus DataSub, and nothing else.
+	if err := paths.checkData(c.DataDir+"/"+DataSub, c.UID, c.GID); err != nil {
+		return err
 	}
 	u := appUser{uid: c.UID, gid: c.GID, home: c.DataDir, run: runDir(c.Name)}
 	// Podman's stderr, which was thrown away here until 02.12.2026: where a

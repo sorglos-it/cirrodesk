@@ -204,12 +204,13 @@ func (m *Manager) Update(ctx context.Context, in AppUpdate) error {
 	// never taken away by a failure of this call.
 	//
 	// The image of the version before goes once the new one stands, also when
-	// the new version has no services (setUp, dropOld; dbapi.App.Image). What
-	// stays: the store of the app's own user lies INSIDE its data directory -
+	// the new version has no services (setUp, dropOld; dbapi.App.Image). The
+	// store of the app's own user lies INSIDE its data directory -
 	// runtime.DataDirOf(app) is the home of that user (runtime.EnsureUser,
 	// --home-dir), and rootless podman runs with HOME set to it
-	// (runtime.Podman.run) - so runtime.DataSize(app) counts the layers of the
-	// image in use as data of the app. That is a point of its own.
+	// (runtime.Podman.run) - but runtime.DataSize(app) does not count it: it
+	// counts runtime.DataSub, the folder the container sees, and the store
+	// lies beside it.
 	return m.setUp(ctx, set, mf, old, true, nil, nil)
 }
 

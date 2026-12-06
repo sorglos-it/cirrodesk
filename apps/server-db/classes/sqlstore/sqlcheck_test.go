@@ -1470,12 +1470,14 @@ func hasOnceUse(p *pkgSource) bool {
 // and the index behind it is what holds the promise then.
 func TestTheNameCheckSitsInTheTransaction(t *testing.T) {
 	p := readPackage(t, ".")
-	lit, found := txBodyOf(p, "UserPut")
+	// userWrite holds the transaction of UserPut and of UserLogin, which
+	// both hand it on; the literal it gives write is the one read here.
+	lit, found := txBodyOf(p, "userWrite")
 	if !found {
-		t.Fatal("no UserPut was read at all, so this test measured nothing")
+		t.Fatal("no userWrite was read at all, so this test measured nothing")
 	}
 	if lit == nil {
-		t.Fatal("UserPut gives write no function literal, so there is no transaction to read here")
+		t.Fatal("userWrite gives write no function literal, so there is no transaction to read here")
 	}
 	at := func(pos token.Pos) string { return p.fset.Position(pos).String() }
 	inside := func(pos token.Pos) bool { return pos > lit.Pos() && pos < lit.End() }
@@ -1484,7 +1486,7 @@ func TestTheNameCheckSitsInTheTransaction(t *testing.T) {
 	}
 	read, update, insert := constUses(p, "userIDOf"), constUses(p, "userUpdate"), constUses(p, "userInsert")
 	if len(update) == 0 || len(insert) == 0 || !inside(update[0]) || !inside(insert[0]) {
-		t.Fatalf("%s: the literal UserPut gives write holds neither of its two writes, "+
+		t.Fatalf("%s: the literal userWrite gives write holds neither of its two writes, "+
 			"so this test read the wrong one", at(lit.Pos()))
 	}
 	switch {
@@ -1495,14 +1497,14 @@ func TestTheNameCheckSitsInTheTransaction(t *testing.T) {
 		t.Fatalf("%s: userIDOf is asked in %d places, and this test can say of none of them "+
 			"that it is the one in front of the write", at(read[0]), len(read))
 	case !inside(read[0]):
-		t.Fatalf("%s: the name is asked about outside the transaction UserPut writes in, "+
+		t.Fatalf("%s: the name is asked about outside the transaction userWrite writes in, "+
 			"so a second writer fits between the question and the write", at(read[0]))
 	case read[0] > update[0]:
 		t.Fatalf("%s: the name is asked about after the write, not in front of it", at(read[0]))
 	}
 	tx := txParamOf(p, lit)
 	if tx == nil {
-		t.Fatalf("%s: the literal UserPut gives write takes no transaction of its own under a name, "+
+		t.Fatalf("%s: the literal userWrite gives write takes no transaction of its own under a name, "+
 			"so nothing here can say what the question is asked of", at(lit.Pos()))
 	}
 	call := callCarrying(lit, read[0])

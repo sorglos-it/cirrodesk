@@ -198,14 +198,23 @@ func TestEnsureDataRefusesRoot(t *testing.T) {
 	}
 }
 
-// DataSize counts the bytes under the directory of this app and of no other,
-// and it does not follow a link out of it: a link is a way to make a quota of
-// one app answer for the files of something else.
+// DataSize counts the bytes under DataSub of this app and of no other, and it
+// does not follow a link out of it: a link is a way to make a quota of one app
+// answer for the files of something else. What lies beside DataSub - podman's
+// store and configuration in the home of the app's user - is not counted.
 func TestDataSizeCountsOnlyWhatIsThere(t *testing.T) {
 	linuxOnly(t)
 	root := dataIn(t)
-	dir := filepath.Join(root, "org.example.a")
+	home := filepath.Join(root, "org.example.a")
+	dir := filepath.Join(home, DataSub)
 	if err := os.MkdirAll(filepath.Join(dir, "sub"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	store := filepath.Join(home, ".local", "share", "containers")
+	if err := os.MkdirAll(store, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(store, "layer"), make([]byte, 5000), 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if err := os.MkdirAll(filepath.Join(root, "org.example.b"), 0o700); err != nil {
@@ -232,12 +241,33 @@ func TestDataSizeCountsOnlyWhatIsThere(t *testing.T) {
 		t.Fatal(err)
 	}
 	if n != 1024 {
-		t.Fatalf("size = %d, want 1024 (the link and the other app are not ours)", n)
+		t.Fatalf("size = %d, want 1024 (the link, podman's store and the other app are not ours)", n)
 	}
 	// An app without a directory has no data, and that is not an error: it is
 	// the answer before the first install.
 	if n, err = DataSize("org.example.nothing"); err != nil || n != 0 {
 		t.Fatalf("size of an app without a directory = %d, %v", n, err)
+	}
+}
+
+// DataSub itself as a link, which an app could leave behind on a machine that
+// ran an older controller: DataSize counts nothing behind it.
+func TestDataSizeFollowsNoLinkInPlaceOfTheDataFolder(t *testing.T) {
+	linuxOnly(t)
+	root := dataIn(t)
+	home := filepath.Join(root, "org.example.a")
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	elsewhere := t.TempDir()
+	if err := os.WriteFile(filepath.Join(elsewhere, "big"), make([]byte, 7000), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(elsewhere, filepath.Join(home, DataSub)); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := DataSize("org.example.a"); err != nil || n != 0 {
+		t.Fatalf("size = %d, %v, want 0: the data folder is a link to something else", n, err)
 	}
 }
 
@@ -528,5 +558,137 @@ func TestEnsureDataTightensTheModeOfADirectoryAlreadyThere(t *testing.T) {
 	}
 	if fi.Mode().Perm() != 0o700 {
 		t.Fatalf("mode = %v, want 0700 (the directory was 0777 before the call)", fi.Mode().Perm())
+	}
+}
+
+// ownUser is a user of this process, so a case without root can hand a folder
+// to it; a run as root takes a number that is not root.
+func ownUser(app string) User {
+	u := User{Name: UserName(app), UID: uint32(os.Geteuid()), GID: uint32(os.Getegid())}
+	if u.UID == 0 || u.GID == 0 {
+		u.UID, u.GID = 65534, 65534
+	}
+	return u
+}
+
+// EnsureData makes DataSub, the folder the container sees as /data: a
+// directory of the app's user, 0700 - and tightens one an earlier run left
+// wider.
+func TestEnsureDataMakesTheDataFolderTheAppsOwn(t *testing.T) {
+	linuxOnly(t)
+	root := dataIn(t)
+	fakeFscrypt(t)
+	app := "org.example.a"
+	sub := filepath.Join(root, app, DataSub)
+	if err := os.MkdirAll(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(sub, 0o777); err != nil {
+		t.Fatal(err)
+	}
+	u := ownUser(app)
+	if _, err := EnsureData(context.Background(), app, u, aKey); err != nil {
+		t.Fatal(err)
+	}
+	fi, err := os.Lstat(sub)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !fi.IsDir() || fi.Mode().Perm() != 0o700 {
+		t.Fatalf("%s is %v, want a directory with mode 0700", sub, fi.Mode())
+	}
+	if owner, group := ownerOf(t, sub); owner != u.UID || group != u.GID {
+		t.Fatalf("owner = %d:%d, want %d:%d", owner, group, u.UID, u.GID)
+	}
+}
+
+// A link named like DataSub - what an app could leave in its home on a machine
+// that ran an older controller - is refused, and nothing is done to what it
+// points at.
+func TestEnsureDataRefusesALinkInPlaceOfTheDataFolder(t *testing.T) {
+	linuxOnly(t)
+	root := dataIn(t)
+	fakeFscrypt(t)
+	app := "org.example.a"
+	home := filepath.Join(root, app)
+	if err := os.MkdirAll(home, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	target := t.TempDir()
+	if err := os.Chmod(target, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(target, filepath.Join(home, DataSub)); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := EnsureData(context.Background(), app, ownUser(app), aKey); !errors.Is(err, ErrDataSub) {
+		t.Fatalf("err = %v, want ErrDataSub", err)
+	}
+	fi, err := os.Stat(target)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if fi.Mode().Perm() != 0o755 {
+		t.Fatalf("the target of the link became %v", fi.Mode().Perm())
+	}
+}
+
+// checkDataSub, the look Create takes right before the mount: everything but a
+// directory of the app's user with 0700 is refused.
+func TestCheckDataSubRefusesWhatIsNoDataFolder(t *testing.T) {
+	linuxOnly(t)
+	u := ownUser("org.example.a")
+	dir := t.TempDir()
+	good := filepath.Join(dir, "good")
+	if err := os.Mkdir(good, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(good, int(u.UID), int(u.GID)); err != nil {
+		t.Skipf("NOT MEASURED: no change of owner here: %v", err)
+	}
+	if err := checkDataSub(good, u.UID, u.GID); err != nil {
+		t.Fatalf("a right folder was refused: %v", err)
+	}
+	wide := filepath.Join(dir, "wide")
+	file := filepath.Join(dir, "file")
+	link := filepath.Join(dir, "link")
+	if err := os.Mkdir(wide, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chmod(wide, 0o750); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chown(wide, int(u.UID), int(u.GID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(file, nil, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(good, link); err != nil {
+		t.Fatal(err)
+	}
+	// The file and the link belong to the app's user too, so that only what
+	// they are refuses them: as root they would be root's, and the owner check
+	// alone would answer for the kind check.
+	if err := os.Chown(file, int(u.UID), int(u.GID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Lchown(link, int(u.UID), int(u.GID)); err != nil {
+		t.Fatal(err)
+	}
+	for _, c := range []struct {
+		what, dir string
+		uid, gid  uint32
+	}{
+		{"missing", filepath.Join(dir, "none"), u.UID, u.GID},
+		{"a file", file, u.UID, u.GID},
+		{"a link to a right folder", link, u.UID, u.GID},
+		{"mode 0750", wide, u.UID, u.GID},
+		{"another user", good, u.UID + 1, u.GID},
+		{"another group", good, u.UID, u.GID + 1},
+	} {
+		if err := checkDataSub(c.dir, c.uid, c.gid); !errors.Is(err, ErrDataSub) {
+			t.Errorf("%s: err = %v, want ErrDataSub", c.what, err)
+		}
 	}
 }

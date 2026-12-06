@@ -2,6 +2,12 @@
 
 package runtime
 
+import (
+	"errors"
+	"io/fs"
+	"os"
+)
+
 // keyIdentifierSize is FSCRYPT_KEY_IDENTIFIER_SIZE, named here as well so the
 // signatures below are the ones of the Linux half.
 const keyIdentifierSize = 16
@@ -24,3 +30,9 @@ func setPolicy(dir string, id [keyIdentifierSize]byte) error { return ErrNoFscry
 func policyOf(dir string) ([keyIdentifierSize]byte, error) {
 	return [keyIdentifierSize]byte{}, ErrNoFscrypt
 }
+
+// openDirNoFollow and fileOwner need the Linux kernel; outside it no data
+// folder is ever handed to an app.
+func openDirNoFollow(string) (*os.File, error) { return nil, errors.ErrUnsupported }
+
+func fileOwner(fs.FileInfo) (uint32, uint32, bool) { return 0, 0, false }

@@ -248,9 +248,18 @@ func (h *Handler) Finish(w http.ResponseWriter, r *http.Request) {
 		httpapi.FailCoded(w, wire.CodeUnreachable, err)
 		return
 	}
-	if len(row.TOTP) > 0 && !h.checkTOTP(row, f.TOTP, now) {
-		deny()
-		return
+	if len(row.TOTP) > 0 {
+		// A code used before is answered and counted like a wrong one
+		// (checkTOTP); only the database not answering is said as such.
+		ok, err := h.checkTOTP(ctx, cert.User, row.TOTP, f.TOTP, now)
+		if err != nil {
+			httpapi.FailCoded(w, wire.CodeUnreachable, err)
+			return
+		}
+		if !ok {
+			deny()
+			return
+		}
 	}
 	// The nonce is spent exactly once and has to be the one this user got:
 	// OnceUse hands back the user ID login/start kept beside it, and a nonce
@@ -287,9 +296,12 @@ func (h *Handler) Finish(w http.ResponseWriter, r *http.Request) {
 	// Failures and Locked are the row's own two numbers and not that counting;
 	// nothing maintains them today, so a login sets them where a login leaves
 	// them. LastLogin is what cd.users/list shows (core.UserInfo).
+	//
+	// UserLogin and not UserPut: the row read above may be older than a TOTP
+	// switched on or off since, and written whole it would set that back.
 	row.ID, row.Name, row.Roles = owner.ID, owner.Name, owner.Roles
 	row.Failures, row.Locked, row.LastLogin = 0, 0, now
-	if err := h.S.DB.UserPut(ctx, row); err != nil {
+	if err := h.S.DB.UserLogin(ctx, row); err != nil {
 		httpapi.FailCoded(w, wire.CodeUnreachable, err)
 		return
 	}
