@@ -94,6 +94,15 @@ type App struct {
 	Active   bool
 	Manifest []byte // manifest.json as delivered
 	SHA256   []byte // checksum of the package
+	// Image is the reference of the container image this app was built from,
+	// as the package's tar named it. The controller writes it at every
+	// activation and update, and reads it whenever the image has to go - a
+	// later version replaces it, or the app is uninstalled: Engine.RemoveImage
+	// needs a reference, and neither an update without services nor an
+	// uninstall brings a tar to take one from. Empty for an app with no image
+	// (no services, or only kept data remains) and for a row written before
+	// the field existed.
+	Image string
 	// Grants is what the admin allowed at activation; an update installs only
 	// if its needs are among them (store.Granted), and the app then runs with
 	// its needs.
