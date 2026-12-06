@@ -920,7 +920,8 @@ Außer den zwei Punkten aus Abschnitt 1:
   verlangt, ist die zweitbeste Lösung.
 - ~~**`noexec` auf `/data`.**~~ Entschieden am 24.10.2026 (`docs/thomas-entscheidet.md`,
   Frage 25), gebaut im Dezember 2026: `/data` ist `rw,nosuid,nodev,noexec`
-  (`runtime/podman.go`, `docs/apps-bauen.md`).
+  (`runtime/podman.go`, `docs/apps-bauen.md`). Das gilt erst ab dem nächsten Aktivieren einer
+  App: ein Behälter von vorher behält den alten Mount, ein Neustart ruft nur `start`.
 - **Die fünf ulh-Skripte nach `main` zusammenführen.** Ein Push dorthin erreicht sofort alle
   Nutzer (Punkt 47).
 - **Wo gemessen wird:** entweder weiter mit selbst unterschriebenem Zertifikat, oder auf
