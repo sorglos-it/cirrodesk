@@ -356,6 +356,33 @@ test("the app menu walks with the arrow keys and steps over what is off", async 
   await expect(shell.locator(".win")).toHaveCount(0);
 });
 
+// The terminal puts its cursor into its field one animation frame at a time
+// (putCursor in assets/apps/terminal/app.js). A frame that came AFTER the
+// cursor had arrived found the document's own activeElement back at the body -
+// the shell had moved the keyboard to its menu in the meantime - and took the
+// keyboard back. It was the flake of CI runs 47655164294 and 47655541592 on
+// WebKit: the menu opened, and the keyboard was in the frame. Here the frame
+// is made late on purpose, so the case does not depend on the machine being
+// busy: with the frame delayed 400 ms the keyboard was in the iframe a second
+// after the menu had been opened (measured, WebKit 6.12.2026).
+test("a late animation frame in the terminal leaves the app menu its keyboard", async ({ shell }) => {
+  await shell.addInitScript(() => {
+    if (window === window.top) return;
+    const raf = window.requestAnimationFrame.bind(window);
+    window.requestAnimationFrame = (f) => setTimeout(() => raf(f), 400);
+  });
+  await shell.getByRole("button", { name: "Start" }).click();
+  await shell.getByRole("menuitem", { name: "Terminal", exact: true }).click();
+  const frame = shell.frameLocator(".appframe");
+  await expect(frame.getByRole("textbox", { name: "Eingabe" })).toBeFocused();
+  await shell.locator("#appbtn").focus();
+  await shell.keyboard.press("ArrowDown");
+  await expect(shell.locator("#appdrop")).toBeVisible();
+  // Let every timer the app has set fire, twice over.
+  await frame.locator("body").evaluate(() => new Promise((done) => setTimeout(done, 900)));
+  expect(await shell.evaluate(() => document.activeElement.textContent)).toBe("Minimieren");
+});
+
 // The mark alone has no name of its own, and 89 places in this suite aim at
 // this button by the name "Start". It is written out as a label since the word
 // came out of the band - MEASURED: without the label it was null, and 62 cases
