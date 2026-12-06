@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/ed25519"
 	"encoding/json"
+	"errors"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -101,6 +102,16 @@ type lyingStore struct {
 	// staleUser, if set, bends what UserGet answers: the row as another
 	// session would have read it before a change that is in the store now.
 	staleUser func(dbapi.User) dbapi.User
+	// noOnce, if set, makes OnceCreate fail the way a database that does not
+	// take the write does.
+	noOnce bool
+}
+
+func (s *lyingStore) OnceCreate(ctx context.Context, kind string, value []byte, data string, expires int64) error {
+	if s.noOnce {
+		return errors.New("memstore: the one-time values cannot be written")
+	}
+	return s.Store.OnceCreate(ctx, kind, value, data, expires)
 }
 
 func (s *lyingStore) UserGet(ctx context.Context, id string) (dbapi.User, error) {

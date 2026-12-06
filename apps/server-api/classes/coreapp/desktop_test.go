@@ -453,6 +453,50 @@ func TestATOTPCodeCountsOnce(t *testing.T) {
 	}
 }
 
+// TestASpendThatFailsIsNoWrongCodeAtTOTPOff: the right code, and the
+// database does not take the spent step. That is the database's failure and
+// no wrong code: E_UNREACHABLE, nothing counted, the factor stays on.
+func TestASpendThatFailsIsNoWrongCodeAtTOTPOff(t *testing.T) {
+	fx := newFixture(t)
+	secret := fx.totpOn(t)
+	fx.Lying.noOnce = true
+	for i := range 3 {
+		cl := fx.totpOff(t, totpCodeAt(t, secret, testNow+session.TOTPPeriod))
+		if cl.Code != wire.CodeUnreachable || cl.Message != string(reason.DB) {
+			t.Fatalf("try %d: close %+v", i, cl)
+		}
+	}
+	fx.Lying.noOnce = false
+	if fx.totpOf(t) == nil {
+		t.Fatal("the factor went off without its step spent")
+	}
+	if wait, err := lock.Check(ctx, fx.S.DB, fx.AdminName, testNow); err != nil || wait != 0 {
+		t.Fatalf("a spend that failed was counted: wait %d, %v", wait, err)
+	}
+}
+
+// TestASpendThatFailsIsNoWrongCodeAtTOTPConfirm: the same at confirm, and
+// the factor stays off.
+func TestASpendThatFailsIsNoWrongCodeAtTOTPConfirm(t *testing.T) {
+	fx := newFixture(t)
+	var begin core.TOTPBegin
+	if err := json.Unmarshal(fx.call(t, core.ActTOTPBegin, ""), &begin); err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	fx.Lying.noOnce = true
+	c := fx.Open(t, wire.Open{App: core.AppDesktop, Service: core.ServiceAPI,
+		Action: core.ActTOTPConfirm, Window: wire.MinWindow,
+		Params: json.RawMessage(`{"code":"` + totpCode(t, begin.Secret) + `"}`)})
+	cl := c.closed(t)
+	fx.Lying.noOnce = false
+	if cl.Code != wire.CodeUnreachable || cl.Message != string(reason.DB) {
+		t.Fatalf("close %+v", cl)
+	}
+	if fx.totpOf(t) != nil {
+		t.Fatal("the factor went on without its step spent")
+	}
+}
+
 // TestTOTPConfirmLosesToAFactorSwitchedOnInBetween: the row confirm read
 // still says off, and another session switched the factor on before confirm
 // writes. Written whole from the read, confirm would put its own secret over
