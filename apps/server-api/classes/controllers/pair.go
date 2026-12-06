@@ -57,7 +57,8 @@ func (srv *Server) NewPairCode(ctx context.Context) (tunnel.PairCode, int64, err
 // the MAC is checked, so a wrong MAC costs the attempt. Whoever holds the hash
 // of a secret but not the secret can therefore burn a pairing, which is the
 // safe half of that trade -- an admin makes a new code -- while the other order
-// would let anyone who ever saw a code guess at the MAC for a day.
+// would let anyone who ever saw a code guess at the MAC for as long as the code
+// is good (tunnel.PairLifetime).
 //
 // Every attempt that gets as far as spending the one-time value is written to
 // the log, and that is new: measured on 24.10.2026 at the installation of six

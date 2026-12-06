@@ -81,16 +81,16 @@ test("the search finds an app by its name and by its id", async ({ shell }) => {
   const all = await names(shell);
   expect(all.length).toBeGreaterThan(3);
   await shell.locator("#smsearch").fill("rech");
-  expect(await names(shell)).toEqual(["Benutzer und Rechte", "Rechner"]);
+  expect(await names(shell)).toEqual(["Benutzer und Rechte"]);
   // Upper and lower case are the same thing to somebody looking for an app.
   await shell.locator("#smsearch").fill("RECH");
-  expect(await names(shell)).toEqual(["Benutzer und Rechte", "Rechner"]);
+  expect(await names(shell)).toEqual(["Benutzer und Rechte"]);
   // Spaces around the word are a slip, not a search.
   await shell.locator("#smsearch").fill("   rech  ");
-  expect(await names(shell)).toEqual(["Benutzer und Rechte", "Rechner"]);
+  expect(await names(shell)).toEqual(["Benutzer und Rechte"]);
   // The id is searched as well, so an id out of a manual finds the app.
-  await shell.locator("#smsearch").fill("org.sorglos.calculator");
-  expect(await names(shell)).toEqual(["Rechner"]);
+  await shell.locator("#smsearch").fill("org.sorglos.terminal");
+  expect(await names(shell)).toEqual(["Terminal"]);
   // And an empty field is every app again.
   await shell.locator("#smsearch").fill("");
   expect(await names(shell)).toEqual(all);
@@ -106,14 +106,14 @@ test("the search says so when nothing matches", async ({ shell }) => {
   await expect(shell.locator(".smempty")).toBeVisible();
   await shell.locator("#smsearch").fill("rech");
   await expect(shell.locator(".smempty")).toHaveCount(0);
-  await expect(shell.locator("#smlist .smitem")).toHaveCount(2);
+  await expect(shell.locator("#smlist .smitem")).toHaveCount(1);
 });
 
 test("Enter in the search opens the first hit", async ({ shell }) => {
   await shell.getByRole("button", { name: "Start" }).click();
-  await shell.locator("#smsearch").fill("rechner");
+  await shell.locator("#smsearch").fill("termin");
   await shell.locator("#smsearch").press("Enter");
-  await expect(shell.locator(".win", { hasText: "Rechner" })).toBeVisible();
+  await expect(shell.locator(".win", { hasText: "Terminal" })).toBeVisible();
   await expect(shell.locator("#startmenu")).not.toHaveClass(/open/);
 });
 
@@ -140,8 +140,8 @@ test("Escape closes the menu, and the search starts empty the next time", async 
 });
 
 // A colour the user picks has to reach the app that is ALREADY open, not only
-// the next one. It is here and not in calc.spec.js because the colour is what
-// it is about; the calculator is only the app that happens to be at hand.
+// the next one. It is here and not in terminal.spec.js because the colour is
+// what it is about; the terminal is only the app that happens to be at hand.
 //
 // MEASURED, and it is why the line in applyAccent exists: before that line the
 // shell went to #e14f8a and this frame stayed on #2f7de1. The app's frame has
@@ -150,7 +150,7 @@ test("Escape closes the menu, and the search starts empty the next time", async 
 // carries the accent too. An accent that calls no listener never leaves.
 test("a colour picked while an app is open reaches that app's frame", async ({ shell }) => {
   await shell.getByRole("button", { name: "Start" }).click();
-  await shell.getByRole("menuitem", { name: "Rechner", exact: true }).click();
+  await shell.getByRole("menuitem", { name: "Terminal", exact: true }).click();
   const frame = shell.frameLocator(".appframe");
   await expect(frame.locator("body")).toBeVisible();
   const inFrame = () => frame.locator("body").evaluate(() =>
@@ -236,9 +236,9 @@ test("the dock holds the apps, magnifies one, and marks the open one", async ({ 
   // go away again with the window and not only once.
   expect(await dock.locator(".dapp.on").count()).toBe(0);
   await shell.getByRole("button", { name: "Start" }).click();
-  await shell.getByRole("menuitem", { name: "Rechner", exact: true }).click();
+  await shell.getByRole("menuitem", { name: "Terminal", exact: true }).click();
   await expect(dock.locator(".dapp.on")).toHaveCount(1);
-  expect(await dock.locator(".dapp.on").getAttribute("aria-label")).toBe("Rechner");
+  expect(await dock.locator(".dapp.on").getAttribute("aria-label")).toBe("Terminal");
   await shell.locator(".wbtn.close").first().click();
   await expect(dock.locator(".dapp.on")).toHaveCount(0);
 });
@@ -263,15 +263,15 @@ test("the band names the app in front, and forgets it again", async ({ shell }) 
   await expect(btn).toBeHidden();
 
   await shell.getByRole("button", { name: "Start" }).click();
-  await shell.getByRole("menuitem", { name: "Rechner", exact: true }).click();
+  await shell.getByRole("menuitem", { name: "Terminal", exact: true }).click();
   await expect(btn).toBeVisible();
-  await expect(btn).toHaveText("Rechner");
+  await expect(btn).toHaveText("Terminal");
 
   // A minimised window is not in front, so there is nothing to name.
   await shell.locator(".wbtn.mini").first().click();
   await expect(btn).toBeHidden();
   await shell.locator(".task").first().click();
-  await expect(btn).toHaveText("Rechner");
+  await expect(btn).toHaveText("Terminal");
 
   // MEASURED, and it cost a wrong order in Win.close: the band went on naming
   // a window that was gone, because markBar ran while desktop.focused still
@@ -282,7 +282,7 @@ test("the band names the app in front, and forgets it again", async ({ shell }) 
 
 test("the app menu says what can be done with the window as it stands", async ({ shell }) => {
   await shell.getByRole("button", { name: "Start" }).click();
-  await shell.getByRole("menuitem", { name: "Rechner", exact: true }).click();
+  await shell.getByRole("menuitem", { name: "Terminal", exact: true }).click();
   const drop = shell.locator("#appdrop");
   await shell.locator("#appbtn").click();
   await expect(drop).toBeVisible();
@@ -309,7 +309,14 @@ test("the app menu says what can be done with the window as it stands", async ({
 // the one menu in the shell that did not answer the keys every menu answers.
 test("the app menu walks with the arrow keys and steps over what is off", async ({ shell }) => {
   await shell.getByRole("button", { name: "Start" }).click();
-  await shell.getByRole("menuitem", { name: "Rechner", exact: true }).click();
+  await shell.getByRole("menuitem", { name: "Terminal", exact: true }).click();
+  // Wait for the terminal's own cursor first. Without this the menu below
+  // never opened on firefox (CI run 46946597432, all three tries). The
+  // suspect, not measured: the terminal puts its cursor into its field only
+  // once its channel is open (putCursor in assets/apps/terminal/app.js), and
+  // that takes the keyboard back from the shell. The calculator this case ran
+  // on before had no channel.
+  await expect(shell.frameLocator(".appframe").getByRole("textbox", { name: "Eingabe" })).toBeFocused();
   const drop = shell.locator("#appdrop");
   const here = () => shell.evaluate(() => document.activeElement.textContent);
 
@@ -381,7 +388,7 @@ for (const [locale, start, close, weekday] of [
       expect(await shell.locator("#startbtn").getAttribute("aria-label")).toBe(start);
       expect(await shell.locator("#dock").getAttribute("aria-label")).toBe("Dock");
       await shell.getByRole("button", { name: start }).click();
-      await shell.getByRole("menuitem", { name: "Rechner", exact: true }).click();
+      await shell.getByRole("menuitem", { name: "Terminal", exact: true }).click();
       await shell.locator("#appbtn").click();
       const drop = shell.locator("#appdrop");
       await expect(drop.locator("button").last()).toHaveText(close);
@@ -416,16 +423,16 @@ test("the apps do not all wear the same colour", async ({ shell }) => {
   // The same app is the same colour wherever it is drawn, and after a reload.
   const ofApp = (where) => shell.locator(where).evaluate(
     (g) => g.style.getPropertyValue("--tint"));
-  const dock = await ofApp('#dock .dapp[data-app="org.sorglos.calculator"] .g');
+  const dock = await ofApp('#dock .dapp[data-app="org.sorglos.terminal"] .g');
   await shell.getByRole("button", { name: "Start" }).click();
   const menu = await shell.locator("#smlist .smitem")
-    .filter({ hasText: "Rechner" }).locator(".g")
+    .filter({ hasText: "Terminal" }).locator(".g")
     .evaluate((g) => g.style.getPropertyValue("--tint"));
   expect(menu).toBe(dock);
   await shell.reload();
   await signIn(shell);
   await expectDesktop(shell);
-  expect(await ofApp('#dock .dapp[data-app="org.sorglos.calculator"] .g')).toBe(dock);
+  expect(await ofApp('#dock .dapp[data-app="org.sorglos.terminal"] .g')).toBe(dock);
 });
 
 // The mark at the left of the band is a mark, not a lit pill: it carried the
@@ -463,7 +470,7 @@ test("what the system says stands under the band, clear of the dock", async ({ s
 // are both claims about pixels, and both were wrong here before today.
 test("the window buttons stand at the left, close first, and the title is centred", async ({ shell }) => {
   await shell.getByRole("button", { name: "Start" }).click();
-  await shell.getByRole("menuitem", { name: "Rechner", exact: true }).click();
+  await shell.getByRole("menuitem", { name: "Terminal", exact: true }).click();
   const win = shell.locator(".win");
   await expect(win).toBeVisible();
   // Wide enough that the middle is reachable at all: at 300 across, 120 px of
@@ -500,7 +507,7 @@ test("the window buttons stand at the left, close first, and the title is centre
 // and something still tells the two windows apart.
 test("the window in front is known by its shadow, not by a tint", async ({ shell }) => {
   await shell.getByRole("button", { name: "Start" }).click();
-  await shell.getByRole("menuitem", { name: "Rechner", exact: true }).click();
+  await shell.getByRole("menuitem", { name: "Terminal", exact: true }).click();
   await shell.getByRole("button", { name: "Start" }).click();
   await shell.getByRole("menuitem", { name: "App-Store", exact: true }).click();
   await expect(shell.locator(".win")).toHaveCount(2);
@@ -531,7 +538,7 @@ test("the window in front is known by its shadow, not by a tint", async ({ shell
 test("each window button does its own job, whatever place it stands in", async ({ shell }) => {
   const öffne = async () => {
     await shell.getByRole("button", { name: "Start" }).click();
-    await shell.getByRole("menuitem", { name: "Rechner", exact: true }).click();
+    await shell.getByRole("menuitem", { name: "Terminal", exact: true }).click();
     await expect(shell.locator(".win")).toHaveCount(1);
   };
   const win = shell.locator(".win");

@@ -744,7 +744,6 @@ Welches, entscheidet `apps/web/public/assets/js/shell/icon.js` an der Kennung de
 | `cd.users` | `benutzer` |
 | `org.sorglos.terminal` | `terminal` |
 | `org.sorglos.uhr` | `uhr` |
-| `org.sorglos.calculator` | `rechner` |
 | alles andere | `platzhalter` |
 
 Zwei Zustände gehen vor: eine App im Zustand `unreachable` bekommt `nicht-erreichbar`, eine

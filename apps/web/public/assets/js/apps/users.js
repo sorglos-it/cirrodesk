@@ -1532,6 +1532,12 @@ class Users {
     }
   }
 
+  // Every click mints a NEW code, and that stays (A26, question 18 of
+  // docs/thomas-entscheidet.md): a code is good for one pairing and one hour
+  // (tunnel.PairLifetime), so this button is the visible way to a new one that
+  // the decision asks for. An older code is not taken back: an admin setting up
+  // several servers at once needs one code each, and the hour bounds what a
+  // forgotten one is worth. "Gültig bis" under the code says when it ends.
   fillPairCode(box) {
     const b = button("go", t("users.code.pair"), null);
     b.addEventListener("click", () => this.showCode(box, b, core.ACT_PAIR_CODE, tunnel.parsePairCode));

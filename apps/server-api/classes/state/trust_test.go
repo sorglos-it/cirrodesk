@@ -927,3 +927,89 @@ func TestAnAnchorThatCannotBeSavedLeavesTheFileAlone(t *testing.T) {
 		t.Fatalf("the refused anchor changed the file: %v", a)
 	}
 }
+
+// TestResetAnchorPinsOnlyAListThatVerifies is A29 (E) from the side of what it
+// refuses. The step does not take the pin's word, so the chain itself has to
+// carry it: a database without a list has nothing to pin and makes no file,
+// and a chain with a hole in it moves nothing. Between the two, a control on
+// the same path: with version 1 stored the file IS made, so the first refusal
+// was about the list and not about a path that cannot be written.
+func TestResetAnchorPinsOnlyAListThatVerifies(t *testing.T) {
+	s, db := newTrusted(t)
+	if _, err := s.ResetAnchor(ctx); !errors.Is(err, ErrNoTrust) {
+		t.Fatalf("a database without a list answered %v, want ErrNoTrust", err)
+	}
+	if _, err := os.Stat(s.AnchorFile); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a database without a list made the anchor file: %v", err)
+	}
+
+	admin, first := genesis(t)
+	if _, err := s.AddVersion(ctx, first); err != nil {
+		t.Fatalf("version 1: %v", err)
+	}
+	// AddVersion makes no file (TestWithoutTheAnchorFileNoVersionMakesOne), so
+	// one found below is the step's own.
+	a, err := s.ResetAnchor(ctx)
+	if err != nil || a.Seq != 1 || !bytes.Equal(a.Hash, trust.Hash(first)) {
+		t.Fatalf("control: version 1 pinned as %v: %v", a, err)
+	}
+	if f, err := config.LoadAnchor(s.AnchorFile); err != nil || f.Seq != 1 || !bytes.Equal(f.Hash, a.Hash) {
+		t.Fatalf("control: the file reads %v: %v", f, err)
+	}
+
+	newest := chainOf(t, s, admin, first, 2) // versions 1..3, the pin follows
+	pinned := trust.Anchor{Seq: 3, Hash: trust.Hash(newest)}
+	if f, err := config.LoadAnchor(s.AnchorFile); err != nil || f.Seq != 3 || !bytes.Equal(f.Hash, pinned.Hash) {
+		t.Fatalf("the pin did not follow to 3: %v %v", f, err)
+	}
+	dropRow(t, db, 2)
+	if _, err := s.ResetAnchor(ctx); !errors.Is(err, ErrSetting) {
+		t.Fatalf("a chain with a hole answered %v, want ErrSetting", err)
+	}
+	if f, err := config.LoadAnchor(s.AnchorFile); err != nil || f.Seq != pinned.Seq || !bytes.Equal(f.Hash, pinned.Hash) {
+		t.Fatalf("a chain with a hole moved the pin to %v: %v", f, err)
+	}
+}
+
+// TestTheAnchorFollowsWhatAnotherAPIWrote is A29 (D). Two APIs on one
+// database, each with a file of its own, as on two machines: the versions
+// one of them stores reach the other only through its refresh, and there its
+// pin has to follow too -- else the other pin stays at the version it had
+// when it was made, and a writer of the database may cut the chain above it
+// unseen (TestTheRaisedAnchorRefusesATruncatedChain). Between the two, the
+// control: a refresh on a machine WITHOUT the file makes none, because only
+// the setup, a join and cd-api anchor make it.
+func TestTheAnchorFollowsWhatAnotherAPIWrote(t *testing.T) {
+	s, db := newTrusted(t)
+	admin, first := genesis(t)
+	v1, err := s.AddVersion(ctx, first)
+	if err != nil {
+		t.Fatalf("version 1: %v", err)
+	}
+	other := New(s.Cfg, db, s.Box, s.Pin)
+	other.AnchorFile = filepath.Join(t.TempDir(), "trust-anchor.json")
+	other.Now = s.Now
+	bare := New(s.Cfg, db, s.Box, s.Pin)
+	bare.AnchorFile = filepath.Join(t.TempDir(), "trust-anchor.json")
+	bare.Now = s.Now
+	writeAnchor(t, other, trust.Anchor{Seq: 1, Hash: v1.Hash})
+	for _, api := range []*State{other, bare} {
+		if _, err := api.Refresh(ctx); err != nil {
+			t.Fatalf("refresh at 1: %v", err)
+		}
+	}
+
+	newest := chainOf(t, s, admin, first, 2) // versions 2 and 3, stored by s
+	for _, api := range []*State{other, bare} {
+		if v, err := api.Refresh(ctx); err != nil || v.List.Seq != 3 {
+			t.Fatalf("refresh: %v %v", v.List, err)
+		}
+	}
+	a, err := config.LoadAnchor(other.AnchorFile)
+	if err != nil || a.Seq != 3 || !bytes.Equal(a.Hash, trust.Hash(newest)) {
+		t.Fatalf("the pin of the other API stands at %v: %v, want 3", a.Seq, err)
+	}
+	if _, err := os.Stat(bare.AnchorFile); !errors.Is(err, os.ErrNotExist) {
+		t.Fatalf("a refresh made the anchor file: %v", err)
+	}
+}

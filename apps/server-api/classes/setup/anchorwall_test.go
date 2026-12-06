@@ -268,3 +268,25 @@ func versionHash(t testing.TB, h *Handler) []byte {
 	}
 	return v.Hash
 }
+
+// TestTheSetupMakesTheAnchor is A29 (B). A server with no anchor file -- the
+// first API of every installation that has no controller beside it -- gets
+// one from the setup that got through to the end, on exactly the version it
+// stored. Measured in the lab on 24.10.2026 before the change: api-1 had no
+// file, the list stood at 3, and a writer of the database could cut the chain
+// at the top unseen. The file is checked absent first, so one found after is
+// the setup's own.
+func TestTheSetupMakesTheAnchor(t *testing.T) {
+	h := newHandler(t)
+	anchorAt(t, h, 0)
+	info, code := openSetup(t, h)
+	w := httptest.NewRecorder()
+	h.Serve(w, post(firstVersion(t, info, trusttest.NewSigner(3), code)))
+	if w.Code != 204 {
+		t.Fatalf("version 1 was refused: %d %s", w.Code, w.Body)
+	}
+	a, err := config.LoadAnchor(h.S.AnchorFile)
+	if err != nil || a.Seq != 1 || !bytes.Equal(a.Hash, versionHash(t, h)) {
+		t.Fatalf("after the setup the pin reads %v: %v, want version 1 as stored", a.Seq, err)
+	}
+}
