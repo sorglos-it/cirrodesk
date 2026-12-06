@@ -42,6 +42,17 @@ func backupNode(version string, cfg *config.Controller, st *state.Store, engine 
 			"dir", cbackup.Dir, "err", err)
 		return nil
 	}
+	n := wireBackup(s, version, cfg, st, engine, node, start)
+	if err := n.Clean(); err != nil {
+		slog.Warn("what a stopped backup left could not be removed", "dir", cbackup.Tmp, "err", err)
+	}
+	return n
+}
+
+// wireBackup is the backup of this controller on the store s: apart from
+// backupNode so a case sees what a backup really packs.
+func wireBackup(s *sbackup.Store, version string, cfg *config.Controller, st *state.Store, engine ctrlrt.Engine,
+	node func() string, start func(ctx context.Context, a dbapi.App)) *cbackup.Node {
 	n := &cbackup.Node{
 		Store: s, Node: node, Program: "cd-controller " + version, Apps: st,
 		StateBackup: func(target string) error {
@@ -73,9 +84,6 @@ func backupNode(version string, cfg *config.Controller, st *state.Store, engine 
 		n.MariaDB = func(ctx context.Context, dir string) error {
 			return dbcli.Backup(ctx, dir, io.Discard, io.Discard)
 		}
-	}
-	if err := n.Clean(); err != nil {
-		slog.Warn("what a stopped backup left could not be removed", "dir", cbackup.Tmp, "err", err)
 	}
 	return n
 }

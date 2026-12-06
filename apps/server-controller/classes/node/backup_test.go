@@ -11,6 +11,7 @@ import (
 
 	ctrlrt "github.com/sorglos-it/cirrodesk/apps/server-controller/classes/runtime"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/state"
+	sbackup "github.com/sorglos-it/cirrodesk/shared/backup"
 	"github.com/sorglos-it/cirrodesk/shared/config"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
 )
@@ -183,8 +184,20 @@ func TestSicherungAndRestoreTakeNoOtherArguments(t *testing.T) {
 // A backup packs and a restore swaps the folder the container gets as /data,
 // never the whole home of the app's user: that holds podman's store and its
 // libpod database, and a restore of an old one breaks the app (#302).
+// The case looks at the controller as it is wired, not at the package backup
+// with a folder of its own.
 func TestBackupTakesOnlyTheDataFolder(t *testing.T) {
-	got, home := appData("notes"), ctrlrt.DataDirOf("notes")
+	k, err := sbackup.Derive(bytes.Repeat([]byte{7}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := sbackup.OpenStore(t.TempDir(), k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	n := wireBackup(s, "1.0.0", &config.Controller{}, nil, nil, func() string { return "" }, nil)
+	got, home := n.DataDir("notes"), ctrlrt.DataDirOf("notes")
 	if got != home+"/"+ctrlrt.DataSub {
 		t.Fatalf("the backup of an app takes %s, want %s/%s", got, home, ctrlrt.DataSub)
 	}
