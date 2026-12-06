@@ -466,8 +466,9 @@ func userdelFailed(name string, err error, said string) error {
 
 // userdelSaid is what userdel wrote, as it may stand in an error that reaches
 // the journal: every control and format character a space, so that nothing
-// it wrote moves a terminal or turns the text around, and at most 512 bytes,
-// as trimSaid keeps of podman.
+// it wrote moves a terminal or turns the text around, and cut after 512 bytes
+// as trimSaid cuts what podman said: with the " ..." that marks the cut, at
+// most 516.
 func userdelSaid(s string) string {
 	s = strings.TrimSpace(strings.Map(func(r rune) rune {
 		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {

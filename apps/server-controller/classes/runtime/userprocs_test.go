@@ -194,9 +194,6 @@ func TestDropUserEndsTheProcessesOfItsUserFirst(t *testing.T) {
 	}
 }
 
-// The wall: a user of uid 0, or one whose home is not this app's data
-// directory - which is what a user of another app, or of nobody's app, looks
-// like - is refused, no signal is sent, and userdel does not run.
 // failingUserdel puts a userdel in place that writes said to stderr and ends
 // with code. paths comes back with the cleanup of fakeUseradd.
 func failingUserdel(t *testing.T, said string, code int) {
@@ -276,6 +273,9 @@ func TestDropUserCutsWhatUserdelSaid(t *testing.T) {
 	}
 }
 
+// The wall: a user of uid 0, or one whose home is not this app's data
+// directory - which is what a user of another app, or of nobody's app, looks
+// like - is refused, no signal is sent, and userdel does not run.
 func TestDropUserSendsNothingForUid0OrAForeignUser(t *testing.T) {
 	for _, c := range []struct {
 		what, uid string
