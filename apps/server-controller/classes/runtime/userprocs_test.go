@@ -141,6 +141,9 @@ func TestEndUserSaysSoWhenAProcessStays(t *testing.T) {
 func dropUserStand(t *testing.T, app, uid string, home func(app string) string) (log string) {
 	t.Helper()
 	log = fakeUseradd(t)
+	// A cgroup tree of the case's own, empty: the real one of this machine
+	// says nothing about an app of a case.
+	paths.cgroupRoot = filepath.Join(t.TempDir(), "cgroup")
 	name := UserName(app)
 	h := home(app)
 	paths.userDB = func(n string) (*user.User, error) {
@@ -240,5 +243,58 @@ func TestDropUserLeavesTheUserWhileAProcessRuns(t *testing.T) {
 	}
 	if !strings.Contains(string(b), UserName(app)+":") {
 		t.Fatal("the range of the user was dropped although the user stays")
+	}
+}
+
+// The lock: while the cgroup of the app still holds a process - one under the
+// sub ids of the container - DropUser refuses with ErrUserBusy, on both paths,
+// the user there and the user gone: no signal, no userdel, and /etc/subuid and
+// /etc/subgid stay as they were.
+func TestDropUserRefusesWhileTheCgroupHoldsAProcess(t *testing.T) {
+	for _, there := range []bool{true, false} {
+		t.Run(map[bool]string{true: "the user is there", false: "the user is gone"}[there], func(t *testing.T) {
+			app := "org.example.a"
+			log := dropUserStand(t, app, "1234", DataDirOf)
+			if !there {
+				paths.userDB = func(n string) (*user.User, error) { return nil, user.UnknownUserError(n) }
+			}
+			dir := cgroupDirOf(UserName(app))
+			if err := os.MkdirAll(dir, 0o755); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(filepath.Join(dir, "cgroup.procs"), []byte("4242\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			if err := os.WriteFile(paths.subgid, []byte(UserName(app)+":524288:65536\n"), 0o644); err != nil {
+				t.Fatal(err)
+			}
+			before := map[string][]byte{}
+			for _, p := range []string{paths.subuid, paths.subgid} {
+				b, err := os.ReadFile(p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				before[p] = b
+			}
+			f := aUserProc(t, map[int]string{900: "Uid:\t1234\t1234\t1234\t1234"})
+			if err := DropUser(context.Background(), app); !errors.Is(err, ErrUserBusy) {
+				t.Fatalf("DropUser = %v, want ErrUserBusy", err)
+			}
+			if len(f.killed) != 0 {
+				t.Fatalf("ended %v while the cgroup held a process", f.killed)
+			}
+			if userdelRan(t, log) {
+				t.Fatal("userdel ran while the cgroup held a process")
+			}
+			for p, b := range before {
+				now, err := os.ReadFile(p)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if string(now) != string(b) {
+					t.Fatalf("%s changed: %q, was %q", p, now, b)
+				}
+			}
+		})
 	}
 }

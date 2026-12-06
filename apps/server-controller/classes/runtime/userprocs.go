@@ -10,8 +10,9 @@ import (
 )
 
 // ErrUserBusy says that a process of an app's user still ran after it was
-// ended and the wait for it was over. DropUser then leaves the user where it
-// is: userdel would refuse it all the same.
+// ended and the wait for it was over, or that the app's cgroup still holds a
+// process. DropUser then leaves the user where it is: userdel would refuse it
+// all the same.
 var ErrUserBusy = errors.New("runtime: a process of the app's user still runs")
 
 // How long endUser waits for the processes it signalled, in looks of

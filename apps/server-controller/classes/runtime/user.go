@@ -374,13 +374,25 @@ func ofUserDB(name, app string) (User, error) {
 // gone belongs to a number, and the next user to get that number would inherit
 // it.
 //
-// Every process of the user ends first (endUser). Rootless podman leaves one
-// behind at the first call of a user - its pause process, catatonit -P - and
-// neither a stop, a remove nor the end of the app's cgroup reaches it, because
-// the calls that only manage a container run outside that cgroup (Podman.run).
-// userdel refuses a user that still runs anything, so without this an
-// uninstall stopped at the user every time, and so did every repeat of it
-// (finding of cd-ctl on 06.12.2026, measured in WSL with podman 5.4.2).
+// Two kinds of process stand between this call and userdel, and they end at
+// two different places:
+//
+//   - The processes of the container run under the sub ids of the user, not
+//     under its uid. They end with the app's cgroup (KillCgroup), which every
+//     caller ends before this call: halt in an uninstall, DeleteData before
+//     its purge, the take-back of the container after a failed activation.
+//     This call does not trust that: while the cgroup still holds a process
+//     (HasCgroup) it refuses with ErrUserBusy, sends no signal, runs no
+//     userdel and leaves the ranges - so the order holds for every caller,
+//     also one written later.
+//   - The processes under the uid of the user itself end here (endUser).
+//     Rootless podman leaves one behind at the first call of a user - its
+//     pause process, catatonit -P - and neither a stop, a remove nor the end
+//     of the cgroup reaches it, because the calls that only manage a
+//     container run outside that cgroup (Podman.run). userdel refuses a user
+//     that still runs anything, so without this an uninstall stopped at the
+//     user every time, and so did every repeat of it (finding of cd-ctl on
+//     06.12.2026, measured in WSL with podman 5.4.2).
 //
 // The number the processes are ended by is the one the user database has for
 // THIS app's user, held against what it has to be (ofUserDB): not 0, and with
@@ -391,6 +403,9 @@ func DropUser(ctx context.Context, app string) error {
 		return ErrApp
 	}
 	name := UserName(app)
+	if HasCgroup(name) {
+		return errors.Join(ErrUserBusy, errors.New("the cgroup of "+name+" still holds a process"))
+	}
 	if _, err := paths.userDB(name); err != nil {
 		// Not there is what this call is for. userdel would say "no such user"
 		// and that is not a failure of anything. The ranges go all the same: a
@@ -405,8 +420,10 @@ func DropUser(ctx context.Context, app string) error {
 	if err := endUser(u.UID); err != nil {
 		return err
 	}
-	// The ranges after the processes and before the user: a range freed while
-	// a process of the user still ran in it could be handed to the next app.
+	// The ranges after both kinds of process and before the user: a range
+	// freed while a process of the container still ran under it could be
+	// handed to the next app. The cgroup was found empty above, and endUser
+	// has ended what ran under the uid.
 	if err := dropSubIDs(name); err != nil {
 		return err
 	}
