@@ -42,7 +42,9 @@ root=$here/..
 ctr=${CD_CONTAINER:-docker}
 name=${CD_MARIADB_NAME:-cd-mariadb-ci}
 # "localhost" is a name trust.ValidHost accepts, and it needs no entry in
-# /etc/hosts and no sudo on a runner. The certificate names exactly this host.
+# /etc/hosts and no sudo on a runner. The certificate names exactly this host,
+# as a DNS name (DNS.1 of db-ca.cnf); cd-db.sh writes an IP address as IP.1
+# instead, which this script does not, so up refuses an IPv4 address here.
 host=${CD_MARIADB_HOST:-localhost}
 port=${CD_MARIADB_PORT:-3306}
 wait=${CD_MARIADB_WAIT:-90}   # seconds the node may take to answer
@@ -159,6 +161,10 @@ ready() {
 up() {
 	local ref cd_pass mig_pass root_pass
 	ref=$(image)
+	case $host in
+	*[!0-9.]*) ;;
+	*) die "CD_MARIADB_HOST=$host is an IP address and the certificate would carry it as a DNS name: use a host name" ;;
+	esac
 	command -v openssl >/dev/null || die "openssl is missing"
 	command -v "$ctr" >/dev/null || die "$ctr is missing"
 	# A directory that is already there is a run that was not taken down: say so

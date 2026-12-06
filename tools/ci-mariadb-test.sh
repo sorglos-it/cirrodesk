@@ -116,6 +116,7 @@ printf 'FROM docker.io/library/mariadb:11.8@sha256:%064d\nFROM docker.io/library
 check "two FROM lines are refused" not env CD_MARIADB_FILE="$work/two" bash "$script" up
 printf 'FROM docker.io/library/mariadb:11.8@sha256:%064d --privileged\n' 0 >"$work/option"
 check "an option smuggled into the FROM line is refused" not env CD_MARIADB_FILE="$work/option" bash "$script" up
+check "an IPv4 address as the host is refused" not env CD_MARIADB_HOST=127.0.0.1 bash "$script" up
 check "and no call reached the engine for any of them" test ! -s "$log"
 check "and no directory was made" test ! -e "$run_dir"
 

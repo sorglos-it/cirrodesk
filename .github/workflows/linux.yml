@@ -376,7 +376,7 @@ jobs:
         if: always()
         run: |
           rc=0
-          CD_BASE_REPO=library/mariadb CD_BASE_TAG=11.8 CD_PIN_FILE=tools/ci-mariadb/Containerfile             bash tools/pin-base.sh --verify || rc=$?
+          CD_BASE_REPO=library/mariadb CD_BASE_TAG=11.8 CD_PIN_FILE=tools/ci-mariadb/Containerfile bash tools/pin-base.sh --verify || rc=$?
           case $rc in
             0) echo "mariadb:11.8 is still the pinned digest" ;;
             2) echo "::warning title=mariadb base image::the tag mariadb:11.8 has moved past the pinned digest - re-pin with CD_PIN_FILE=tools/ci-mariadb/Containerfile tools/pin-base.sh --write" ;;
@@ -532,7 +532,7 @@ jobs:
           set -a
           . "${{ runner.temp }}/cd-mariadb/dbtest.env"
           set +a
-          go test -count=1 -json ./apps/server-db/classes/mariadb             -run 'TestConformance|TestAccountRights' > "${{ runner.temp }}/mariadb.json"
+          go test -count=1 -json ./apps/server-db/classes/mariadb -run 'TestConformance|TestAccountRights' > "${{ runner.temp }}/mariadb.json"
       - name: zaehlen - bestanden / rot / uebersprungen
         if: always()
         run: |
