@@ -832,6 +832,14 @@ test.describe("the real session", () => {
           utf8('{"cols":80}'), { node });
         const c = collect(s);
         await c.until(() => c.closed !== null);
+        // The app is told at the service's own end, which is a message BEFORE
+        // the CLOSE (Channel.finished: an end-to-end channel is over with its
+        // inner END). The number comes free when the CLOSE has been read, a
+        // moment later, so it is waited for - with a bound, the same one the
+        // cases below use, so a number that never comes free is still seen.
+        for (let i = 0; i < 300 && h.link.channelCount() > 0; i++) {
+          await new Promise((ok) => setTimeout(ok, 10));
+        }
         const count = h.link.channelCount();
         h.link.close();
         return { stream: typeof s === "object" && typeof s.write === "function",
