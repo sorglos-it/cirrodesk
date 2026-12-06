@@ -159,6 +159,51 @@ func TestConnectStopsWhenTheContextIsDone(t *testing.T) {
 	}
 }
 
+// notReadyConn is a connection to a node that authenticated and took the SET
+// and refuses every statement after it: a Galera node outside the primary
+// component. It counts how often it is closed.
+type notReadyConn struct{ closed int }
+
+func (*notReadyConn) ExecContext(context.Context, string, []driver.NamedValue) (driver.Result, error) {
+	return nil, errors.New("Error 1047 (08S01): WSREP has not yet prepared node for application use")
+}
+func (*notReadyConn) Prepare(string) (driver.Stmt, error) { return nil, errors.ErrUnsupported }
+func (*notReadyConn) Begin() (driver.Tx, error)           { return nil, errors.ErrUnsupported }
+func (c *notReadyConn) Close() error                      { c.closed++; return nil }
+
+// notReadyNode hands that connection out.
+type notReadyNode struct{ conn *notReadyConn }
+
+func (n *notReadyNode) Connect(context.Context) (driver.Conn, error) { return n.conn, nil }
+func (*notReadyNode) Driver() driver.Driver                          { return nil }
+
+// TestANodeThatRefusesTheProbeIsClosedAndLeft: a connection whose node refuses
+// the probe is not handed out but closed, and the next node is asked. The
+// close is not tidiness: the driver's watcher goroutine keeps an unclosed
+// connection alive (connection.go, startWatcher; read, not measured), so every
+// refused probe of a long partition would stay open on the node that is cut
+// off until its wait_timeout.
+func TestANodeThatRefusesTheProbeIsClosedAndLeft(t *testing.T) {
+	now := time.Unix(1790000000, 0)
+	cut := &notReadyNode{conn: &notReadyConn{}}
+	works := &fakeConn{}
+	bal := &balancer{nodes: []driver.Connector{cut, works}, pick: &picker{count: 2},
+		now: func() time.Time { return now }}
+	conn, err := bal.Connect(context.Background())
+	if err != nil {
+		t.Fatalf("Connect: %v", err)
+	}
+	if conn == driver.Conn(cut.conn) {
+		t.Error("the connection to the node that refused the probe was handed out")
+	}
+	if cut.conn.closed != 1 {
+		t.Errorf("that connection was closed %d times, want 1", cut.conn.closed)
+	}
+	if works.count() != 1 {
+		t.Errorf("the next node was asked %d times, want 1", works.count())
+	}
+}
+
 // TestTheConnectDeadlineStaysBetweenTheDialAndTheRead holds the two bounds the
 // number has to sit between, both written out: above config.DB's dial timeout,
 // because it has to let a normal connection finish, and well below the

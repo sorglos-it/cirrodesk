@@ -64,6 +64,9 @@ func TestGaleraTemplate(t *testing.T) {
 		"binlog_format=ROW",
 		"default_storage_engine=InnoDB",
 		"innodb_autoinc_lock_mode=2",
+		// no read from a node without the majority, and none that skips
+		// wsrep_sync_wait (A19, decided 20.11.2026)
+		"wsrep_dirty_reads=OFF",
 		// a new node copies the data with mariabackup, over TLS as well
 		"wsrep_sst_method=mariabackup",
 		"wsrep_sst_auth=sst:@SST_PASSWORD@",
