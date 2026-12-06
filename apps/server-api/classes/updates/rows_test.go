@@ -9,6 +9,7 @@ import (
 	"sort"
 	"testing"
 
+	"github.com/sorglos-it/cirrodesk/shared/config"
 	"github.com/sorglos-it/cirrodesk/shared/core"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
 	"github.com/sorglos-it/cirrodesk/shared/enc"
@@ -572,5 +573,80 @@ func TestAnAppWithOnlyKeptDataHasNoRow(t *testing.T) {
 	}
 	if _, ok := findRow(rows, theApp, ctlNode); !ok {
 		t.Fatalf("control: no row for an installed app")
+	}
+}
+
+// On MariaDB an update of cd-api by click migrates first (P7 (a)), and the
+// shell can only sign that out of a row: the one of the migration node, with
+// the checksum of the file lying ready there. Without a migration node the
+// cd-api rows offer nothing to sign at all, and on SQLite nothing changes.
+func TestMariaDBRowOfTheMigrationNode(t *testing.T) {
+	fx := newFixture(t)
+	fx.theFleet()
+	fx.S.Cfg.DB.Driver = config.DriverMariaDB
+	body := []byte("the api of 1.1.0")
+	fx.serveRelease(t, relPriv, 3, "1.1.0", map[string][]byte{partFile: body})
+	want := sha256.Sum256(body)
+	for _, n := range []string{ctlNode, dbNode} {
+		fx.U.Report(ctx, n, store.UpdateReport{Target: trust.AutoAPI, Version: "1.1.0", State: store.UpdateDownloaded})
+	}
+	rows, err := fx.U.Rows(ctx)
+	if err != nil {
+		t.Fatalf("Rows: %v", err)
+	}
+	m := rowOf(t, rows, trust.AutoAPI, dbNode)
+	if !m.Migrate || m.Available != "1.1.0" || m.State != store.UpdateDownloaded || !bytes.Equal(m.SHA256, want[:]) {
+		t.Fatalf("migration row %+v", m)
+	}
+	if r := rowOf(t, rows, trust.AutoAPI, ctlNode); r.Migrate || r.State != store.UpdateDownloaded || len(r.SHA256) == 0 {
+		t.Fatalf("install row %+v", r)
+	}
+
+	// The db server gone: nothing to migrate with, so nothing to click.
+	fx.Fleet.drop(dbNode)
+	if rows, err = fx.U.Rows(ctx); err != nil {
+		t.Fatalf("Rows: %v", err)
+	}
+	if _, ok := findRow(rows, trust.AutoAPI, dbNode); ok {
+		t.Fatalf("a migration row for a node without a tunnel: %v", names(rows))
+	}
+	if r := rowOf(t, rows, trust.AutoAPI, ctlNode); r.State != core.UpdateNeedsMigration || len(r.SHA256) != 0 {
+		t.Fatalf("cd-api without a migration node: %+v", r)
+	}
+
+	// SQLite migrates when the new API opens the file: no row of its own.
+	fx.Fleet.put(dbNode, "amd64", "1.0.0", []string{tunnel.RoleDB}, map[string]string{trust.AutoController: "1.0.0"})
+	fx.S.Cfg.DB.Driver = config.DriverSQLite
+	if rows, err = fx.U.Rows(ctx); err != nil {
+		t.Fatalf("Rows: %v", err)
+	}
+	for _, r := range rows {
+		if r.Migrate || r.State == core.UpdateNeedsMigration {
+			t.Fatalf("SQLite row %+v", r)
+		}
+	}
+}
+
+// A node that is db AND api server carries two cd-api rows, and the install
+// row comes first: the shell finds each by its flag, the order keeps the page
+// from jumping.
+func TestMigrationRowBesideTheInstallRow(t *testing.T) {
+	fx := newFixture(t)
+	fx.Fleet.put(ctlNode, "amd64", "1.0.0", []string{tunnel.RoleAPI, tunnel.RoleDB},
+		map[string]string{trust.AutoAPI: "1.0.0", trust.AutoController: "1.0.0"})
+	fx.S.Cfg.DB.Driver = config.DriverMariaDB
+	fx.serveRelease(t, relPriv, 3, "1.1.0", map[string][]byte{partFile: []byte("api")})
+	rows, err := fx.U.Rows(ctx)
+	if err != nil {
+		t.Fatalf("Rows: %v", err)
+	}
+	var flags []bool
+	for _, r := range rows {
+		if r.Target == trust.AutoAPI && r.Node == ctlNode {
+			flags = append(flags, r.Migrate)
+		}
+	}
+	if !slices.Equal(flags, []bool{false, true}) {
+		t.Fatalf("cd-api rows on %s: migrate %v, want [false true]", ctlNode, flags)
 	}
 }

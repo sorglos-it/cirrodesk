@@ -140,9 +140,15 @@ func (u *Updates) Rollout(ctx context.Context) error {
 	// sqlite.Open plays the migrations in when the new API opens it. The
 	// file is laid ready on the db server as before and nothing more, so a
 	// small system never stops updating itself over this step.
+	//
+	// On MariaDB in the mode semi the file goes to the migration node as well:
+	// an update of cd-api by click sends migrate there before the install
+	// (core.UpdateInfo.Migrate), and the controller migrates only out of a
+	// file lying ready on it. In the mode auto migrate() lays it ready itself.
 	migrated := false
 	mariaDB := u.S.Cfg.DB.Driver == config.DriverMariaDB
-	if node, found := u.MigrationNode(); !mariaDB && found && !slices.Contains(u.nodesFor(trust.AutoAPI), node) {
+	if node, found := u.MigrationNode(); found && !slices.Contains(u.nodesFor(trust.AutoAPI), node) &&
+		(!mariaDB || u.semi(ctx, trust.AutoAPI)) {
 		if err := u.renewLease(ctx); err != nil {
 			return err
 		}
@@ -251,6 +257,13 @@ func (u *Updates) MigrationNode() (string, bool) {
 		return "", false
 	}
 	return ids[0], true
+}
+
+// semi reports whether part takes its updates by click (store.ModeSemi). A
+// setting that cannot be read is no: nothing is laid ready on its account.
+func (u *Updates) semi(ctx context.Context, part string) bool {
+	s, err := u.Setting(ctx, part)
+	return err == nil && s.Mode == store.ModeSemi
 }
 
 // nodesFor are the connected controllers that run part, sorted by node ID so

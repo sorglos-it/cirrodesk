@@ -1064,6 +1064,34 @@ func TestSQLiteRollsOutWithoutMigrate(t *testing.T) {
 	}
 }
 
+// On MariaDB in the mode semi the db server gets the file too, so that a
+// click can migrate there before it installs; the round itself migrates
+// nothing and installs no API. In the mode notify nothing travels.
+func TestMariaDBSemiLaysTheFileReadyOnTheMigrationNode(t *testing.T) {
+	for _, c := range []struct {
+		mode  string
+		stage bool
+	}{{store.ModeSemi, true}, {store.ModeNotify, false}} {
+		t.Run(c.mode, func(t *testing.T) {
+			fx := readyToRoll(t)
+			fx.S.Cfg.DB.Driver = config.DriverMariaDB
+			if err := fx.U.SetSetting(ctx, core.UpdateSetting{Target: trust.AutoAPI, Mode: c.mode}); err != nil {
+				t.Fatalf("SetSetting: %v", err)
+			}
+			if err := fx.U.Rollout(ctx); err != nil {
+				t.Fatalf("Rollout: %v", err)
+			}
+			got := steps(fx, t)
+			if slices.Contains(got, "stage "+trust.AutoAPI+" "+dbNode) != c.stage {
+				t.Fatalf("%s: stage on %s %v, want %v: %v", c.mode, dbNode, !c.stage, c.stage, got)
+			}
+			if len(fx.Send.only(core.ActMigrate)) != 0 || countFor(fx, t, core.ActInstall, trust.AutoAPI) != 0 {
+				t.Fatalf("%s: the round migrated or installed an API: %v", c.mode, got)
+			}
+		})
+	}
+}
+
 // Nothing of cd-api is due (the API waits for a click): no migrate either.
 func TestNoMigrateWithoutAnAPIInstall(t *testing.T) {
 	fx := readyToRoll(t)

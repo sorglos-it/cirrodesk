@@ -32,6 +32,7 @@ import (
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/audit"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/controllers"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/state"
+	"github.com/sorglos-it/cirrodesk/shared/config"
 	"github.com/sorglos-it/cirrodesk/shared/core"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
 	"github.com/sorglos-it/cirrodesk/shared/enc"
@@ -152,6 +153,9 @@ func (u *Updates) Rows(ctx context.Context) ([]core.UpdateInfo, error) {
 		u.fill(ctx, &sys, nil, nil)
 		out = append(out, sys)
 	}
+	if release != nil && u.S.Cfg.DB.Driver == config.DriverMariaDB {
+		out = u.migration(ctx, out, release)
+	}
 	for _, a := range apps {
 		if a.Version == "" {
 			// Only kept data remains; there is nothing installed to update.
@@ -166,9 +170,47 @@ func (u *Updates) Rows(ctx context.Context) ([]core.UpdateInfo, error) {
 		if out[i].Target != out[j].Target {
 			return out[i].Target < out[j].Target
 		}
-		return out[i].Node < out[j].Node
+		if out[i].Node != out[j].Node {
+			return out[i].Node < out[j].Node
+		}
+		// A node that is db and api server has two cd-api rows; the
+		// install row comes first.
+		return !out[i].Migrate && out[j].Migrate
 	})
 	return out, nil
+}
+
+// migration adds what an update of cd-api by click needs on MariaDB, where
+// the migrations run before the new API (P7 (a)): the row of the migration
+// node (core.UpdateInfo.Migrate), whose version and checksum the shell signs
+// into a migrate task before the install. Without a migration node every
+// cd-api row that offers a version reads core.UpdateNeedsMigration and loses
+// its checksum, so no install by click can be signed for an API that would
+// meet an old schema. Nothing is added while no cd-api row offers anything.
+func (u *Updates) migration(ctx context.Context, out []core.UpdateInfo, rel *store.Release) []core.UpdateInfo {
+	offered := false
+	for _, r := range out {
+		offered = offered || (r.Target == trust.AutoAPI && r.Available != "")
+	}
+	if !offered {
+		return out
+	}
+	node, found := u.MigrationNode()
+	if !found {
+		for i := range out {
+			if out[i].Target == trust.AutoAPI && out[i].Available != "" {
+				out[i].State, out[i].SHA256 = core.UpdateNeedsMigration, nil
+			}
+		}
+		return out
+	}
+	hello, _, _ := u.seenOf(node)
+	row := core.UpdateInfo{Target: trust.AutoAPI, Node: node, Key: enc.Bytes(u.S.Cfg.ReleaseKey), Migrate: true}
+	if _, ok := releaseFile(rel, trust.AutoAPI, hello.Arch); ok {
+		row.Available = rel.Version
+	}
+	u.fill(ctx, &row, rel, nil)
+	return append(out, row)
 }
 
 // seenOf is what the fleet says about one node.
