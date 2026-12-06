@@ -1823,3 +1823,53 @@ func TestUnpackPartNamesItsFilesUnpack(t *testing.T) {
 		t.Fatalf("no checksum: %v, want ErrVerify", err)
 	}
 }
+
+func TestInstallTakesAShortArchiveForABrokenFileNotADiskFault(t *testing.T) {
+	// The archive ends inside the body of cd-api, and the row's checksum is
+	// the one of exactly these bytes. The read fails, not the disk: the
+	// answer is ErrVerify, and "could not store the update" would send the
+	// admin to look at a disk that is fine.
+	f := apiFixture(t)
+	archive := partArchive(t, trust.AutoAPI, newProgram)
+	short := archive[:512+20]
+	mustWrite(t, f.stage+"/"+trust.AutoAPI, short)
+	f.sha = sha(short)
+	st := f.st.staged[trust.AutoAPI]
+	st.SHA256 = f.sha
+	f.st.staged[trust.AutoAPI] = st
+	_, err := f.run()
+	if !errors.Is(err, ErrVerify) || errors.Is(err, ErrDisk) {
+		t.Fatalf("%v, want ErrVerify and not ErrDisk", err)
+	}
+	if f.whichProgram() != "old" || f.storeProgram() != "old" {
+		t.Fatalf("cd-api is %s, cd-store is %s, want both untouched", f.whichProgram(), f.storeProgram())
+	}
+	if n := f.leftovers(); len(n) != 0 {
+		t.Errorf("left behind in BinDir: %v", n)
+	}
+}
+
+func TestRollbackPutsBackTheOtherProgramsWhenOneWillNotGo(t *testing.T) {
+	// cd-api cannot be put back - something that is no file stands under its
+	// name - and the rollback goes on with cd-store anyway, then reports the
+	// failure. Stopping at the first would leave the cd-store of the new
+	// release beside the old cd-api.
+	f := apiFixture(t)
+	mustWrite(t, f.bin+"/"+trust.AutoAPI+".prev", oldProgram)
+	if err := os.Remove(f.bin + "/" + trust.AutoAPI); err != nil {
+		t.Fatal(err)
+	}
+	mustMkdir(t, f.bin+"/"+trust.AutoAPI)
+	mustWrite(t, f.bin+"/"+trust.AutoAPI+"/x", []byte("x"))
+	mustWrite(t, f.bin+"/cd-store.prev", oldStoreProg)
+	mustWrite(t, f.bin+"/cd-store", newStoreProg)
+	if err := New(f.deps).Rollback(context.Background(), trust.AutoAPI); !errors.Is(err, ErrDisk) {
+		t.Fatalf("%v, want ErrDisk", err)
+	}
+	if f.storeProgram() != "old" {
+		t.Fatalf("cd-store is %s, want the old one back", f.storeProgram())
+	}
+	if len(f.svc.restarts) != 0 {
+		t.Errorf("restarts %v, want none - cd-api is not back", f.svc.restarts)
+	}
+}

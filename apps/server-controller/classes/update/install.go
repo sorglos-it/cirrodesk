@@ -783,15 +783,22 @@ func (m *Manager) Rollback(ctx context.Context, target string) error {
 	// The part's own program has a .prev, so this is no first install. A
 	// program of the part without one was new with the update, and going
 	// back takes it away again.
+	// One program that will not go back does not stop the others: a cd-store
+	// of the new release beside the old cd-api is worse than either. The
+	// first failure is the one reported.
+	var first error
 	for _, n := range installedFiles(target) {
 		f := m.partFile(n)
 		err := os.Rename(f+".prev", f)
 		if errors.Is(err, fs.ErrNotExist) && n != target {
 			err = os.Remove(f)
 		}
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return asDisk(err)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) && first == nil {
+			first = err
 		}
+	}
+	if first != nil {
+		return asDisk(first)
 	}
 	if err := m.d.Services.Restart(ctx, unit); err != nil {
 		return err
@@ -1026,6 +1033,21 @@ func (m *Manager) unpack(file, dir string) error {
 	return nil
 }
 
+// fileWriter keeps the file's own write error apart from the archive's read
+// error; io.Copy gives back either, and only the first is a disk failure.
+type fileWriter struct {
+	f   *os.File
+	err error
+}
+
+func (w *fileWriter) Write(p []byte) (int, error) {
+	n, err := w.f.Write(p)
+	if err != nil {
+		w.err = err
+	}
+	return n, err
+}
+
 // unpackPart unpacks the staged release archive of part (store.WalkRelease)
 // into dir, every program under a temporary name "unpack-*" of its own, mode
 // 0700, and returns the program names with their paths. Temporary and never
@@ -1060,9 +1082,11 @@ func unpackPart(file, part, dir string, sum []byte) (map[string]string, error) {
 			return err
 		}
 		out[name] = w.Name()
-		if _, err := io.Copy(w, body); err != nil {
+		fw := &fileWriter{f: w}
+		if _, err := io.Copy(fw, body); err != nil {
 			w.Close()
-			diskErr = err
+			// A short archive fails the read, not the disk: that is ErrVerify.
+			diskErr = fw.err
 			return err
 		}
 		if err := w.Close(); err != nil {
