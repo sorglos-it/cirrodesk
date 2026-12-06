@@ -146,6 +146,27 @@ Dazu **ein Satz in `shared/README.md`**, nach Regel 3:
 **Empfehlung: JA, und zuerst** — weil ohne diese zwei Zeilen jede weitere Zeile dieser
 Liste doppelt so teuer ist.
 
+### Gebaut (02.12.2026, Zweig `vertrag-p10-p8-p9`) — anders als oben vorgeschlagen
+
+Entschieden ist (a) am 24.10.2026: angenommen und **als unbekannt** behandelt. Gebaut ist
+es so, und an zwei Stellen anders als der Änderungssatz oben:
+
+- **Der Code bleibt, wie er kam; er wird nicht zu `E_INTERNAL`.** `ParseClose` gibt ihn
+  unverändert zurück, `Code.Message` ist dafür leer, die API gibt den CLOSE unverändert
+  weiter (wie schon für jeden Code), und die Shell sagt „Beendet aus einem Grund, den diese
+  Version nicht kennt.“ (fünf Sprachen). Grund (Stabilität): Ein Umschreiben zu `E_INTERNAL`
+  zählte in einer älteren API jeden Leerlauf (P8) als internen Fehler — genau die Verwechslung,
+  die P8 beheben soll —, nähme einer neueren Shell hinter einer älteren API einen Code, den
+  sie kennt, und protokollierte ihn nicht als unbekannt.
+- **Statt der Liste prüft `Close.Validate` die Form**: `E_`, dann Gruppen aus `A-Z` und
+  `0-9`, getrennt durch je ein `_`, höchstens `wire.MaxCode` (32) Byte; die Shell genauso
+  (`contracts/wire.js`, `CODE_FORM`, `MAX_CODE`). Abgelehnt wird nur ein Code, der die Form
+  bricht (Fälle in `wire.json`, `closes`).
+
+Der Satz für `shared/README.md` steht dort unter „Öffnen, Schließen, Freigabe“, **Codes**,
+und gilt nur für `wire.Code`: Für die anderen Aufzählungen (`tunnel.AppState`, `store`-Arten)
+ist nichts entschieden.
+
 ---
 
 ## P1 — Die Adressprüfung ist nicht ausgeführt
@@ -619,9 +640,11 @@ abweicht, steht der Grund dabei:
 - **Controller** (`update.Migrate`): nur mit `migrate` in `controller.json` (Rolle `db`); Ziel
   nur cd-api; die bereitgelegte Zeile muss `downloaded` sein, Version und SHA-256 der Parameter
   genau die der Zeile; ohne Benutzer die Dauerfreigabe für cd-api mit dem Schlüssel, der die
-  Datei unterschrieben hat. Dann eine Kopie in `BinDir`, beim Schreiben gehasht und gegen die
-  Zeile geprüft, `0700`, gestartet ohne Shell mit Argumentliste und leerer Umgebung, höchstens
-  20 Minuten, danach gelöscht. Höchstens 4 KiB der Ausgabe gehen ins Journal. Es gibt **keine**
+  Datei unterschrieben hat. Dann wird das bereitgelegte Release-Archiv nach `BinDir` ausgepackt
+  (`unpackPart`, dasselbe Auspacken wie bei `install`, #283): jedes Programm unter eigenem Namen,
+  `0700`, die SHA-256 des ganzen Archivs in derselben Lesung gegen die Zeile geprüft; stimmt sie
+  nicht, bleibt nichts liegen. `cd-api` daraus läuft ohne Shell mit Argumentliste und leerer
+  Umgebung, höchstens 20 Minuten; danach wird alles Ausgepackte gelöscht. Höchstens 4 KiB der Ausgabe gehen ins Journal. Es gibt **keine**
   Prüfung „neuer als eingebaut": auf einem reinen db-Knoten ist cd-api nicht eingebaut, und
   Migrationen fügen nur hinzu.
 - **API** (`updates.Rollout`): nur bei MariaDB, und zwar unmittelbar vor dem ersten Einbau von

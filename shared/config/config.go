@@ -491,6 +491,29 @@ func SaveAnchor(path string, a trust.Anchor) error {
 	return writeAtomic(path, b, 0o644)
 }
 
+// AdvanceAnchor writes a to path like SaveAnchor, but only forward: a file
+// that already pins a newer version, or exactly this one, stays as it is. On a
+// server with an API and a controller both write this one file, and a pairing
+// code may name an older version than the API has moved the pin to since; a
+// pin that a later write can pull back down is no pin. A missing or
+// unreadable file is written: it pins nothing anyway (the API reads it as "no
+// pin"), and deleting it as root stays the way back. Same number, other hash:
+// written, the rule of join.anchorFromCode, so both writers agree. It answers
+// the pin the file holds afterwards, so a caller can say when that is not a.
+func AdvanceAnchor(path string, a trust.Anchor) (trust.Anchor, error) {
+	if a.Seq == 0 || len(a.Hash) != 32 {
+		return trust.Anchor{}, ErrConfig
+	}
+	if cur, err := LoadAnchor(path); err == nil &&
+		(cur.Seq > a.Seq || cur.Seq == a.Seq && bytes.Equal(cur.Hash, a.Hash)) {
+		return cur, nil
+	}
+	if err := SaveAnchor(path, a); err != nil {
+		return trust.Anchor{}, err
+	}
+	return a, nil
+}
+
 // writeAtomic replaces path so that a crash leaves the old or the new file,
 // never a torn one, and the file ends up with mode perm even if it existed.
 func writeAtomic(path string, data []byte, perm os.FileMode) (err error) {

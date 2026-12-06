@@ -104,9 +104,12 @@ var partContents = map[string]struct {
 }{
 	// S7 (decided 15.11.2026): the web archive is a UI tar, everything under
 	// ui/, the form the controller unpacks and store.WalkUI reads.
-	store.ReleaseWeb:        {need: []string{"ui/VERSION", "ui/public/index.php", "ui/templates/apache-vhost.conf"}, ui: true},
-	store.ReleaseAPI:        {need: []string{"cd-api", "cd-store", "cd-db"}, closed: true},
-	store.ReleaseController: {need: []string{"cd-controller"}, closed: true},
+	store.ReleaseWeb: {need: []string{"ui/VERSION", "ui/public/index.php", "ui/templates/apache-vhost.conf"}, ui: true},
+	// The program parts take their names from the contract, and the verdict
+	// below from store.WalkRelease: the one reader the controller unpacks
+	// with, so this tool cannot pass an archive the server refuses.
+	store.ReleaseAPI:        {need: store.ReleaseFiles(store.ReleaseAPI), closed: true},
+	store.ReleaseController: {need: store.ReleaseFiles(store.ReleaseController), closed: true},
 }
 
 // CheckContents judges the tar at path against the form the part's
@@ -150,6 +153,18 @@ func CheckContents(path, part string) error {
 		if len(extra) > 0 {
 			return fmt.Errorf("%w: %s holds %s besides %s — this archive holds those files and nothing else, no directories",
 				ErrContents, filepathBase(path), strings.Join(extra, ", "), strings.Join(want.need, ", "))
+		}
+		// The names above are cleaned (tarNames), so "./cd-api" looked like
+		// cd-api; the reader of the server takes the name as it stands.
+		f, err := os.Open(path)
+		if err != nil {
+			return fmt.Errorf("%w: %s is unreadable", ErrContents, filepathBase(path))
+		}
+		defer f.Close()
+		if err := store.WalkRelease(f, part, func(string, int64, io.Reader) error { return nil }); err != nil {
+			return fmt.Errorf("%w: %s is refused by store.WalkRelease, the reader the controller unpacks with: "+
+				"plain files named exactly %s, no \"./\", no links or sparse files, each at most %d MiB",
+				ErrContents, filepathBase(path), strings.Join(want.need, ", "), store.MaxProgram>>20)
 		}
 	}
 	if want.ui {

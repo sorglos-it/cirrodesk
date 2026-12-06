@@ -23,6 +23,7 @@ bash tools/proxmox-sechs-cd.sh store        # der Laden auf eigener Maschine
 bash tools/proxmox-sechs-cd.sh db
 bash tools/proxmox-sechs-cd.sh api1
 bash tools/proxmox-sechs-cd.sh web
+bash tools/proxmox-sechs-cd.sh web2          # der zweite Web-Knoten auf api-2, mit dem Zertifikat des ersten
 bash tools/erstlauf-verteilt.sh              # der Erstlauf über die verteilte Anlage
 bash tools/proxmox-sechs.sh abbauen --vorlage  # alles wieder wegräumen
 ```
@@ -38,7 +39,7 @@ eigene Datei, Phase C neben deren Phase A und B.
 | # | VM | Rollen | Wofür es diese Maschine braucht |
 |---|---|---|---|
 | 1 | `cd-web-api-1` (301) | `web api` | Oberfläche und eine API. Erst damit hat Apaches Lastverteilung überhaupt ein Mitglied und `web.json` einen echten Fingerabdruck. |
-| 2 | `cd-api-2` (302) | `api` | Nur so lässt sich der Weg „beitretende API" (`join_code`) und der Riegel „das ist der einzige API-Server dieser Anlage" treffen. |
+| 2 | `cd-api-2` (302) | `web api` | Die zweite API: nur so lässt sich der Weg „beitretende API" (`join_code`) und der Riegel „das ist der einzige API-Server dieser Anlage" treffen. **Und der zweite Web-Knoten** (S11, seit 06.12.2026): fällt die Oberfläche auf 301 aus, ist die Anlage sonst weg, auch wenn alles andere läuft. Der Knotenname bleibt `api-2`, damit die `tools/ausfall-*.sh` stimmen, die ihn nennen. Siehe „Zwei Web-Knoten". |
 | 3 | `cd-db-1` (303) | `db` | Erst getrennt zeigt sich, ob die Anlage ohne Datenbank auf derselben Maschine lebt. |
 | 4 | `cd-svc-1` (304) | `services` | Trägt die Apps, podman und die verschlüsselten App-Ordner. |
 | 5 | `cd-svc-2` (305) | `services` | Die Oberfläche lässt beim Einrichten einen Rechner **auswählen**, und die Update-Runde geht über mehrere Knoten. Mit einem einzigen ist beides nur behauptet. |
@@ -85,7 +86,7 @@ sechs nehmen zusammen **13,5 GiB** — mit Luft, und ohne der bestehenden CirroD
 | VM | RAM | Kerne | Platte | Grund |
 |---|---|---|---|---|
 | web-api-1 | 2048 MiB | 2 | 16 GB | Apache, php-fpm, `cd-api` und `cd-store`. Gemessen nach der Installation: 1,9 GB belegt. |
-| api-2 | 2048 MiB | 2 | 16 GB | wie oben ohne Apache |
+| api-2 | 2048 MiB | 2 | 16 GB | wie web-api-1, seit S11 mit denselben Rollen (`web api`). **Nicht gemessen**, ob 2048 MiB mit Apache, php-fpm und `cd-api` auf dieser Maschine reichen; auf web-api-1 waren 1,9 GB belegt. Zeigt `free -m` nach `web2` wenig Luft, `qm set 302 --memory 3072`. |
 | db-1 | 2560 MiB | 2 | 24 GB | MariaDB 11.8 mit Galera; `innodb_buffer_pool_size` steht auf 128 MiB, der Rest ist Datei-Cache und Platz für `mariabackup` |
 | svc-1 | 3072 MiB | 2 | 24 GB **+ 16 GB** | Trägt podman-Abbilder und je App einen verschlüsselten Ordner. Maßstäbe: das Terminal-Abbild ist 108 MB, sein entpackter Datenordner 110 MB — und eine Aktivierung legt ein Paket von bis zu `store.MaxPackage` = **4 GiB** in den Spool. Die zweite Platte trägt `/var/lib/cd/apps`. |
 | svc-2 | 3072 MiB | 2 | 24 GB **+ 16 GB** | dito |
@@ -169,10 +170,17 @@ Maschine trägt den Block unten in `/etc/hosts` und heißt mit
 10.2.3.214 svc-2.cd.mein.lan svc-2
 10.2.3.215 store.cd.mein.lan store
 10.2.3.210 cd.mein.lan
+10.2.3.211 cd.mein.lan
 ```
 
-Die Alternative ohne hosts-Einträge: dieselben sieben Namen als Rewrites in
-AdGuard Home auf 10.2.3.102 — dann findet sie jedes Gerät im Netz. Ich habe
+Die letzten zwei Zeilen sind die beiden Web-Knoten (siehe „Zwei Web-Knoten").
+**Eine hosts-Datei antwortet mit der ersten von ihnen:** von diesem PC aus steht
+die Anlage also auf api-1, und ein Ausfall von api-1 ist dort ein Ausfall der
+Anlage. Beide Adressen zugleich gibt es nur im DNS.
+
+Die Alternative ohne hosts-Einträge: dieselben Namen als Rewrites in AdGuard
+Home auf 10.2.3.102 — dann findet sie jedes Gerät im Netz. Für `cd.mein.lan`
+**zwei** Rewrites, einen auf 10.2.3.210 und einen auf 10.2.3.211. Ich habe
 AdGuard **nicht** angefasst; das ist dein Dienst und eine Änderung dort trifft
 alles im Haus.
 
@@ -188,6 +196,85 @@ bash tools/proxmox-sechs.sh abbauen --vorlage  # auch die Vorlage 300
 Räumt `qm stop` + `qm destroy --purge --destroy-unreferenced-disks` über
 301–306 (und 300). Die bestehende CirroDesk-VM **208** steht in keiner Tabelle
 dieser Skripte und wird von keinem Aufruf berührt.
+
+---
+
+## Zwei Web-Knoten (S11, entschieden 20.11.2026)
+
+Die Oberfläche ist der eine Teil, dessen Ausfall die ganze Anlage nimmt, auch
+wenn alles andere doppelt läuft (Stabilität). Ein Web-Knoten hält keinen
+Zustand — keine Sitzungen, die Dateien werden nur gelesen —, also reicht
+derselbe Aufbau ein zweites Mal: im Labor beim Neuaufsetzen **zusätzlich auf
+VM 302** (`cd-api-2`), wie auf 301. Die Maschine behält ihren Knotennamen
+`api-2`; sie bekommt nur die Rolle `web` dazu, in `tools/proxmox-sechs.sh`,
+`tools/proxmox-sechs-grundlage.sh` und im Kopplungsaufruf
+`proxmox-sechs-cd.sh controller api-2` (Rollen `web api`).
+
+**Gleicher Name.** Beide Knoten antworten unter `cd.mein.lan`. Passkeys hängen
+am Hostnamen (`RP_ID`), und die API prüft die Origins aus der Vertrauensliste;
+ein zweiter Name wäre für den Browser eine zweite Anlage.
+
+**Gleiches Zertifikat.** `web2` macht kein neues, sondern nimmt
+`/etc/cd/tls/web.crt` und `web.key` von api-1 und gibt sie `cd-web` mit
+`cert_mode=import` — den Weg hat das ulh-Skript schon, es braucht dafür nichts
+Neues. Ein zweites selbst signiertes Zertifikat für denselben Namen wäre das
+Gegenteil dessen, was entschieden ist: ein Browser, der das erste angenommen
+hat, warnte am zweiten Knoten.
+
+- **Der Schlüssel reist durch die Leitung des Skripts**, von einem `ssh` in das
+  andere: nie als Argument (`/proc/<pid>/cmdline` liest jeder lokale Benutzer),
+  nie als Datei auf dem Wirt. Auf api-2 liegen Zertifikat und Schlüssel in
+  `/root` (0700), bis `cd-web` sie kopiert hat; danach wird der Schlüssel mit
+  `shred` gelöscht, ob die Installation gelang oder nicht. Bricht das Skript
+  dazwischen ab (Namensprüfung, Verbindung weg, Strg+C), entfernt eine
+  `EXIT`-Falle beide Dateien über dieselbe ssh-Leitung; erreicht sie api-2
+  nicht, sagt das Skript es und nennt die Datei, die von Hand zu löschen ist.
+- **Vorher** prüft das Skript, dass das Zertifikat von api-1 `cd.mein.lan`
+  abdeckt. Es liest dazu die Antwort von `openssl x509 -checkhost`, nicht den
+  Ausstiegscode: unter OpenSSL vor 3.5 endet der Aufruf auch bei einem fremden
+  Namen mit 0, ab 3.5 (Debian 13) mit 1; gemessen am 06.12.2026 mit 3.5.9. Das
+  Skript meldet in beiden Fällen, dass das Zertifikat den Namen nicht abdeckt.
+- **Nachher** fragt es beide Knoten auf Port 443 nach dem Zertifikat, das sie
+  wirklich ausliefern, und bricht ab, wenn die SHA-256-Fingerabdrücke
+  verschieden sind. Die Datei sagt, was geschrieben wurde; der Handschlag sagt,
+  was ein Browser bekommt.
+
+**Sonst gleich:** beide Knoten tragen dieselben zwei APIs und beide
+Fingerabdrücke in `web.json`; jeder verteilt auf beide.
+
+**Reihenfolge beim Neuaufsetzen:** `api1`, `api2`, `web`, `web2`. `web2` bricht
+ab, wenn api-1 noch kein Zertifikat hat oder api-2 noch keine API trägt; die
+Maschine, auf die es soll, **ist** api-2.
+
+**Wiederholen, wenn api-1 sein Zertifikat erneuert.** Das selbst signierte hält
+397 Tage; läuft `web` auf api-1 danach neu, macht es ein neues, und api-2 hat
+noch das alte. `web2` ist wiederholbar und nimmt immer das, was api-1 gerade
+trägt.
+
+**Was nicht gebaut und nicht gemessen ist:**
+
+- **Stand 06.12.2026: gebaut, aber an den Maschinen nicht gelaufen.** Geprüft
+  ist `bash -n`, der hosts-Block und ein Lauf von `web2` und `web` gegen eine
+  `ssh`-Attrappe (gewünschte Befehle, Reihenfolge, `import` auf api-2,
+  Schlüssel nur im Datenstrom; ein fremder Name und zwei verschiedene
+  Zertifikate brechen ab). Den ersten Lauf macht Thomas an VM 302.
+- **Der Weg des Browsers.** Zuerst zwei Adresseinträge im DNS (siehe
+  Fallstrick 2); ob ein Browser damit im Ausfall den anderen Knoten erreicht,
+  wird gemessen, und erst wenn nicht, kommt eine gemeinsame Adresse. Messung:
+  `systemctl stop apache2` auf api-1 (**das ändert das Labor**) und von einem
+  Rechner mit den zwei Einträgen `https://cd.mein.lan` öffnen.
+- **Ob ein offenes Fenster danach neu anmelden muss.** Nicht gemessen; ein
+  Wiederverbinden hat die Oberfläche nicht.
+- **Let's Encrypt.** Das Labor läuft mit `selfsigned`. Mit `letsencrypt` holte
+  jeder Knoten sein Zertifikat über mod_md selbst; ob zwei Knoten dann für einen
+  Namen dasselbe tragen, ist weder gebaut noch gemessen.
+- **Die Größe von api-2** (Tabelle oben): 2048 MiB sind nur für eine Maschine
+  gemessen, die diese Rollen trägt, nämlich web-api-1.
+- **`tools/ausfall-*.sh`** sind für S11 nachgezogen (Erwartung und Texte, kein
+  neuer Lauf): `ausfall-api1.sh` erwartet auf api-2:443 jetzt 200 und misst den
+  Weg über api-2 unter dem Namen; der Wert **während api-1 aus ist** steht noch
+  aus. Alle Ausfall-Skripte messen sonst weiter über api-1; was ein Browser mit
+  zwei Adressen im DNS erlebt, messen sie nicht.
 
 ---
 

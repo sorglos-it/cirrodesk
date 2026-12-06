@@ -8,8 +8,10 @@
 # findings of the week of 19.10.2026 hid behind exactly that:
 #   web + api   the interface and ONE api, so the balancer in Apache has a
 #               second member and web.json holds a real pin
-#   api (2nd)   the only way to reach "a joining API" (join_code) and the bolt
-#               "this is the only API of this installation" at all
+#   web + api 2 the same once more: the interface is the one part whose loss
+#               takes the whole installation away (S11, decided 20.11.2026),
+#               and it is the only way to reach "a joining API" (join_code)
+#               and the bolt "this is the only API of this installation"
 #   db          only a database on ANOTHER machine shows whether the API lives
 #               without MariaDB on its own host (api.json db_nodes over the net)
 #   services    carries the apps, podman and the encrypted app directories
@@ -101,6 +103,13 @@ WEBNAME=${CD_WEBNAME:-$ZONE}
 # (208 = 10.2.3.208) and a VMID of 300 has no octet, so the addresses are
 # written out instead of computed.
 #
+# The role column says which machines carry the interface. S11 (decided
+# 20.11.2026): two of them, with the SAME name and the SAME certificate, because
+# passkeys hang on the host name (RP_ID) and the API checks the origins from the
+# trust list. api-2 keeps its node name, so the tools/ausfall-*.sh that name it
+# stay true; only its roles grew. A web node holds no state (no sessions, the
+# files are only read), so the same set-up twice is enough.
+#
 # The sizes are argued in docs/proxmox-sechs.md, not guessed. In short: the
 # host had 21 GiB of RAM free of 62 (measured "free -g"), so the six fit with
 # room to spare; the services nodes get the second disk because they carry
@@ -109,7 +118,7 @@ WEBNAME=${CD_WEBNAME:-$ZONE}
 # store.MaxPackage = 4 GiB.
 MASCHINEN=(
 	"301|web-api-1|api-1.$ZONE|10.2.3.210|2048|2|16|0|web api"
-	"302|api-2|api-2.$ZONE|10.2.3.211|2048|2|16|0|api"
+	"302|api-2|api-2.$ZONE|10.2.3.211|2048|2|16|0|web api"
 	"303|db-1|db-1.$ZONE|10.2.3.212|2560|2|24|0|db"
 	"304|svc-1|svc-1.$ZONE|10.2.3.213|3072|2|24|16|services"
 	"305|svc-2|svc-2.$ZONE|10.2.3.214|3072|2|24|16|services"
@@ -169,7 +178,10 @@ fehler() {
 # below does not have to count fields.
 feld() { printf '%s' "$1" | cut -d'|' -f"$2"; }
 
-# hosts_block builds the lines that make the names resolve.
+# hosts_block builds the lines that make the names resolve. The name of the
+# installation gets one line per machine that carries the role web. A hosts file
+# answers with the FIRST of them only; both addresses at once need two entries in
+# the DNS (docs/proxmox-sechs.md, "Zwei Web-Knoten").
 hosts_block() {
 	local e ip dns
 	for e in "${MASCHINEN[@]}"; do
@@ -177,7 +189,11 @@ hosts_block() {
 		dns=$(feld "$e" 3)
 		printf '%s %s %s\n' "$ip" "$dns" "${dns%%.*}"
 	done
-	printf '%s %s\n' "$(feld "${MASCHINEN[0]}" 4)" "$WEBNAME"
+	for e in "${MASCHINEN[@]}"; do
+		case " $(feld "$e" 9) " in
+		*" web "*) printf '%s %s\n' "$(feld "$e" 4)" "$WEBNAME" ;;
+		esac
+	done
 }
 
 # ------------------------------------------------------------------ pruefen
