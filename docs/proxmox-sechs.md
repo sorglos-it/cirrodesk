@@ -225,11 +225,15 @@ hat, warnte am zweiten Knoten.
   andere: nie als Argument (`/proc/<pid>/cmdline` liest jeder lokale Benutzer),
   nie als Datei auf dem Wirt. Auf api-2 liegen Zertifikat und Schlüssel in
   `/root` (0700), bis `cd-web` sie kopiert hat; danach wird der Schlüssel mit
-  `shred` gelöscht, ob die Installation gelang oder nicht.
+  `shred` gelöscht, ob die Installation gelang oder nicht. Bricht das Skript
+  dazwischen ab (Namensprüfung, Verbindung weg, Strg+C), entfernt eine
+  `EXIT`-Falle beide Dateien über dieselbe ssh-Leitung; erreicht sie api-2
+  nicht, sagt das Skript es und nennt die Datei, die von Hand zu löschen ist.
 - **Vorher** prüft das Skript, dass das Zertifikat von api-1 `cd.mein.lan`
   abdeckt. Es liest dazu die Antwort von `openssl x509 -checkhost`, nicht den
-  Ausstiegscode: unter OpenSSL 3.5 endet der Aufruf auch bei einem fremden Namen
-  mit 0.
+  Ausstiegscode: unter OpenSSL vor 3.5 endet der Aufruf auch bei einem fremden
+  Namen mit 0, ab 3.5 (Debian 13) mit 1; gemessen am 06.12.2026 mit 3.5.9. Das
+  Skript meldet in beiden Fällen, dass das Zertifikat den Namen nicht abdeckt.
 - **Nachher** fragt es beide Knoten auf Port 443 nach dem Zertifikat, das sie
   wirklich ausliefern, und bricht ab, wenn die SHA-256-Fingerabdrücke
   verschieden sind. Die Datei sagt, was geschrieben wurde; der Handschlag sagt,

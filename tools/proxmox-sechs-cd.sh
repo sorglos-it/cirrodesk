@@ -350,13 +350,17 @@ web_zertifikat() {
 	local antwort
 	auf "$WEB_IP" "test -s /etc/cd/tls/web.crt && test -s /etc/cd/tls/web.key" ||
 		fehler "web-api-1 has no certificate yet - run 'web' first, the second node takes ITS certificate"
-	# Below OpenSSL 3.5 "-checkhost" ends with 0 and only SAYS that the name
-	# does not match, so the answer is read and not the exit code. The variable
-	# and not a pipe into grep -q: with pipefail, grep leaving early can fail
-	# the pipe.
-	antwort=$(auf "$WEB_IP" "openssl x509 -in /etc/cd/tls/web.crt -noout -checkhost $ZONE")
+	# The ANSWER is read, not the exit code, because the code differs by version:
+	# below OpenSSL 3.5 "-checkhost" ends with 0 and only SAYS that the name does
+	# not match, from 3.5 on (Debian 13 has 3.5.x) it ends with 1 and says the same
+	# (measured 6.12.2026 with 3.5.9). Under set -e that 1 would end the script on
+	# the assignment, silently, before the message below - hence "|| true". The
+	# variable and not a pipe into grep -q: with pipefail, grep leaving early can
+	# fail the pipe.
+	antwort=$(auf "$WEB_IP" "openssl x509 -in /etc/cd/tls/web.crt -noout -checkhost $ZONE") || true
 	case $antwort in
 	*"does match"*) ;;
+	"") fehler "web-api-1 gave no answer to 'openssl x509 -checkhost $ZONE' - ssh or openssl failed, so the certificate could not be judged" ;;
 	*) fehler "the certificate of web-api-1 does not cover $ZONE ($antwort) - a second node with it would answer under a name it cannot prove" ;;
 	esac
 	auf "$WEB_IP" "cat /etc/cd/tls/web.crt" | datei_hin "$WEB2_IP" "$WEB2_CERT" 0644
@@ -370,6 +374,17 @@ web_zertifikat() {
 zert_ab() {
 	timeout 20 openssl s_client -connect "$1:443" -servername "$ZONE" </dev/null 2>/dev/null |
 		openssl x509 -noout -fingerprint -sha256 2>/dev/null || true
+}
+
+# web2_aufraeumen takes the key and the certificate copy off api-2 again, over the
+# same ssh line they came in on. It is the EXIT trap of web 2: a script that
+# fails between the transfer and cd-web (the name check of the served
+# certificate, a lost connection, Ctrl-C) must not leave the private key lying in
+# /root. Best effort and idempotent (the install command shreds them too, and a
+# second shred of nothing is nothing); an unreachable machine is said, not hidden.
+web2_aufraeumen() {
+	auf "$WEB2_IP" "shred -u $WEB2_KEY 2>/dev/null || rm -f $WEB2_KEY; rm -f $WEB2_CERT" ||
+		echo "sechs-cd: WARNING: could not remove $WEB2_KEY on $WEB2_IP - remove it by hand" >&2
 }
 
 web() {
@@ -403,6 +418,10 @@ web() {
 		echo "web: api-2 carries no certificate yet, so the balancer gets ONE member - the second API joins with a join code, and that comes from a signed-in admin in the browser"
 	fi
 	if [ "$welche" = 2 ]; then
+		# Armed BEFORE the first byte of the key leaves api-1. INT and TERM go
+		# through exit so the trap runs for them as well.
+		trap web2_aufraeumen EXIT
+		trap 'exit 1' INT TERM HUP
 		web_zertifikat
 		certmodus=import
 		certdatei=$WEB2_CERT
@@ -441,8 +460,9 @@ web() {
 		# warning, and a passkey ceremony ends there.
 		f1=$(zert_ab "$WEB_IP")
 		f2=$(zert_ab "$WEB2_IP")
-		[ -n "$f1" ] && [ -n "$f2" ] ||
+		if [ -z "$f1" ] || [ -z "$f2" ]; then
 			fehler "could not read the certificate served on 443 ('$f1' / '$f2') - is Apache up on both?"
+		fi
 		[ "$f1" = "$f2" ] ||
 			fehler "the two web nodes serve different certificates: $f1 on web-api-1, $f2 on api-2"
 		printf 'web2: both nodes serve %s\n' "$f1"
