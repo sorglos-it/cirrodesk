@@ -1,0 +1,196 @@
+import { test, expect } from "@playwright/test";
+import { signIn, expectDesktop, skipWithoutLogin } from "../fixtures/page.js";
+
+// The window of the person's own second factor (shell/totp.js), against the
+// stand-in in shell/fake-link.js. It keeps the API's three rules
+// (coreapp/desktop.go): begin refuses while TOTP is on, confirm spends the
+// begun key right or wrong, and off counts wrong codes like a login. Knobs on
+// window.__cdStore, what the shell sent on window.__cdSent, the factor itself
+// on window.__cdFactor and the one code that counts on window.__cdTOTPCode.
+
+const KEY = "JBSW Y3DP EHPK 3PXP JBSW Y3DP";
+
+async function open(page, world = {}) {
+  page.on("dialog", (d) => {
+    throw new Error("something in the page opened a " + d.type() + ": " + d.message());
+  });
+  await page.addInitScript((w) => { window.__cdStore = w; }, world);
+  await page.goto("/");
+  await skipWithoutLogin(page);
+  await signIn(page);
+  await expectDesktop(page);
+  await page.getByRole("button", { name: "Start" }).click();
+  await page.getByRole("button", { name: "Zweiter Faktor (TOTP)", exact: true }).click();
+  const win = page.locator(".totpapp");
+  await expect(win).toBeVisible();
+  return win;
+}
+
+const code = (page) => page.evaluate(() => window.__cdTOTPCode);
+const sent = (page) => page.evaluate(() => window.__cdSent
+  .filter((s) => s.app === "cd.desktop" && s.name.startsWith("totp-"))
+  .map((s) => s.name + (s.params ? " " + s.params : "")));
+const codeField = (win) => win.getByLabel("Code aus der App (6 Ziffern)");
+const note = (win) => win.locator(".note");
+
+test("switching on shows the key in fours and the address, and a code switches it on", async ({ page }) => {
+  const win = await open(page);
+  await expect(win).toContainText("Die Anmeldung in zwei Schritten ist aus.");
+  await win.getByRole("button", { name: "Einschalten" }).click();
+  await expect(win.locator(".totpkey")).toHaveText(KEY);
+  const addr = win.getByLabel("Adresse für die App");
+  await expect(addr).toHaveValue(/^otpauth:\/\/totp\/CirroDesk:anna\?secret=JBSWY3DPEHPK3PXPJBSWY3DP&/);
+  await expect(addr).toHaveJSProperty("readOnly", true);
+  // No QR code in v1: nothing on the page draws one.
+  await expect(win.locator("canvas, img, svg")).toHaveCount(0);
+
+  await codeField(win).fill(await code(page));
+  await win.getByRole("button", { name: "Bestätigen" }).click();
+  await expect(note(win)).toHaveText("Der zweite Faktor ist eingeschaltet. Ab der nächsten Anmeldung fragt CirroDesk nach dem Code.");
+  await expect(win).toContainText("Die Anmeldung in zwei Schritten ist an.");
+  // The key leaves the screen once it is spent.
+  await expect(win.locator(".totpkey")).toHaveCount(0);
+  await expect(page.getByText(KEY)).toHaveCount(0);
+  expect(await sent(page)).toEqual(["totp-begin", `totp-confirm {"code":"${await code(page)}"}`]);
+  expect(await page.evaluate(() => window.__cdFactor.on)).toBe(true);
+});
+
+test("a wrong code at confirm spends the key and starts over", async ({ page }) => {
+  const win = await open(page);
+  await win.getByRole("button", { name: "Einschalten" }).click();
+  await codeField(win).fill("000000");
+  await win.getByRole("button", { name: "Bestätigen" }).click();
+  await expect(note(win)).toHaveText("Der Code stimmt nicht.");
+  await expect(win.locator(".totpkey")).toHaveCount(0);
+  await expect(win.getByRole("button", { name: "Einschalten" })).toBeVisible();
+  expect(await page.evaluate(() => window.__cdFactor.on)).toBe(false);
+});
+
+test("a code that is no code of six digits sends nothing", async ({ page }) => {
+  const win = await open(page);
+  await win.getByRole("button", { name: "Einschalten" }).click();
+  await codeField(win).fill("12a45");
+  await win.getByRole("button", { name: "Bestätigen" }).click();
+  await expect(note(win)).toHaveText("Bitte den Code mit 6 Ziffern eintippen.");
+  expect(await sent(page)).toEqual(["totp-begin"]);
+  // The key stays: nothing was spent.
+  await expect(win.locator(".totpkey")).toHaveText(KEY);
+});
+
+test("begin while the factor came on elsewhere says to switch it off first", async ({ page }) => {
+  const win = await open(page);
+  await page.evaluate(() => { window.__cdFactor.on = true; });
+  await win.getByRole("button", { name: "Einschalten" }).click();
+  await expect(note(win)).toHaveText(
+    "Der zweite Faktor ist schon eingeschaltet. Zuerst mit einem Code ausschalten, dann neu einrichten.");
+  await expect(win.locator(".totpkey")).toHaveCount(0);
+});
+
+test("a code switches the factor off", async ({ page }) => {
+  const win = await open(page, { totpOn: true });
+  await expect(win).toContainText("Die Anmeldung in zwei Schritten ist an.");
+  await codeField(win).fill(await code(page));
+  await win.getByRole("button", { name: "Ausschalten" }).click();
+  await expect(note(win)).toHaveText("Der zweite Faktor ist ausgeschaltet.");
+  await expect(win.getByRole("button", { name: "Einschalten" })).toBeVisible();
+  expect(await page.evaluate(() => window.__cdFactor.on)).toBe(false);
+});
+
+test("wrong codes at off change nothing, and after three even the right one is locked", async ({ page }) => {
+  const win = await open(page, { totpOn: true });
+  for (let i = 0; i < 3; i++) {
+    await codeField(win).fill("000000");
+    await win.getByRole("button", { name: "Ausschalten" }).click();
+    await expect(note(win)).toHaveText("Der Code stimmt nicht.");
+    // The field is emptied for the next try, and the factor stands.
+    await expect(codeField(win)).toHaveValue("");
+  }
+  await codeField(win).fill(await code(page));
+  await win.getByRole("button", { name: "Ausschalten" }).click();
+  await expect(note(win)).toHaveText("Zu viele Fehlversuche. Bitte später erneut versuchen.");
+  expect(await page.evaluate(() => window.__cdFactor.on)).toBe(true);
+});
+
+// answerConfirm types the password into the question and says yes, the same
+// way shell/store.spec.js does it.
+async function answerConfirm(page) {
+  const pw = await page.evaluate(async () => (await import("/assets/js/shell/fake-link.js")).PASSWORD);
+  const box = page.getByRole("dialog", { name: "Bitte bestätigen" });
+  await expect(box).toBeVisible();
+  await box.locator("input[type=password]").fill(pw);
+  await box.getByRole("button", { name: "Bestätigen", exact: true }).click();
+  await expect(box).toHaveCount(0);
+}
+
+// The three actions change something (core: changes), so a role at level
+// hardcore confirms them: the code travels in a signed task with the
+// person's proof, and the OPEN carries no params of its own.
+test("at level hardcore the code travels in a confirmed task", async ({ page }) => {
+  const win = await open(page, { level: "hardcore", passwordKey: true, totpOn: true });
+  await codeField(win).fill(await code(page));
+  await win.getByRole("button", { name: "Ausschalten" }).click();
+  await answerConfirm(page);
+  await expect(note(win)).toHaveText("Der zweite Faktor ist ausgeschaltet.");
+  const rec = await page.evaluate(() => window.__cdSent.find((s) => s.name === "totp-off"));
+  expect(rec.params).toBe("");
+  expect(rec.task).not.toBe("");
+  expect(rec.confirm).not.toBe("");
+});
+
+test("at level hardcore saying no sends nothing", async ({ page }) => {
+  const win = await open(page, { level: "hardcore" });
+  await win.getByRole("button", { name: "Einschalten" }).click();
+  const box = page.getByRole("dialog", { name: "Bitte bestätigen" });
+  await expect(box).toBeVisible();
+  await box.getByRole("button", { name: "Abbrechen", exact: true }).click();
+  await expect(note(win)).toHaveText("Nicht bestätigt. Nichts wurde geändert.");
+  expect(await sent(page)).toEqual([]);
+});
+
+test("the address goes to the clipboard", async ({ page, browserName, context }) => {
+  test.skip(browserName !== "chromium", "only Chromium grants the clipboard to a test");
+  await context.grantPermissions(["clipboard-read", "clipboard-write"]);
+  const win = await open(page);
+  await win.getByRole("button", { name: "Einschalten" }).click();
+  await win.getByRole("button", { name: "Adresse kopieren" }).click();
+  await expect(note(win)).toHaveText("Adresse kopiert.");
+  const got = await page.evaluate(() => navigator.clipboard.readText());
+  expect(got).toBe(await win.getByLabel("Adresse für die App").inputValue());
+});
+
+test("the window speaks all five languages", async ({ page }) => {
+  await page.goto("/");
+  const got = await page.evaluate(async () => {
+    const out = {};
+    for (const l of ["de", "en", "fr", "it", "es"]) {
+      const desk = await (await fetch(`/assets/lang/${l}-desk.json`, { cache: "no-store" })).json();
+      out[l] = Object.keys(desk).filter((k) => k.startsWith("totp.")).length;
+    }
+    return out;
+  });
+  expect(got).toEqual({ de: 24, en: 24, fr: 24, it: 24, es: 24 });
+});
+
+// THE REAL WAY, without the stand-in: net/world.js and net/link.js carry the
+// three actions to tests/mock/api.js, which keeps the same rules per session.
+test("over the real session the factor goes on and off again", async ({ page }) => {
+  const { TOTP_CODE } = await import("../fixtures/logins.js");
+  await page.goto("/");
+  await skipWithoutLogin(page);
+  await signIn(page, { standIn: false });
+  await expectDesktop(page);
+  await page.getByRole("button", { name: "Start" }).click();
+  await page.getByRole("button", { name: "Zweiter Faktor (TOTP)", exact: true }).click();
+  const win = page.locator(".totpapp");
+  await win.getByRole("button", { name: "Einschalten" }).click();
+  await expect(win.locator(".totpkey")).toHaveText(KEY);
+  await codeField(win).fill(TOTP_CODE);
+  await win.getByRole("button", { name: "Bestätigen" }).click();
+  await expect(note(win)).toHaveText("Der zweite Faktor ist eingeschaltet. Ab der nächsten Anmeldung fragt CirroDesk nach dem Code.");
+  await codeField(win).fill("000000");
+  await win.getByRole("button", { name: "Ausschalten" }).click();
+  await expect(note(win)).toHaveText("Der Code stimmt nicht.");
+  await codeField(win).fill(TOTP_CODE);
+  await win.getByRole("button", { name: "Ausschalten" }).click();
+  await expect(note(win)).toHaveText("Der zweite Faktor ist ausgeschaltet.");
+});
