@@ -443,8 +443,8 @@ gegenseitig aus (MAC über das Angebot der API und über Fassung 1).
   Unterschriften. Jeder dieser Werte ist ein Prüfwert: Wer angemeldet ist, kann damit das
   Passwort jedes Passwortkontos offline raten, ohne Sperre (gemessen am 06.12.2026: etwa 230 ms je
   Versuch und Kern). Deshalb verlangt das Webinterface beim Setzen eines Passworts mindestens
-  12 Zeichen, und Admin-Konten gehören auf Passkey oder TOTP (U19,
-  `2026-12-06-u19-pruefwerte.md`).
+  12 Zeichen, und Admin-Konten gehören auf einen Passkey; TOTP schützt nur die Anmeldung, nicht
+  gegen eine übernommene API (nächster Punkt; U19, `2026-12-06-u19-pruefwerte.md`).
 - Der Passwortschlüssel übernimmt die Rolle des Passkeys: Er unterschreibt das
   Sitzungszertifikat, die Root-Aufgaben und die Vertrauensliste. Eine übernommene API kann also
   keine Root-Aufgaben fälschen und kein Passwort mitschneiden. Das gilt voll für Admins mit
