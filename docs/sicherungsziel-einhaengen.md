@@ -142,7 +142,9 @@ richtigen verwahrten Schlüssel findest.
 
 - `cd-controller restore <Lauf>`: stellt den **ganzen Rechner** wieder her. Der Controller muss
   gestoppt sein. Jeder Teil wird erst geprüft, und eine vorhandene `state.db` wird nie
-  überschrieben.
+  überschrieben. Liegt neben der fehlenden `state.db` noch `state.db-wal` oder `state.db-shm` einer
+  anderen Datenbank, lehnt auch dieser Befehl ab und lässt die Dateien liegen: verschiebe sie
+  selbst, sie können die letzten Schreibvorgänge der alten Datenbank enthalten.
 - `cd-api restore <Lauf>`: stellt nur die **eigene SQLite** der API wieder her. Die API muss
   gestoppt sein, und eine schon vorhandene andere Datenbank wird nie überschrieben (wie `state.db`).
   Liegt neben der fehlenden Datenbank noch eine Journal-Datei (`api.db-wal` oder `api.db-shm`)
