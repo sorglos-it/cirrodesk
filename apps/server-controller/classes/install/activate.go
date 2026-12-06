@@ -521,6 +521,11 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 	undos = append(undos, undo{"container", func() {
 		_ = m.d.Engine.Stop(ctx, u.Name)
 		_ = m.d.Engine.Remove(ctx, u.Name)
+		// The processes under the sub ids end with the cgroup, as in halt. A
+		// failure is borne like the two above: runtime.DropUser refuses the
+		// user while the cgroup still holds a process, and the take-back of
+		// the user says so in the journal.
+		_ = m.d.Sys.EndCgroup(u.Name)
 	}})
 	// The same two numbers Create was given, said again: the ceiling of an app
 	// is written into its cgroup at every start, because a cgroup does not

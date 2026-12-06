@@ -178,6 +178,12 @@ func (m *Manager) DeleteData(ctx context.Context, d access.Decision) ([]byte, er
 	if running, err := m.d.Engine.Running(ctx, runtime.UserName(app)); err == nil && running {
 		return nil, ErrForbidden
 	}
+	// What an earlier life of the container left in its cgroup ends before
+	// anything is deleted, as in halt: a Running that cannot answer (after a
+	// boot) said nothing about it. Failing here, nothing is gone yet.
+	if err := m.d.Sys.EndCgroup(runtime.UserName(app)); err != nil {
+		return nil, m.gone(app, core.ActDeleteData, stepContainer, err)
+	}
 	if err := m.purge(ctx, app, core.ActDeleteData); err != nil {
 		return nil, err
 	}

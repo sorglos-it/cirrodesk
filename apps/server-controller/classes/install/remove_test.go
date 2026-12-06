@@ -414,7 +414,7 @@ func TestDeleteDataRemovesKeptData(t *testing.T) {
 	if err := run(t, b, core.ActDeleteData, false); err != nil {
 		t.Fatal(err)
 	}
-	wantTrail(t, b, "Running", "DropData", "DeleteApp", "DropUser")
+	wantTrail(t, b, "Running", "EndCgroup", "DropData", "DeleteApp", "DropUser")
 	if _, ok := b.rows[testApp]; ok {
 		t.Fatal("the row is still there")
 	}
@@ -428,7 +428,44 @@ func TestDeleteDataOfNoRowTakesWhatIsLeft(t *testing.T) {
 	if err := run(t, b, core.ActDeleteData, false); err != nil {
 		t.Fatal(err)
 	}
-	wantTrail(t, b, "Running", "DropData", "DeleteApp", "DropUser")
+	wantTrail(t, b, "Running", "EndCgroup", "DropData", "DeleteApp", "DropUser")
+}
+
+// DeleteData ends the cgroup before anything goes (the trails above), and an
+// end that fails deletes nothing: data, row and user are all still there, and
+// the journal says where it stopped.
+func TestDeleteDataWhoseCgroupDoesNotEndDeletesNothing(t *testing.T) {
+	b := newBox()
+	b.rows[testApp] = dbapi.App{ID: testApp, Store: testStore, Node: "ctl-1", KeptData: 9}
+	b.fail = "EndCgroup"
+	var buf bytes.Buffer
+	d := b.deps()
+	d.Log = slog.New(slog.NewTextHandler(&buf, nil))
+	if _, err := removeWith(t, d, core.ActDeleteData, false); !errors.Is(err, errBox) {
+		t.Fatalf("err = %v, want the error of EndCgroup", err)
+	}
+	wantTrail(t, b, "Running", "EndCgroup")
+	if _, ok := b.rows[testApp]; !ok {
+		t.Fatal("the row is gone")
+	}
+	if got := buf.String(); !strings.Contains(got, "step=container") || !strings.Contains(got, "action=delete-data") {
+		t.Fatalf("journal %q", got)
+	}
+}
+
+// The take-back of a first activation whose container was made ends its
+// cgroup before the user goes, as halt does: the processes under the sub ids
+// end with it, and runtime.DropUser refuses while it still holds one.
+func TestAFailedFirstActivationEndsTheCgroupBeforeItsUser(t *testing.T) {
+	s := newStand(t)
+	s.eng.fail = "Start"
+	if _, err := s.activate(); err == nil {
+		t.Fatal("Activate came off although Start failed")
+	}
+	end, user := slices.Index(s.sys.calls, "EndCgroup"), slices.Index(s.sys.calls, "DropUser")
+	if end < 0 || user < 0 || end > user {
+		t.Fatalf("calls %v: want EndCgroup before DropUser", s.sys.calls)
+	}
 }
 
 func TestDeleteDataRefusesAnInstalledOrRunningApp(t *testing.T) {
