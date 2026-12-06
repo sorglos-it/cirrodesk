@@ -637,6 +637,83 @@ test("a downloaded update installs on one click, with a signed root task", async
   expect(t.params).toEqual({ target: "cd-web", version: "1.1.0", sha256: sha });
 });
 
+// On MariaDB a new cd-api must not meet an old schema (P7 (a)): the API names
+// the controller that plays the migrations in by a row of its own, and a
+// click on the cd-api update signs migrate for THAT row first - its node, its
+// version, the checksum of the file lying ready there - and install only once
+// the migration ended ok.
+const API_SHA = "BgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgYGBgY";
+const DB_SHA = "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc";
+function apiRows(migrateState = "downloaded") {
+  return [
+    { target: "cd-api", node: "api-1", installed: "1.0.0", available: "1.1.0",
+      sha256: API_SHA, key: "", mode: "semi", window: "", state: "downloaded" },
+    { target: "cd-api", node: "db-1", installed: "", available: "1.1.0",
+      sha256: migrateState === "downloaded" ? DB_SHA : "", key: "", mode: "semi", window: "",
+      state: migrateState, migrate: true },
+  ];
+}
+
+test("a cd-api update migrates on the migration node first, then installs", async ({ page }) => {
+  await store(page, { updates: apiRows() });
+  await tab(page, "Updates").click();
+  // The migration row is no update of its own: one row, one button.
+  await expect(page.locator(".store .uprow")).toHaveCount(1);
+  await page.locator(".store").getByRole("button", { name: "Jetzt aktualisieren" }).click();
+  await expect.poll(() => names(page)).toContain("cd.store/install");
+  expect((await names(page)).filter((n) => n === "cd.store/migrate" || n === "cd.store/install"))
+    .toEqual(["cd.store/migrate", "cd.store/install"]);
+  const m = await sentTask(page, "migrate");
+  expect(m.node).toBe("db-1");
+  expect(m.hasSignature).toBe(true);
+  expect(m.params).toEqual({ target: "cd-api", version: "1.1.0", sha256: DB_SHA });
+  const i = await sentTask(page, "install");
+  expect(i.node).toBe("api-1");
+  expect(i.params).toEqual({ target: "cd-api", version: "1.1.0", sha256: API_SHA });
+});
+
+test("a migration that did not run through installs no API", async ({ page }) => {
+  await store(page, { updates: apiRows(), refuseMigrate: "E_INTERNAL" });
+  await tab(page, "Updates").click();
+  await page.locator(".store").getByRole("button", { name: "Jetzt aktualisieren" }).click();
+  await expect.poll(() => names(page)).toContain("cd.store/migrate");
+  await expect(page.getByRole("alert")).toHaveText(
+    "Das hat der Rechner nicht angenommen. Bitte es noch einmal versuchen.");
+  expect(await names(page)).not.toContain("cd.store/install");
+});
+
+test("a migration node without this version ready stops the update with a sentence", async ({ page }) => {
+  await store(page, { updates: apiRows("available") });
+  await tab(page, "Updates").click();
+  await page.locator(".store").getByRole("button", { name: "Jetzt aktualisieren" }).click();
+  await expect(page.getByText(
+    "Der Datenbankserver hat diese Fassung noch nicht bereit. Bitte es später noch einmal versuchen.")).toBeVisible();
+  const sent = await names(page);
+  expect(sent).not.toContain("cd.store/migrate");
+  expect(sent).not.toContain("cd.store/install");
+});
+
+test("cd-api waiting for the migration node has no update button", async ({ page }) => {
+  await store(page, {
+    updates: [{ target: "cd-api", node: "api-1", installed: "1.0.0", available: "1.1.0",
+      sha256: "", key: "", mode: "semi", window: "", state: "needsmigration" }],
+  });
+  await tab(page, "Updates").click();
+  await expect(page.locator(".store .uprow")).toContainText("Wartet auf den Datenbankserver");
+  await expect(page.locator(".store").getByRole("button", { name: "Jetzt aktualisieren" })).toHaveCount(0);
+});
+
+test("with confirmation, migrate and install are each confirmed", async ({ page }) => {
+  await store(page, { level: "root", updates: apiRows() });
+  await tab(page, "Updates").click();
+  await page.locator(".store").getByRole("button", { name: "Jetzt aktualisieren" }).click();
+  await answerConfirm(page);
+  await expect.poll(() => names(page)).toContain("cd.store/migrate");
+  expect(await names(page)).not.toContain("cd.store/install");
+  await answerConfirm(page);
+  await expect.poll(() => names(page)).toContain("cd.store/install");
+});
+
 test("an update that wants new rights offers the activation and no update button", async ({ page }) => {
   await store(page, {
     updates: [{

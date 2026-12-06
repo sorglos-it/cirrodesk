@@ -302,6 +302,9 @@ export const BUILT_IN = Object.freeze({
   "store.failed.again": "That did not work. Please try again.",
   "store.upd.notstore": "This app did not come from a store. Please set up the new version under “Upload”.",
   "store.upd.notincat": "This version is not in the catalogue. Please try again later.",
+  "store.upd.needsmigration": "Waiting for the database server",
+  "store.upd.nomigrate": "The database server does not have this version ready yet. Please try again later.",
+  "store.upd.migrated": "The database is up to date.",
   "store.save.failed": "That could not be saved. Please try again.",
   "store.saved": "Saved.",
   "store.needlogin": "This needs a login. Please sign in again.",
@@ -701,7 +704,7 @@ export function pick(offers) {
 // and the first run; each area that is translated brings its own file
 // (S12). A part that is missing is no error - its keys fall back per key like
 // any other.
-export const PARTS = Object.freeze(["", "desk", "store", "store2", "users", "users2", "users3", "users4", "shell", "net", "setup", "backup"]);
+export const PARTS = Object.freeze(["", "desk", "store", "store2", "store3", "users", "users2", "users3", "users4", "shell", "net", "setup", "backup"]);
 
 async function fetchLang(name) {
   const out = { __proto__: null };
