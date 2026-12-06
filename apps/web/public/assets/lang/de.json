@@ -22,6 +22,8 @@
   "setup.name.bad": "Der Benutzername darf nur kleine Buchstaben, Ziffern und . _ - enthalten und muss mit einem Buchstaben oder einer Ziffer anfangen.",
   "setup.password.missing": "Bitte ein Passwort vergeben.",
   "setup.password.different": "Die beiden Passwörter sind nicht gleich.",
+  "password.short": "Das Passwort braucht mindestens {min} Zeichen.",
+  "password.name": "Das Passwort darf nicht der Benutzername sein.",
   "setup.signin": "CirroDesk ist eingerichtet. Bitte jetzt anmelden.",
   "setup.notready": "Diese Anlage ist noch nicht benutzbar. Der Betreiber muss die Einrichtung abschließen.",
   "boot.noroute.password": "Dieser Browser kann die Passwort-Anmeldung von CirroDesk nicht ausführen: er gibt den öffentlichen Teil eines Passwort-Schlüssels nicht heraus. Bitte ein aktuelles Chrome oder Safari benutzen. Firefox kann es derzeit nicht.",

@@ -22,6 +22,8 @@
   "setup.name.bad": "Un nom d'utilisateur ne peut contenir que des minuscules, des chiffres et . _ - et doit commencer par une lettre ou un chiffre.",
   "setup.password.missing": "Veuillez choisir un mot de passe.",
   "setup.password.different": "Les deux mots de passe ne sont pas identiques.",
+  "password.short": "Le mot de passe doit comporter au moins {min} caractères.",
+  "password.name": "Le mot de passe ne doit pas être le nom d'utilisateur.",
   "setup.signin": "CirroDesk est configuré. Veuillez vous connecter maintenant.",
   "setup.notready": "Cette installation n'est pas encore utilisable. L'exploitant doit terminer la configuration.",
   "boot.noroute.password": "Ce navigateur ne peut pas effectuer la connexion par mot de passe de CirroDesk : il ne fournit pas la partie publique d'une clé de mot de passe. Veuillez utiliser un Chrome ou un Safari actuel. Firefox ne le peut pas actuellement.",

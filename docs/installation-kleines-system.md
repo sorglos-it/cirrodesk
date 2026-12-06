@@ -423,7 +423,11 @@ Einmal-Code eintippen, `Weiter`.
   Bildschirm des Servers?" mit **Kennung der Anlage**, **Name und Adresse des API-Servers**
   (`wss://<host>:7443/tunnel`) und dem **Fingerabdruck**. Genau die Werte, die `cd-all.sh`
   gedruckt hat. Felder: ein Name, zweimal Passwort, ein Haken für den App-Store (Punkt 59).
-- Name und Passwort eintragen, `Einrichten`.
+- Name und Passwort eintragen, `Einrichten`. Das Passwort braucht **mindestens 12 Zeichen** und
+  darf nicht der Name sein: Jeder, der sich anmelden kann, kann es offline raten (U19,
+  `docs/superpowers/specs/2026-12-06-u19-pruefwerte.md`). **Admin-Konten bekommen deshalb einen
+  Passkey oder TOTP**, sobald es geht. TOTP lässt sich in der Oberfläche heute noch nicht
+  einschalten (Stand 06.12.2026), der Passkey schon (`Benutzer & Rechte`).
 - **Geht:** der **Schreibtisch**. Startleiste mit `Start`, Uhr, die Kacheln **App-Store** und
   **Benutzer & Rechte**, Hinweis „Umstellen auf Passkeys empfohlen". Die Sitzung liegt in
   **einem** Keks: `cd_session`, `httpOnly` und `secure` (Punkt 59).
