@@ -35,10 +35,15 @@ const TICK_MS = 15000;
 // because two answers painting over each other is the bug shell/store.js's
 // turn counter was written against.
 //
+// press, where it is given, is what the button calls instead of ask. A return
+// to the window only reads again; the button may do more - the store's asks
+// the API to fetch every store now (cd.store/refresh, A25), which is a
+// question to the outside and no business of every glance at the window.
+//
 // The caller gets back {el, done, stop}: the element to put in the panel, the
 // word that one build has finished (which restarts the clock), and the way to
 // take the listeners down when the window closes.
-export function freshness(ask) {
+export function freshness(ask, press = ask) {
   const line = el("p", "stand");
   // NO role="status", and that is measured and not a matter of taste. A clock
   // that announced every tick would be unusable to a screen reader - and it
@@ -64,11 +69,11 @@ export function freshness(ask) {
     text(when, t("stale.at", { ago: ago(Date.now() - at) }));
   };
 
-  const run = () => {
-    if (busy || typeof ask !== "function") return;
+  const run = (fn) => {
+    if (busy || typeof fn !== "function") return;
     busy = true;
     try {
-      const r = ask();
+      const r = fn();
       if (r && typeof r.finally === "function") r.finally(() => { busy = false; });
       else busy = false;
     } catch {
