@@ -5,6 +5,7 @@ import (
 	"context"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 
@@ -192,5 +193,31 @@ func TestABackupOfAClusterNamesTheProgramThatCanDoIt(t *testing.T) {
 	}
 	if _, err := os.Stat(target); !os.IsNotExist(err) {
 		t.Fatalf("a file although nothing was copied: %v", err)
+	}
+}
+
+// TestMigrateRunsFromItsStandardInput is the whole way the controller takes:
+// the account written with config.MarshalMigrate, read by cd-api migrate from
+// its standard input, and the schema is there afterwards. config.DB wants a
+// path that starts with "/", which no temporary directory of Windows has, so
+// the case runs on the Linux servers and in CI.
+func TestMigrateRunsFromItsStandardInput(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("config.DB needs an absolute Unix path; runs on Linux")
+	}
+	cfg := dbFile(t)
+	in, err := config.MarshalMigrate(&cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := migrate(context.Background(), "db-1", bytes.NewReader(in)); got != 0 {
+		t.Fatalf("migrate: exit %d", got)
+	}
+	if st, err := os.Stat(cfg.Path); err != nil || st.Size() == 0 {
+		t.Fatalf("no schema in %q: %v", cfg.Path, err)
+	}
+	// A second run plays nothing and is still no failure.
+	if got := migrate(context.Background(), "db-1", bytes.NewReader(in)); got != 0 {
+		t.Fatalf("second migrate: exit %d", got)
 	}
 }

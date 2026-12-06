@@ -2,14 +2,15 @@
 //
 // Three ways to start it, and no more:
 //
-//	cd-api                  run the API
-//	cd-api -join <code>     join an installation and fetch its shared keys
-//	cd-api migrate          bring the database schema up to this release
-//	cd-api backup <file>    write a copy of the database to <file>
+//	cd-api                     run the API
+//	cd-api -join <code>        join an installation and fetch its shared keys
+//	cd-api migrate -node <id>  bring the database schema up to this release
+//	cd-api backup <file>       write a copy of the database to <file>
 //
 // migrate is a subcommand of this program and not a library the controller
 // calls: one runner over one schema (Verträge V1.2, Punkt 28). The controller
-// starts it like any other program.
+// starts it like any other program. It reads no api.json: the schema account
+// comes on its standard input (config.ParseMigrate, P7 (a)).
 package main
 
 import (
@@ -17,6 +18,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
@@ -37,6 +39,7 @@ import (
 	// start -- which is exactly what it did until this line existed.
 	_ "github.com/sorglos-it/cirrodesk/apps/server-db/classes/register"
 	"github.com/sorglos-it/cirrodesk/shared/tunnel"
+	"github.com/sorglos-it/cirrodesk/shared/wire"
 )
 
 // Version is set when building: -ldflags "-X main.Version=1.0.0".
@@ -54,7 +57,24 @@ func run(args []string) int {
 	version := fs.Bool("version", false, "print the version and exit")
 	path := fs.String("config", config.APIFile, "configuration file")
 	joinCode := fs.String("join", "", "join an installation with a join code and fetch its shared keys")
+	node := fs.String("node", "", "migrate: node ID of the server that migrates, for the migration lock")
 	if err := fs.Parse(args); err != nil {
+		return 2
+	}
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	// -node belongs to migrate and -config to everything else. Either one in
+	// the wrong place is refused rather than ignored: "cd-api migrate -config
+	// /etc/cd/api.json" would otherwise wait on a terminal for input the admin
+	// never meant to give, and "-node" on a normal start would look like it
+	// set something.
+	switch {
+	case cmd == "migrate" && (set["config"] || !set["node"]):
+		fmt.Fprintln(os.Stderr, "cd-api: migrate liest keine Konfigurationsdatei. Aufruf: "+
+			"cd-api migrate -node <Knoten-ID>, der Zugang zur Datenbank kommt über die Standardeingabe.")
+		return 2
+	case cmd != "migrate" && set["node"]:
+		fmt.Fprintln(os.Stderr, "cd-api: -node gehört nur zu migrate")
 		return 2
 	}
 	if *version {
@@ -69,7 +89,7 @@ func run(args []string) int {
 	defer stop()
 	switch {
 	case cmd == "migrate":
-		return migrate(ctx, *path)
+		return migrate(ctx, *node, os.Stdin)
 	case cmd == "backup":
 		return backupRun(ctx, *path, arg)
 	case *joinCode != "":
@@ -95,7 +115,8 @@ func subcommand(args []string) (rest []string, cmd, arg string, ok bool) {
 			rest = append(rest, a)
 			// A flag that takes a value may carry it as the next argument,
 			// and that value must not be read as a subcommand.
-			if (a == "-config" || a == "--config" || a == "-join" || a == "--join") && i+1 < len(args) {
+			if (a == "-config" || a == "--config" || a == "-join" || a == "--join" ||
+				a == "-node" || a == "--node") && i+1 < len(args) {
 				i++
 				rest = append(rest, args[i])
 			}
@@ -162,12 +183,32 @@ func serve(ctx context.Context, path string) int {
 }
 
 // migrate brings the schema up to date and prints what it did.
-func migrate(ctx context.Context, path string) int {
-	cfg, ok := load(path)
-	if !ok {
+//
+// The database account comes on in, in the form of "migrate" in
+// controller.json, and never from a file of its own (P7 (a), decided
+// 24.10.2026). Two reasons, both measured: a db node has no api.json, and on
+// MariaDB the account in an api.json may not CREATE (docs/proxmox-sechs.md,
+// Error 1142). The schema account therefore travels only through a pipe:
+// the controller writes it there out of its own controller.json, ulh out of
+// what the admin typed at the first install. Nothing of it is written to a
+// log -- a failure names the category, not the input.
+func migrate(ctx context.Context, node string, in io.Reader) int {
+	if !wire.ValidName(node) {
+		slog.Error("migrate braucht mit -node die Knoten-ID dieses Servers")
+		return 2
+	}
+	b, err := io.ReadAll(io.LimitReader(in, config.MaxConfig+1))
+	if err != nil {
+		slog.Error("der Zugang zur Datenbank lässt sich nicht von der Standardeingabe lesen")
 		return 1
 	}
-	if err := dbopen.Migrate(ctx, cfg.DB, dbopen.OwnerOf(cfg.Node), os.Stdout); err != nil {
+	cfg, err := config.ParseMigrate(b)
+	clear(b)
+	if err != nil {
+		slog.Error("auf der Standardeingabe steht kein gültiger Zugang zur Datenbank; erwartet wird der Eintrag migrate aus controller.json")
+		return 1
+	}
+	if err := dbopen.Migrate(ctx, *cfg, dbopen.OwnerOf(node), os.Stdout); err != nil {
 		if errors.Is(err, dbopen.ErrNoMigrator) {
 			slog.Error("dieses Programm wurde ohne die Datenbank-Migrationen gebaut")
 			return 1
