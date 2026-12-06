@@ -175,12 +175,13 @@ test("everything the keyboard can reach shows a ring while it is there", async (
     if (r && (r.style === "none" || !(r.width >= 2))) bad.push(r);
   }
   expect(bad).toEqual([]);
-  // And inside the app, on its own input field.
+  // And inside the app. The terminal takes its keys raw, into a field nobody
+  // sees (question 27), so its ring stands on the screen the keys go to.
   const frame = shell.frameLocator(".appframe");
   const key = frame.getByRole("textbox", { name: "Eingabe" });
   await expect(key).toBeEnabled();
   await key.focus();
-  const ring = await key.evaluate((e) => {
+  const ring = await frame.locator(".out").evaluate((e) => {
     const s = getComputedStyle(e);
     return { style: s.outlineStyle, width: parseFloat(s.outlineWidth) };
   });
@@ -306,7 +307,9 @@ test("starting an app puts the focus in the window it opened", async ({ shell })
   const field = shell.frameLocator(".appframe").getByRole("textbox", { name: "Eingabe" });
   await expect(field).toBeFocused();
   await shell.keyboard.press("7");
-  await expect(field).toHaveValue("7");
+  // The terminal sends every key on at once (question 27); what proves it
+  // arrived is the shell's echo on the screen.
+  await expect(shell.frameLocator(".appframe").locator(".out")).toContainText("7");
   // A window the shell drew itself keeps the focus on the window, and from
   // there the window's own buttons are the way on.
   await shell.getByRole("button", { name: "Start" }).click();
