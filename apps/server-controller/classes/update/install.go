@@ -753,10 +753,26 @@ func (m *Manager) invocation(ctx context.Context, unit string) (string, error) {
 	if err != nil {
 		return "", errors.Join(ErrHealth, err)
 	}
-	if id == "" {
+	if !validInvocation(id) {
 		return "", errors.Join(ErrHealth, errNoInvocation)
 	}
 	return id, nil
+}
+
+// validInvocation holds the form systemctl prints an InvocationID in: an
+// sd_id128, 32 lowercase hex digits (measured with systemd 257). Anything
+// else - nothing, several lines, an error text on stdout, a cut ID - is no
+// ID, and the same one of it before and after Alive would prove nothing.
+func validInvocation(id string) bool {
+	if len(id) != 32 {
+		return false
+	}
+	for _, c := range id {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // sleep waits. Deps.Sleep lets a case run without the wait; nil is the real

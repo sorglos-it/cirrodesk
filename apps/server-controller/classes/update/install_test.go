@@ -111,11 +111,20 @@ type fakeServices struct {
 	runErr     error
 	// ids are the InvocationIDs one after another, the last one again once
 	// they run out; none is one ID that never changes. idErr fails the read -
-	// and still hands an ID along, so that only the error can say it failed.
-	ids   []string
-	idErr error
-	asked int
+	// every read, or with idErrAt only that one (1 is the read after the
+	// restart, 2 the one after Alive) - and still hands an ID along, so that
+	// only the error can say it failed.
+	ids     []string
+	idErr   error
+	idErrAt int
+	asked   int
 }
+
+// The InvocationIDs of the cases, in the form systemctl prints them.
+const (
+	invocationA = "c49fbaed18944e0696065d7fe7becd31"
+	invocationB = "fba4551aba86499393080618c1fa122a"
+)
 
 func (s *fakeServices) Restart(_ context.Context, unit string) error {
 	s.restarts = append(s.restarts, unit)
@@ -131,11 +140,11 @@ func (s *fakeServices) Running(_ context.Context, _ string) (bool, error) {
 
 func (s *fakeServices) Invocation(_ context.Context, _ string) (string, error) {
 	s.asked++
-	if s.idErr != nil {
-		return "invocation-1", s.idErr
+	if s.idErr != nil && (s.idErrAt == 0 || s.idErrAt == s.asked) {
+		return invocationA, s.idErr
 	}
 	if len(s.ids) == 0 {
-		return "invocation-1", nil
+		return invocationA, nil
 	}
 	return s.ids[min(s.asked, len(s.ids))-1], nil
 }
@@ -630,7 +639,7 @@ func TestRollbackWhenSystemdRestartedTheService(t *testing.T) {
 	// A crash loop sampled in one of its "active" moments: the unit is active
 	// after Alive, but in another start than the one right after the restart.
 	f := apiFixture(t)
-	f.svc.ids = []string{"invocation-1", "invocation-2"}
+	f.svc.ids = []string{invocationA, invocationB}
 	_, err := f.run()
 	if !errors.Is(err, ErrHealth) || !errors.Is(err, errRestarted) {
 		t.Fatalf("%v, want ErrHealth for a unit systemd restarted", err)
@@ -644,7 +653,7 @@ func TestHealthyIsActiveInTheSameInvocation(t *testing.T) {
 	// Active after Alive and the same start as before it: the install stays,
 	// and the ID was read twice - once is no comparison.
 	f := apiFixture(t)
-	f.svc.ids = []string{"invocation-7", "invocation-7"}
+	f.svc.ids = []string{invocationB, invocationB}
 	if _, err := f.run(); err != nil {
 		t.Fatalf("install: %v", err)
 	}
@@ -657,18 +666,41 @@ func TestHealthyIsActiveInTheSameInvocation(t *testing.T) {
 }
 
 func TestRollbackWhenTheInvocationCannotBeRead(t *testing.T) {
-	// No ID to compare proves nothing: a failed read and an empty answer -
-	// what systemctl show gives for a unit it does not know - both roll back.
-	for name, bend := range map[string]func(*fakeServices){
-		"the read fails":      func(s *fakeServices) { s.idErr = errors.New("no bus") },
-		"the answer is empty": func(s *fakeServices) { s.ids = []string{""} },
-		"empty after Alive":   func(s *fakeServices) { s.ids = []string{"invocation-1", ""} },
+	// No ID to compare proves nothing: a failed read, an empty answer - what
+	// systemctl show gives for a unit it does not know - and an answer that
+	// is not in the form of an ID all roll back, and the error says which.
+	// Equal on both reads on purpose, so that the comparison cannot be what
+	// catches them.
+	noBus := errors.New("no bus")
+	wrong := func(id string) func(*fakeServices) {
+		return func(s *fakeServices) { s.ids = []string{id, id} }
+	}
+	for name, c := range map[string]struct {
+		bend func(*fakeServices)
+		want error
+	}{
+		"the read fails": {func(s *fakeServices) { s.idErr = noBus }, noBus},
+		"only the read after Alive fails": {func(s *fakeServices) {
+			s.idErr, s.idErrAt = noBus, 2
+		}, noBus},
+		"the answer is empty":     {wrong(""), errNoInvocation},
+		"empty after Alive":       {func(s *fakeServices) { s.ids = []string{invocationA, ""} }, errNoInvocation},
+		"no ID in form":           {wrong("invocation-1"), errNoInvocation},
+		"one digit short":         {wrong(invocationA[:31]), errNoInvocation},
+		"one digit too many":      {wrong(invocationA + "0"), errNoInvocation},
+		"upper case":              {wrong(strings.ToUpper(invocationA)), errNoInvocation},
+		"two lines":               {wrong(invocationA[:16] + "\n" + invocationA[17:]), errNoInvocation},
+		"an error text on stdout": {wrong("Failed to get properties: Access denied"), errNoInvocation},
 	} {
 		t.Run(name, func(t *testing.T) {
 			f := apiFixture(t)
-			bend(f.svc)
-			if _, err := f.run(); !errors.Is(err, ErrHealth) {
-				t.Fatalf("%v, want ErrHealth", err)
+			c.bend(f.svc)
+			_, err := f.run()
+			if !errors.Is(err, ErrHealth) || !errors.Is(err, c.want) {
+				t.Fatalf("%v, want ErrHealth with %v", err, c.want)
+			}
+			if errors.Is(err, errRestarted) {
+				t.Errorf("%v names a restart; no ID was there to compare", err)
 			}
 			if f.whichProgram() != "old" {
 				t.Errorf("the program is %s, want the old one back", f.whichProgram())
