@@ -76,6 +76,11 @@ func (s *Server) backupCode(err error) *wire.Close {
 	case errors.Is(err, cbackup.ErrNewer):
 		cl = wire.Error(wire.CodeForbidden)
 		cl.Message = "Die Sicherung stammt von einer neueren Fassung der App als der installierten."
+	case errors.Is(err, backup.ErrMoved):
+		// E_INTERNAL is the one code whose sentence the shell shows beside
+		// its own (wire.js, GENERAL); the contract has none for a folder.
+		cl = wire.Error(wire.CodeInternal)
+		cl.Message = backup.MovedText
 	case errors.Is(err, cbackup.ErrNoApp), errors.Is(err, cbackup.ErrNoRun):
 		cl = wire.Error(wire.CodeNotFound)
 	default:

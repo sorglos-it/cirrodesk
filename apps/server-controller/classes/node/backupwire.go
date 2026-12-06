@@ -51,7 +51,7 @@ func backupNode(version string, cfg *config.Controller, st *state.Store, engine 
 			u, g, su, sg, err := ctrlrt.IDsOf(app)
 			return cbackup.IDs{UID: u, GID: g, SubUID: su, SubGID: sg}, err
 		},
-		DataDir: ctrlrt.DataDirOf,
+		DataDir: appData,
 		Stop: func(ctx context.Context, app string) error {
 			name := ctrlrt.UserName(app)
 			up, err := engine.Running(ctx, name)
@@ -79,6 +79,12 @@ func backupNode(version string, cfg *config.Controller, st *state.Store, engine 
 	}
 	return n
 }
+
+// appData is what a backup packs and a restore swaps: only the folder the
+// container gets as /data is the app's (#302); the rest of the data directory
+// is the home of its user with podman's store, which a restore must never put
+// back.
+func appData(app string) string { return ctrlrt.DataDirOf(app) + "/" + ctrlrt.DataSub }
 
 const (
 	usageSicherung = "Aufruf: cd-controller sicherung\n" +
@@ -124,7 +130,7 @@ func sicherung(version, cfgPath string, args []string, stdout, stderr io.Writer)
 	}
 	run, msg, err := n.Run(ctx)
 	if err != nil {
-		fmt.Fprintf(stderr, "Die Sicherung ist fehlgeschlagen: %v\n", err)
+		fmt.Fprintf(stderr, "Die Sicherung ist fehlgeschlagen: %s\n", sbackup.Say(err))
 		return 1
 	}
 	fmt.Fprintf(stdout, "Sicherung %s geschrieben: %s.\n", run, msg)
@@ -186,7 +192,7 @@ func restoreRun(version, cfgPath string, args []string, stdout, stderr io.Writer
 		}
 	}
 	if err := n.RestoreMachine(ctx, args[0], m, stdout); err != nil {
-		fmt.Fprintf(stderr, "Das Zurückspielen ist fehlgeschlagen: %v\n", err)
+		fmt.Fprintf(stderr, "Das Zurückspielen ist fehlgeschlagen: %s\n", sbackup.Say(err))
 		return 1
 	}
 	return 0

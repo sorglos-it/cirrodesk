@@ -8,6 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 	"testing"
+
+	"github.com/sorglos-it/cirrodesk/shared/backup"
 )
 
 // newMachine is the new machine a run goes back to: the same keys and the
@@ -77,5 +79,29 @@ func TestRestoreAMachineChecksEveryPartFirst(t *testing.T) {
 	}
 	if _, err := os.Stat(s.data); !os.IsNotExist(err) {
 		t.Fatalf("app data was written: %v", err)
+	}
+}
+
+// A journal of SQLite beside the missing state.db would be applied to the one
+// put back: refused before anything is written, and left where it is.
+func TestRestoreAMachineRefusesAJournalBesideStateDB(t *testing.T) {
+	for _, j := range []string{"-wal", "-shm"} {
+		s := newNode(t, "1.0.0")
+		ctx := context.Background()
+		run, _, err := s.n.Run(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m, file, out := newMachine(t, s)
+		os.WriteFile(file+j, []byte("fremd"), 0o600)
+		if err := s.n.RestoreMachine(ctx, run, m, out); !errors.Is(err, backup.ErrJournal) {
+			t.Fatalf("%s: %v\n%s", j, err, out)
+		}
+		if _, err := os.Stat(file); !os.IsNotExist(err) {
+			t.Fatalf("%s: state.db was written: %v", j, err)
+		}
+		if b, _ := os.ReadFile(file + j); string(b) != "fremd" {
+			t.Fatalf("%s: the journal was touched: %q", j, b)
+		}
 	}
 }

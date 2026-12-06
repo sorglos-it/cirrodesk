@@ -80,6 +80,7 @@ eine eigene Kennung:
 | `LogQuery` mit `User` über `MaxKey` | `ErrInvalid` | `nil` |
 | `LogQuery` mit `Limit` über 500 | `ErrInvalid` | `nil` |
 | `LogQuery` auf leerer Tabelle | `nil`-Scheibe, Länge 0 | nicht-`nil`, Länge 0 |
+| `UserSetTOTP` mit leerer ID | `ErrInvalid` | `ErrNotFound` |
 
 Von den sieben `LogAdd`-Zeilen hat `memstore` alle sieben wirklich geschrieben (nachgezählt: sieben
 Zeilen danach, in `sqlstore` keine).
@@ -92,6 +93,11 @@ Die zehnte ist der Art nach älter und breiter: `sqlstore` baut seine Listen mit
 `memstore` mit `make([]T, 0, …)`. Das betrifft auch `UserList`, `AppList` und `PendingList`; über
 `json.Marshal` wird daraus `null` gegen `[]` in der Antwort. `dbtest` prüft überall nur `len(…)`,
 nie `== nil`.
+
+Die elfte kam am 06.12.2026 mit `UserSetTOTP` dazu, aus dem Code abgelesen, nicht mit der Sonde
+gemessen: `sqlstore` prüft die ID wie überall vorab (`okKey`), `memstore` sucht nur die Zeile und
+findet keine. Beide Aufrufer in `coreapp` lesen die Zeile vorher mit derselben ID, eine leere
+kommt dort nicht an.
 
 Dazu die eine Stelle, an der der Vertrag selbst offenlässt, was gilt, und `sqlstore` sich nach
 `memstore` richtet: ein Einmalwert, der verbraucht **und** abgelaufen ist, kann `ErrNotFound` oder

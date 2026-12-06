@@ -9,6 +9,7 @@ import (
 	"strings"
 	"testing"
 
+	ctrlrt "github.com/sorglos-it/cirrodesk/apps/server-controller/classes/runtime"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/state"
 	"github.com/sorglos-it/cirrodesk/shared/config"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
@@ -176,5 +177,15 @@ func TestSicherungAndRestoreTakeNoOtherArguments(t *testing.T) {
 			noInput(), &out, &errOut); code != 2 {
 			t.Errorf("%v: code %d, %s", args, code, errOut.String())
 		}
+	}
+}
+
+// A backup packs and a restore swaps the folder the container gets as /data,
+// never the whole home of the app's user: that holds podman's store and its
+// libpod database, and a restore of an old one breaks the app (#302).
+func TestBackupTakesOnlyTheDataFolder(t *testing.T) {
+	got, home := appData("notes"), ctrlrt.DataDirOf("notes")
+	if got != home+"/"+ctrlrt.DataSub {
+		t.Fatalf("the backup of an app takes %s, want %s/%s", got, home, ctrlrt.DataSub)
 	}
 }

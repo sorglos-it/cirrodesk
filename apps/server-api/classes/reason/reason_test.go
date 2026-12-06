@@ -4,6 +4,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sorglos-it/cirrodesk/shared/backup"
 	"github.com/sorglos-it/cirrodesk/shared/task"
 	"github.com/sorglos-it/cirrodesk/shared/wire"
 )
@@ -140,5 +141,13 @@ func TestTheBackstopNamesTheLayerAndNotTheCause(t *testing.T) {
 		if r := ForCode(c); r != None && !Known(r) {
 			t.Errorf("ForCode(%s) answered %q, which is no sentence of the list", c, r)
 		}
+	}
+}
+
+// The API and the controller say the same sentence for a backup folder mounted
+// over after the start: one from this list, one from the contract.
+func TestBackupMovedIsTheSentenceOfTheContract(t *testing.T) {
+	if string(BackupMoved) != backup.MovedText {
+		t.Fatalf("%q\n%q", BackupMoved, backup.MovedText)
 	}
 }

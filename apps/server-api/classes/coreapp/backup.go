@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/reason"
 	"github.com/sorglos-it/cirrodesk/shared/backup"
 	"github.com/sorglos-it/cirrodesk/shared/core"
 	"github.com/sorglos-it/cirrodesk/shared/wire"
@@ -47,6 +48,9 @@ func (d *Dispatcher) backupList(ctx context.Context, _ *Call) ([]byte, error) {
 }
 
 func backupFail(err error) error {
+	if errors.Is(err, backup.ErrMoved) {
+		return failWhy(wire.CodeInternal, reason.BackupMoved)
+	}
 	if errors.Is(err, backup.ErrBusy) || errors.Is(err, backup.ErrSpace) {
 		return fail(wire.CodeLimit)
 	}

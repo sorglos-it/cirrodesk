@@ -5,7 +5,6 @@ import (
 	"io/fs"
 	"os"
 	"path"
-	"strings"
 	"sync"
 )
 
@@ -14,8 +13,9 @@ import (
 // a copy), the old content is put aside, the new one takes its place, and only
 // then is the old one removed. A marker in the data directory says how far it
 // got, and Recover - at the next start of the controller, before the app runs -
-// puts the old content back unless the new one was complete. Podman's store is
-// never moved: it is not the app's data (PodmanStore).
+// puts the old content back unless the new one was complete. The data
+// directory here is the folder the container gets as /data (runtime.DataSub):
+// only its content is swapped, never the folder.
 const (
 	newDir = ".cd-restore-new"
 	oldDir = ".cd-restore-old"
@@ -38,77 +38,54 @@ var errCrash = errors.New("backup: stopped for a test")
 
 func reserved(name string) bool { return name == newDir || name == oldDir || name == marker }
 
-// storeAncestor reports whether rel is a folder above podman's store: it is
-// descended into and never moved as a whole.
-func storeAncestor(rel string) bool {
-	for _, p := range PodmanStore {
-		if strings.HasPrefix(p, rel+"/") {
-			return true
-		}
+// entries are the app's data in dir, a folder in root ("." for the data
+// folder): every name in it but, at the top, the swap's own.
+func entries(root *os.Root, dir string) ([]string, error) {
+	es, err := fs.ReadDir(root.FS(), dir)
+	if err != nil {
+		return nil, err
 	}
-	return false
+	var out []string
+	for _, e := range es {
+		if dir == "." && reserved(e.Name()) {
+			continue
+		}
+		out = append(out, e.Name())
+	}
+	return out, nil
 }
 
-// walkData calls fn for the paths below dir (a folder in root, "." for the
-// data directory) that are the app's data: never podman's store or the names
-// of the swap. fn says whether a folder is entered.
-func walkData(root *os.Root, dir, rel string, fn func(rel string, isDir bool) (descend bool, err error)) error {
-	es, err := fs.ReadDir(root.FS(), path.Join(dir, rel))
+// move moves the app's data from the folder from into the folder to, one
+// name of the top at a time. The data folder itself stays: its owner and mode
+// are what the container is started with (runtime.checkDataSub).
+func move(root *os.Root, from, to string) error {
+	names, err := entries(root, from)
 	if err != nil {
 		return err
 	}
-	for _, e := range es {
-		r := path.Join(rel, e.Name())
-		if rel == "." && reserved(e.Name()) || inStore(r) {
-			continue
-		}
-		down, err := fn(r, e.IsDir())
-		if err != nil {
+	for _, n := range names {
+		if err := root.Rename(path.Join(from, n), path.Join(to, n)); err != nil {
 			return err
 		}
-		if down {
-			if err := walkData(root, dir, r, fn); err != nil {
-				return err
-			}
+		if crash("move " + from) {
+			return errCrash
 		}
 	}
 	return nil
 }
 
-// move moves the app's data from the folder from into the folder to. A folder
-// above podman's store is entered where it is in to already or where keep is
-// set (the old content: the store stays in the data directory); otherwise it
-// is moved as a whole.
-func move(root *os.Root, from, to string, keep bool) error {
-	return walkData(root, from, ".", func(rel string, isDir bool) (bool, error) {
-		dst := path.Join(to, rel)
-		if storeAncestor(rel) && isDir {
-			if st, err := root.Lstat(dst); err == nil && st.IsDir() {
-				return true, nil
-			}
-			if keep {
-				return true, root.MkdirAll(dst, 0o700)
-			}
-		}
-		if err := root.Rename(path.Join(from, rel), dst); err != nil {
-			return false, err
-		}
-		if crash("move " + from) {
-			return false, errCrash
-		}
-		return false, nil
-	})
-}
-
-// drop removes the app's data from the data directory, podman's store and the
-// folders above it left in place.
+// drop removes the app's data from the data folder, the swap's names left.
 func drop(root *os.Root) error {
-	return walkData(root, ".", ".", func(rel string, isDir bool) (bool, error) {
-		if storeAncestor(rel) && isDir {
-			return true, nil
+	names, err := entries(root, ".")
+	if err != nil {
+		return err
+	}
+	for _, n := range names {
+		if err := root.RemoveAll(n); err != nil {
+			return err
 		}
-		return false, root.RemoveAll(rel)
-	})
+	}
+	return nil
 }
 
 func setPhase(root *os.Root, phase string) error {
@@ -143,10 +120,10 @@ func swap(root *os.Root) error {
 			if err := root.Mkdir(oldDir, 0o700); err != nil {
 				return err
 			}
-			return move(root, ".", oldDir, true)
+			return move(root, ".", oldDir)
 		}},
 		{phaseNew, func() error {
-			if err := move(root, newDir, ".", false); err != nil {
+			if err := move(root, newDir, "."); err != nil {
 				return err
 			}
 			return root.RemoveAll(newDir)
@@ -209,7 +186,7 @@ func Recover(root *os.Root) error {
 			return err
 		}
 	}
-	if err := move(root, oldDir, ".", false); err != nil {
+	if err := move(root, oldDir, "."); err != nil {
 		return err
 	}
 	return finish(root)

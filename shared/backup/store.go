@@ -43,6 +43,20 @@ var (
 	ErrMoved = errors.New("backup: the backup folder was mounted or replaced after the start; restart the service")
 )
 
+// MovedText is ErrMoved for a person, on the command line and, as the
+// sentence of an E_INTERNAL, in the list of the web interface (the API holds
+// the same words in its closed list, reason.BackupMoved).
+const MovedText = "Der Sicherungsordner wurde nach dem Start eingehängt oder ersetzt. Bitte den Dienst neu starten."
+
+// Say is what a command line prints for err: the German sentence where a
+// person can act on it, the error otherwise.
+func Say(err error) string {
+	if errors.Is(err, ErrMoved) {
+		return MovedText
+	}
+	return err.Error()
+}
+
 // Free answers the free bytes of the device of dir. Tests replace it.
 var Free = free
 

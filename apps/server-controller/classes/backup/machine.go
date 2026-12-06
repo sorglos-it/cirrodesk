@@ -113,12 +113,7 @@ func (n *Node) putState(run string, idx backup.Index, file string, out io.Writer
 	case !errors.Is(err, fs.ErrNotExist):
 		return err
 	}
-	tmp := file + ".zurueck"
-	if err := os.WriteFile(tmp, b.Bytes(), 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, file); err != nil {
-		os.Remove(tmp)
+	if err := backup.PutDB(file, b.Bytes()); err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "state.db nach %s zurückgelegt.\n", file)
@@ -152,21 +147,14 @@ func (n *Node) putMariaDB(ctx context.Context, run, node string, p backup.Part, 
 	return m.MariaDB(ctx, dir)
 }
 
-// hasData reports whether the data directory holds anything of the app: podman's
-// store and the names of a swap do not count.
+// hasData reports whether the data folder holds anything of the app: the
+// names of a swap do not count.
 func hasData(dir string) (bool, error) {
 	root, err := os.OpenRoot(dir)
 	if err != nil {
 		return false, err
 	}
 	defer root.Close()
-	full := false
-	err = walkData(root, ".", ".", func(rel string, isDir bool) (bool, error) {
-		if storeAncestor(rel) && isDir {
-			return true, nil
-		}
-		full = true
-		return false, nil
-	})
-	return full, err
+	names, err := entries(root, ".")
+	return len(names) > 0, err
 }

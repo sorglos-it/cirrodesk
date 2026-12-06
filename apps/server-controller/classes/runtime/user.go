@@ -25,6 +25,13 @@ import (
 // which is where rootless podman keeps the image store of the app, so the
 // engine finds a container again by the name alone (ofName, Container.DataDir).
 // Nothing here starts a container; that is the engine's.
+//
+// The home is NOT what the app sees. Rootless podman reads its configuration
+// out of $HOME/.config/containers and keeps its store and state database in
+// $HOME/.local/share/containers, so a home mounted into the container let the
+// app write the next podman call of the controller for it (finding of
+// 06.12.2026, measured by TestAttackAppWritesThePodmanConfigurationOfItsUser).
+// Only the folder data/ below the home is mounted as /data (DataSub).
 
 // paths is where this package finds the programs it runs, the files it writes
 // and the two kernel calls that encrypt a directory. It is a variable and not a
@@ -137,6 +144,11 @@ var paths = struct {
 	// the real one opens a handle on it first and reads its uid again through
 	// that handle (surplus_linux.go). nil is never right here.
 	killUID func(pid int, uid uint32) error
+	// checkData holds the folder that becomes /data against what it has to
+	// be, right before Create mounts it (checkDataSub). A case with a stand-in
+	// for podman has no such folder on its disk and puts its own here; the
+	// real check has cases of its own.
+	checkData func(dir string, uid, gid uint32) error
 }{
 	useradd:   "/usr/sbin/useradd",
 	userdel:   "/usr/sbin/userdel",
@@ -151,6 +163,7 @@ var paths = struct {
 	mkdir:     os.Mkdir,
 	chmod:     os.Chmod,
 	userDB:    user.Lookup,
+	checkData: checkDataSub,
 
 	cgroupRoot:  cgroupRootDefault,
 	procRoot:    procRootDefault,
@@ -273,8 +286,8 @@ func UserName(app string) string {
 	return "cd-" + b.String() + "-" + id
 }
 
-// DataDirOf is the data directory of the app: the home of its user and what the
-// engine mounts as /data.
+// DataDirOf is the data directory of the app: the home of its user. The engine
+// mounts only DataSub inside it as /data, never the home itself (data.go).
 func DataDirOf(app string) string { return paths.appData + "/" + app }
 
 // EnsureUser makes sure the system user of app is there and answers with it.
