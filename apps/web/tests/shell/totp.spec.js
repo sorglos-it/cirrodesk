@@ -129,6 +129,32 @@ test("wrong codes at off change nothing, and after three even the right one is l
   expect(await page.evaluate(() => window.__cdFactor.on)).toBe(true);
 });
 
+// The API answers an off that lost the race against another session's off
+// with E_FORBIDDEN too (reason.FactorMoved), and that sentence never reaches
+// the shell: the window asks me again and believes only a fresh "off".
+test("an off after the factor went off elsewhere says so and shows it off", async ({ page }) => {
+  const win = await open(page, { totpOn: true });
+  await expect(win).toContainText("Die Anmeldung in zwei Schritten ist an.");
+  await page.evaluate(() => { window.__cdFactor.on = false; });
+  await codeField(win).fill(await code(page));
+  await win.getByRole("button", { name: "Ausschalten" }).click();
+  await expect(note(win)).toHaveText("Der zweite Faktor wurde inzwischen anderswo ausgeschaltet.");
+  await expect(win.getByRole("button", { name: "Einschalten" })).toBeVisible();
+  expect(await sent(page)).toEqual([`totp-off {"code":"${await code(page)}"}`]);
+});
+
+// Without an answer to me the window cannot know, and says nothing it does
+// not know: the refusal stays a wrong code and the factor stays shown as on.
+test("an off refused while me cannot be read stays a wrong code", async ({ page }) => {
+  const win = await open(page, { totpOn: true });
+  await expect(win).toContainText("Die Anmeldung in zwei Schritten ist an.");
+  await page.evaluate(() => { window.__cdFactor.on = false; window.__cdFactor.meDown = true; });
+  await codeField(win).fill(await code(page));
+  await win.getByRole("button", { name: "Ausschalten" }).click();
+  await expect(note(win)).toHaveText("Der Code stimmt nicht.");
+  await expect(win.getByRole("button", { name: "Ausschalten" })).toBeEnabled();
+});
+
 // answerConfirm types the password into the question and says yes, the same
 // way shell/store.spec.js does it.
 async function answerConfirm(page) {
@@ -186,7 +212,7 @@ test("the window speaks all five languages", async ({ page }) => {
     }
     return out;
   });
-  expect(got).toEqual({ de: 24, en: 24, fr: 24, it: 24, es: 24 });
+  expect(got).toEqual({ de: 25, en: 25, fr: 25, it: 25, es: 25 });
 });
 
 // THE REAL WAY, without the stand-in: net/world.js and net/link.js carry the

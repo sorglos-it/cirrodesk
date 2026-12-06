@@ -165,6 +165,9 @@ type sys struct {
 	// KIND of the cause and not about the failure (reason_test.go). nil is
 	// errSys, which no reason of the closed list names.
 	failWith error
+	// dropUser is what DropUser answers once it was called, for the case of a
+	// take-back that fails while the step before it did too.
+	dropUser error
 	user     runtime.User
 	data     string
 }
@@ -188,7 +191,12 @@ func (s *sys) EnsureUser(_ context.Context, _ string) (runtime.User, error) {
 	}
 	return s.user, nil
 }
-func (s *sys) DropUser(_ context.Context, _ string) error { return s.did("DropUser") }
+func (s *sys) DropUser(_ context.Context, _ string) error {
+	if err := s.did("DropUser"); err != nil {
+		return err
+	}
+	return s.dropUser
+}
 func (s *sys) EnsureData(_ context.Context, _ string, _ runtime.User) (string, error) {
 	if err := s.did("EnsureData"); err != nil {
 		return "", err

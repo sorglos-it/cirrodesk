@@ -56,6 +56,7 @@ import (
 	// be the tail wagging the dog.
 	catch "github.com/sorglos-it/cirrodesk/apps/server-api/classes/guard"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/apache"
+	cbackup "github.com/sorglos-it/cirrodesk/apps/server-controller/classes/backup"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/chain"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/install"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/license"
@@ -686,11 +687,11 @@ func wireUp(version string, cfg *config.Controller, key noise.DHKey, st *state.S
 		rc.one(ctx, slog.Default(), a)
 	})
 	var backuper serve.Backuper
-	var guard func(string) (func(), bool)
+	guard := appGuard(bk)
 	if bk != nil {
 		// Assigned only when there: a nil *Node in the interface would be
 		// a Backuper that is not nil.
-		backuper, guard = bk, bk.Locks.Try
+		backuper = bk
 		rc.Recover = func(_ context.Context, app string) error { return bk.RecoverApp(app) }
 	}
 	listed := make(chan struct{}, 1)
@@ -743,6 +744,10 @@ func wireUp(version string, cfg *config.Controller, key noise.DHKey, st *state.S
 		// version instead of on whatever the keeper holds in the instant the
 		// installer reaches for it.
 		Installer: installer{cfg: cfg, version: version, state: st, engine: engine,
+			node: nodeID, guard: guard},
+		// The same installer carries out the removals (install/remove.go),
+		// built per channel for the same reason.
+		Remover: installer{cfg: cfg, version: version, state: st, engine: engine,
 			node: nodeID, guard: guard},
 		Licensed: licensed,
 		Backup:   backuper,
@@ -820,6 +825,19 @@ func webCompare(w *apache.Writer, k *chain.Keeper) func(ctx context.Context) err
 		}
 		return errors.Join(errs...)
 	}
+}
+
+// appGuard is the one lock per app of this controller: the restore's where
+// cd.backup is served, and one of the same kind where it is not.
+// Activations, updates, removals and the start of a container by an app
+// channel are held against each other by it (install.Deps.Guard), and a
+// controller that serves no cd.backup still runs those four - without it a
+// removal would race an activation of the same app.
+func appGuard(bk *cbackup.Node) func(string) (func(), bool) {
+	if bk != nil {
+		return bk.Locks.Try
+	}
+	return new(cbackup.Locks).Try
 }
 
 // installer builds the install.Manager of one activate channel. It holds only
@@ -944,6 +962,31 @@ func (i installer) deps(ctx context.Context, list *trust.List) install.Deps {
 func (i installer) Activate(ctx context.Context, list *trust.List, d access.Decision,
 	r io.Reader) ([]byte, error) {
 	return install.New(i.deps(ctx, list)).Activate(ctx, d, r)
+}
+
+// Deactivate, Uninstall and DeleteData carry out one removal each, on the
+// trust list of their channel, and end the channels of the app with hangup
+// (serve.Remover).
+func (i installer) Deactivate(ctx context.Context, list *trust.List, d access.Decision,
+	hangup func(string)) ([]byte, error) {
+	return install.New(i.removing(ctx, list, hangup)).Deactivate(ctx, d)
+}
+
+func (i installer) Uninstall(ctx context.Context, list *trust.List, d access.Decision,
+	hangup func(string)) ([]byte, error) {
+	return install.New(i.removing(ctx, list, hangup)).Uninstall(ctx, d)
+}
+
+func (i installer) DeleteData(ctx context.Context, list *trust.List, d access.Decision,
+	hangup func(string)) ([]byte, error) {
+	return install.New(i.removing(ctx, list, hangup)).DeleteData(ctx, d)
+}
+
+// removing is deps with the hangup of the channel's server.
+func (i installer) removing(ctx context.Context, list *trust.List, hangup func(string)) install.Deps {
+	d := i.deps(ctx, list)
+	d.Hangup = hangup
+	return d
 }
 
 // updater carries out the update channels of this server: laying a file of a

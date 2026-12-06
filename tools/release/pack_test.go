@@ -482,46 +482,38 @@ func TestArchiveCarriesNoTests(t *testing.T) {
 func TestArchiveCarriesNoTestOnlyLink(t *testing.T) {
 	t.Parallel()
 	needTools(t)
-	const link = "public/assets/js/net/testlink.js"
-	repo := webFixture(t, func(f map[string]string) {
-		f[link] = "export function connectForTest() {}\n"
-	})
-	out, log, err := pack(t, repo, "main", "3")
-	if err != nil {
-		t.Fatalf("pack-release.sh: %v\n%s", err, log)
-	}
-	b, err := tarCmd("-tf", filepath.Join(out, "cd-web-all.tar")).Output()
-	if err != nil {
-		t.Fatalf("tar -tf: %v", err)
-	}
-	for _, e := range strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n") {
-		if strings.TrimSpace(e) == "ui/"+link {
-			t.Errorf("the archive carries %s, which only the browser tests import", link)
+	// shell/fake-link.js joined on 06.12.2026 (A31): the stand-in world the
+	// tests still sign into, loaded by shell/main.js only in its standIn()
+	// branch. Each file has a neighbour in its folder that is shipped code, so
+	// the exclusion is held to name one file and not the folder.
+	for _, c := range []struct{ file, keep string }{
+		{"public/assets/js/net/testlink.js", "public/assets/js/net/http.js"},
+		{"public/assets/js/shell/fake-link.js", "public/assets/js/shell/dom.js"},
+	} {
+		repo := webFixture(t, func(f map[string]string) {
+			f[c.file] = "export function connectForTest() {}\n"
+			f[c.keep] = "export const h = 1;\n"
+		})
+		out, log, err := pack(t, repo, "main", "3")
+		if err != nil {
+			t.Fatalf("pack-release.sh: %v\n%s", err, log)
 		}
-	}
-	// And the exclusion must not take the folder's other files with it: the
-	// pathspec names one file, not net/.
-	keep := "public/assets/js/net/http.js"
-	repo = webFixture(t, func(f map[string]string) {
-		f[link] = "export function connectForTest() {}\n"
-		f[keep] = "export const h = 1;\n"
-	})
-	out, log, err = pack(t, repo, "main", "3")
-	if err != nil {
-		t.Fatalf("pack-release.sh: %v\n%s", err, log)
-	}
-	b, err = tarCmd("-tf", filepath.Join(out, "cd-web-all.tar")).Output()
-	if err != nil {
-		t.Fatalf("tar -tf: %v", err)
-	}
-	var found bool
-	for _, e := range strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n") {
-		if strings.TrimSpace(e) == "ui/"+keep {
-			found = true
+		b, err := tarCmd("-tf", filepath.Join(out, "cd-web-all.tar")).Output()
+		if err != nil {
+			t.Fatalf("tar -tf: %v", err)
 		}
-	}
-	if !found {
-		t.Errorf("the exclusion took %s with it; it must name one file, not the folder", keep)
+		var found bool
+		for _, e := range strings.Split(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n") {
+			switch strings.TrimSpace(e) {
+			case "ui/" + c.file:
+				t.Errorf("the archive carries %s, which only the browser tests use", c.file)
+			case "ui/" + c.keep:
+				found = true
+			}
+		}
+		if !found {
+			t.Errorf("the exclusion took %s with it; it must name one file, not the folder", c.keep)
+		}
 	}
 }
 

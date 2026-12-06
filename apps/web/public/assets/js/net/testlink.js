@@ -146,6 +146,9 @@ class TestLink {
   // Nothing of net/link.js or net/channel.js knows it exists.
   async tellMock(opts) {
     let where = "/api/v1/mock?failAfterData=" + (opts.failAfterData === true ? "1" : "0");
+    // closeAfter: "data" or "end" - the mock shuts the socket right behind the
+    // echo, or right behind the end of the service.
+    if (opts.closeAfter === "data" || opts.closeAfter === "end") where += "&closeAfter=" + opts.closeAfter;
     // holdEOF: milliseconds the mock waits before it takes the client's EOF.
     if (opts.holdEOF > 0) where += "&holdEOF=" + Math.floor(opts.holdEOF);
     await fetch(where, { method: "POST", cache: "no-store", credentials: "same-origin" });

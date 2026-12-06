@@ -23,6 +23,7 @@ import (
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/link"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/runtime"
 	ctrlrt "github.com/sorglos-it/cirrodesk/apps/server-controller/classes/runtime"
+	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/serve"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/state"
 	"github.com/sorglos-it/cirrodesk/shared/config"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
@@ -805,6 +806,51 @@ func TestTheInstallerOfThisControllerIsWiredUpInFull(t *testing.T) {
 	if n := i.lastSeq(context.Background())("cd"); n != 0 {
 		t.Errorf("lastSeq of an unseen store = %d, want 0", n)
 	}
+}
+
+// The removals are carried out by the same installer, with the hangup of the
+// channel's server, and every app has its lock whether cd.backup is served or
+// not.
+func TestTheRemovalsOfThisControllerAreWiredUp(t *testing.T) {
+	st := newState(t)
+	cfg := &config.Controller{Node: "ctl-1", DBKey: config.NewSecret(make([]byte, 64))}
+	i := installer{cfg: cfg, version: "1.2.3", state: st, engine: ctrlrt.NewPodman("podman"),
+		node: func() string { return cfg.Node }}
+	var r serve.Remover = i
+	for name, call := range map[string]func() ([]byte, error){
+		"deactivate": func() ([]byte, error) {
+			return r.Deactivate(context.Background(), &trust.List{}, access.Decision{}, nil)
+		},
+		"uninstall": func() ([]byte, error) {
+			return r.Uninstall(context.Background(), &trust.List{}, access.Decision{}, nil)
+		},
+		"delete": func() ([]byte, error) {
+			return r.DeleteData(context.Background(), &trust.List{}, access.Decision{}, nil)
+		},
+	} {
+		// Past the wall of the wiring and up to the one of the task.
+		if _, err := call(); !errors.Is(err, install.ErrForbidden) {
+			t.Errorf("%s without a task gave %v, want install.ErrForbidden", name, err)
+		}
+	}
+	hung := ""
+	if d := i.removing(context.Background(), &trust.List{}, func(app string) { hung = app }); d.Hangup == nil {
+		t.Fatal("the hangup of the channel does not reach the Manager")
+	} else if d.Hangup("x"); hung != "x" {
+		t.Fatal("the hangup of the Manager is not the one of the channel")
+	}
+	g := appGuard(nil)
+	if g == nil {
+		t.Fatal("no lock without cd.backup")
+	}
+	release, ok := g("org.sorglos.notes")
+	if !ok {
+		t.Fatal("the first take failed")
+	}
+	if _, again := g("org.sorglos.notes"); again {
+		t.Fatal("the app was taken twice")
+	}
+	release()
 }
 
 // TestWireUpLetsTheListOutrankTheFile holds the precedence of wireUp's nodeID,

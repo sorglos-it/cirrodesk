@@ -136,6 +136,14 @@ var paths = struct {
 	// a case somebody switches off.
 	sleep func(d time.Duration)
 	chmod func(path string, mode os.FileMode) error
+	// userDB is the user database, user.Lookup. A case about DropUser needs a
+	// user of a number it chooses, and the real database has none it may make
+	// or take away.
+	userDB func(name string) (*user.User, error)
+	// killUID ends ONE process, and only while it still belongs to this uid:
+	// the real one opens a handle on it first and reads its uid again through
+	// that handle (surplus_linux.go). nil is never right here.
+	killUID func(pid int, uid uint32) error
 	// checkData holds the folder that becomes /data against what it has to
 	// be, right before Create mounts it (checkDataSub). A case with a stand-in
 	// for podman has no such folder on its disk and puts its own here; the
@@ -154,6 +162,7 @@ var paths = struct {
 	mkdirAll:  os.MkdirAll,
 	mkdir:     os.Mkdir,
 	chmod:     os.Chmod,
+	userDB:    user.Lookup,
 	checkData: checkDataSub,
 
 	cgroupRoot:  cgroupRootDefault,
@@ -198,7 +207,7 @@ func cgroupWrite(path, value string) error {
 // surplus_other.go calls nothing, so a build on Windows or macOS is green while
 // the only target that matters does not build at all. An init body is outside
 // the cycle check, and the value is in place before any case or any call runs.
-func init() { paths.killTask = killTask }
+func init() { paths.killTask, paths.killUID = killTask, killUID }
 
 // The sub id ranges of the apps: 65536 ids each, which is what a user namespace
 // of a rootless container needs, and the first range begins at 524288.
@@ -339,7 +348,7 @@ func EnsureUser(ctx context.Context, app string) (User, error) {
 // every call after it, so a mismatch found here is the same finding one call
 // earlier - and a clearer one, because here the app id is still known.
 func ofUserDB(name, app string) (User, error) {
-	db, err := user.Lookup(name)
+	db, err := paths.userDB(name)
 	if err != nil {
 		return User{}, errors.Join(ErrUser, err)
 	}
@@ -364,21 +373,59 @@ func ofUserDB(name, app string) (User, error) {
 // remove - that is DropData, and the order matters: a directory whose owner is
 // gone belongs to a number, and the next user to get that number would inherit
 // it.
+//
+// Two kinds of process stand between this call and userdel, and they end at
+// two different places:
+//
+//   - The processes of the container run under the sub ids of the user, not
+//     under its uid. They end with the app's cgroup (KillCgroup), which every
+//     caller ends before this call: halt in an uninstall, DeleteData before
+//     its purge, the take-back of the container after a failed activation.
+//     This call does not trust that: while the cgroup still holds a process
+//     (HasCgroup) it refuses with ErrUserBusy, sends no signal, runs no
+//     userdel and leaves the ranges - so the order holds for every caller,
+//     also one written later.
+//   - The processes under the uid of the user itself end here (endUser).
+//     Rootless podman leaves one behind at the first call of a user - its
+//     pause process, catatonit -P - and neither a stop, a remove nor the end
+//     of the cgroup reaches it, because the calls that only manage a
+//     container run outside that cgroup (Podman.run). userdel refuses a user
+//     that still runs anything, so without this an uninstall stopped at the
+//     user every time, and so did every repeat of it (finding of cd-ctl on
+//     06.12.2026, measured in WSL with podman 5.4.2).
+//
+// The number the processes are ended by is the one the user database has for
+// THIS app's user, held against what it has to be (ofUserDB): not 0, and with
+// the data directory of this app as its home. A user that fails that is
+// refused, and no signal is sent.
 func DropUser(ctx context.Context, app string) error {
 	if !wire.ValidAppID(app) {
 		return ErrApp
 	}
 	name := UserName(app)
-	// The ranges first: a line left in /etc/subuid would hold its range against
-	// the next app for as long as the file lives, and nothing would ever free
-	// it again.
-	if err := dropSubIDs(name); err != nil {
+	if HasCgroup(name) {
+		return errors.Join(ErrUserBusy, errors.New("the cgroup of "+name+" still holds a process"))
+	}
+	if _, err := paths.userDB(name); err != nil {
+		// Not there is what this call is for. userdel would say "no such user"
+		// and that is not a failure of anything. The ranges go all the same: a
+		// line left in /etc/subuid would hold its range against the next app
+		// for as long as the file lives, and nothing would ever free it again.
+		return dropSubIDs(name)
+	}
+	u, err := ofUserDB(name, app)
+	if err != nil {
 		return err
 	}
-	if _, err := user.Lookup(name); err != nil {
-		// Not there is what this call is for. userdel would say "no such user"
-		// and that is not a failure of anything.
-		return nil
+	if err := endUser(u.UID); err != nil {
+		return err
+	}
+	// The ranges after both kinds of process and before the user: a range
+	// freed while a process of the container still ran under it could be
+	// handed to the next app. The cgroup was found empty above, and endUser
+	// has ended what ran under the uid.
+	if err := dropSubIDs(name); err != nil {
+		return err
 	}
 	cmd := exec.CommandContext(ctx, paths.userdel, name)
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C.UTF-8"}

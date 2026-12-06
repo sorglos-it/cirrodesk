@@ -109,7 +109,22 @@ type fakeServices struct {
 	restartErr map[string]error
 	running    bool
 	runErr     error
+	// ids are the InvocationIDs one after another, the last one again once
+	// they run out; none is one ID that never changes. idErr fails the read -
+	// every read, or with idErrAt only that one (1 is the read after the
+	// restart, 2 the one after Alive) - and still hands an ID along, so that
+	// only the error can say it failed.
+	ids     []string
+	idErr   error
+	idErrAt int
+	asked   int
 }
+
+// The InvocationIDs of the cases, in the form systemctl prints them.
+const (
+	invocationA = "c49fbaed18944e0696065d7fe7becd31"
+	invocationB = "fba4551aba86499393080618c1fa122a"
+)
 
 func (s *fakeServices) Restart(_ context.Context, unit string) error {
 	s.restarts = append(s.restarts, unit)
@@ -121,6 +136,17 @@ func (s *fakeServices) Restart(_ context.Context, unit string) error {
 
 func (s *fakeServices) Running(_ context.Context, _ string) (bool, error) {
 	return s.running, s.runErr
+}
+
+func (s *fakeServices) Invocation(_ context.Context, _ string) (string, error) {
+	s.asked++
+	if s.idErr != nil && (s.idErrAt == 0 || s.idErrAt == s.asked) {
+		return invocationA, s.idErr
+	}
+	if len(s.ids) == 0 {
+		return invocationA, nil
+	}
+	return s.ids[min(s.asked, len(s.ids))-1], nil
 }
 
 // fakeApps is the installer of app packages (AppInstaller).
@@ -591,8 +617,11 @@ func TestRollbackFromAnAbortedInstall(t *testing.T) {
 }
 
 func TestRollbackWhileTheServiceDoesNotStayUp(t *testing.T) {
-	// The new program names the right version and then dies: the service is
-	// not running after Alive.
+	// The new program names the right version and then dies, and the one
+	// sample after Alive finds the unit not active. That is all this case
+	// holds: with Restart=on-failure a crash loop is "active" again for a
+	// while after every restart, and a sample that falls there is caught by
+	// the InvocationID (TestRollbackWhenSystemdRestartedTheService), not here.
 	f := apiFixture(t)
 	f.svc.running = false
 	if _, err := f.run(); !errors.Is(err, ErrHealth) {
@@ -603,6 +632,80 @@ func TestRollbackWhileTheServiceDoesNotStayUp(t *testing.T) {
 	}
 	if !slices.Equal(f.slept, []time.Duration{time.Second}) {
 		t.Errorf("waited %v, want one wait of Alive", f.slept)
+	}
+}
+
+func TestRollbackWhenSystemdRestartedTheService(t *testing.T) {
+	// A crash loop sampled in one of its "active" moments: the unit is active
+	// after Alive, but in another start than the one right after the restart.
+	f := apiFixture(t)
+	f.svc.ids = []string{invocationA, invocationB}
+	_, err := f.run()
+	if !errors.Is(err, ErrHealth) || !errors.Is(err, errRestarted) {
+		t.Fatalf("%v, want ErrHealth for a unit systemd restarted", err)
+	}
+	if f.whichProgram() != "old" {
+		t.Errorf("the program is %s, want the old one back", f.whichProgram())
+	}
+}
+
+func TestHealthyIsActiveInTheSameInvocation(t *testing.T) {
+	// Active after Alive and the same start as before it: the install stays,
+	// and the ID was read twice - once is no comparison.
+	f := apiFixture(t)
+	f.svc.ids = []string{invocationB, invocationB}
+	if _, err := f.run(); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	if f.whichProgram() != "new" {
+		t.Errorf("the program is %s, want the new one", f.whichProgram())
+	}
+	if f.svc.asked != 2 {
+		t.Errorf("InvocationID read %d times, want before and after Alive", f.svc.asked)
+	}
+}
+
+func TestRollbackWhenTheInvocationCannotBeRead(t *testing.T) {
+	// No ID to compare proves nothing: a failed read, an empty answer - what
+	// systemctl show gives for a unit it does not know - and an answer that
+	// is not in the form of an ID all roll back, and the error says which.
+	// Equal on both reads on purpose, so that the comparison cannot be what
+	// catches them.
+	noBus := errors.New("no bus")
+	wrong := func(id string) func(*fakeServices) {
+		return func(s *fakeServices) { s.ids = []string{id, id} }
+	}
+	for name, c := range map[string]struct {
+		bend func(*fakeServices)
+		want error
+	}{
+		"the read fails": {func(s *fakeServices) { s.idErr = noBus }, noBus},
+		"only the read after Alive fails": {func(s *fakeServices) {
+			s.idErr, s.idErrAt = noBus, 2
+		}, noBus},
+		"the answer is empty":     {wrong(""), errNoInvocation},
+		"empty after Alive":       {func(s *fakeServices) { s.ids = []string{invocationA, ""} }, errNoInvocation},
+		"no ID in form":           {wrong("invocation-1"), errNoInvocation},
+		"one digit short":         {wrong(invocationA[:31]), errNoInvocation},
+		"one digit too many":      {wrong(invocationA + "0"), errNoInvocation},
+		"upper case":              {wrong(strings.ToUpper(invocationA)), errNoInvocation},
+		"two lines":               {wrong(invocationA[:16] + "\n" + invocationA[17:]), errNoInvocation},
+		"an error text on stdout": {wrong("Failed to get properties: Access denied"), errNoInvocation},
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := apiFixture(t)
+			c.bend(f.svc)
+			_, err := f.run()
+			if !errors.Is(err, ErrHealth) || !errors.Is(err, c.want) {
+				t.Fatalf("%v, want ErrHealth with %v", err, c.want)
+			}
+			if errors.Is(err, errRestarted) {
+				t.Errorf("%v names a restart; no ID was there to compare", err)
+			}
+			if f.whichProgram() != "old" {
+				t.Errorf("the program is %s, want the old one back", f.whichProgram())
+			}
+		})
 	}
 }
 

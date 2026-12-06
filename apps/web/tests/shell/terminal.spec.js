@@ -202,6 +202,24 @@ test("the same sentence twice is said once", async ({ shell }) => {
   await expect(t.frame.getByRole("alert")).toHaveText("Die Verbindung wurde abgeschnitten.");
 });
 
+test("a terminal that ended for being idle says so, and raises no alarm", async ({ shell }) => {
+  // E_IDLE: the service ended the shell after a long quiet (P8). Nothing was
+  // cut, so the app says what happened and how to go on - and not "Die
+  // Verbindung wurde abgeschnitten.", which is what it said before the code
+  // reached it. The shell's sentence is the one wire gives for E_IDLE.
+  await shell.evaluate(() => {
+    window.__cdTest.terminalCut = true;
+    window.__cdTest.terminalSaid = "Nach langer Untätigkeit beendet.";
+    window.__cdTest.terminalCode = "E_IDLE";
+  });
+  const t = await terminal(shell);
+  await expect(t.frame.locator(".hint"))
+    .toHaveText("Nach langer Untätigkeit beendet. Zum Weiterarbeiten das Fenster schließen und neu öffnen.");
+  await expect(t.frame.getByRole("alert")).toHaveCount(0);
+  await expect(t.frame.locator("body")).not.toContainText("abgeschnitten");
+  await expect(t.input).toBeDisabled();
+});
+
 test("a stream that ends with ok is not an error", async ({ shell }) => {
   // The other half of the case above, and the one that makes it able to fail:
   // the app must not cry "cut" at every ending. Strg+D on an empty line goes
@@ -549,11 +567,15 @@ test("keys that are no character go out as an xterm sends them", async ({ shell 
 
 test("a program that asks for application cursor keys gets them", async ({ shell }) => {
   // vi and less switch the cursor keys to ESC O; the app follows what the
-  // program asked for, not a fixed table.
-  await shell.evaluate(() => { window.__cdTest.terminalOutput = "\x1b[?1h"; });
+  // program asked for, not a fixed table. The key is pressed once the marker
+  // after the switch stands on the screen: feed() takes the switch before it
+  // draws what follows, so then the mode holds (run 47682162613 pressed it
+  // before the answer had arrived and got "\x1b[A").
+  await shell.evaluate(() => { window.__cdTest.terminalOutput = "\x1b[?1hbereit"; });
   const t = await terminal(shell);
   await ready(t);
   await t.input.press("Enter");
+  await expect(t.out).toContainText("bereit");
   await t.input.press("ArrowUp");
   await expect.poll(async () => (await keysOf(shell)).at(-1)).toBe("\x1bOA");
 });

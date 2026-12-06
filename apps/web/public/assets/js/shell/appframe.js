@@ -273,7 +273,7 @@ export async function openAppUI(win, { app, link, trust, cache, notice } = {}) {
     const s = streams.get(id);
     streams.delete(id);
     if (s) closeQuietly(s);
-    toFrame({ id, op: "closed", status: "error", message: codeMessage(code) });
+    toFrame({ id, op: "closed", status: "error", message: codeMessage(code), code });
   };
 
 // whyOpenFailed turns what link.open threw into the ONE sentence the app may
@@ -407,11 +407,12 @@ const whyOpenFailed = (e) => {
       }
       toFrame({ id: m.id, op: "data", data: b });
     };
-    stream.onClose = (status, message) => {
+    stream.onClose = (status, message, code) => {
       streams.delete(m.id);
-      // The status and the message are the channel's own and go on untouched:
-      // what a service's ending means is the app's contract with it.
-      toFrame({ id: m.id, op: "closed", status, message });
+      // The status, the message and the code are the channel's own and go on
+      // untouched: what a service's ending means is the app's contract with
+      // it, and the code is what an app can branch on (E_IDLE).
+      toFrame({ id: m.id, op: "closed", status, message, code: typeof code === "string" ? code : "" });
     };
   };
 
