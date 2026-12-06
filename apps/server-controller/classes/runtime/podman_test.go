@@ -1448,3 +1448,37 @@ func TestACreatePodmanRefusedSaysWhy(t *testing.T) {
 		t.Fatalf("err = %q carries no Said of %q", err.Error(), want)
 	}
 }
+
+// What podman writes on one call is kept up to 4608 bytes (eight head lines
+// of 512 and the 512 trimSaid keeps) and the rest dropped, without an error:
+// an error would stop exec's copy and leave podman blocked on a full pipe.
+func TestPodmansOutputIsKeptUpToABound(t *testing.T) {
+	c := newCapped()
+	chunk := bytes.Repeat([]byte("x"), 1000)
+	for range 1 << 10 { // a MiB
+		if n, err := c.Write(chunk); n != len(chunk) || err != nil {
+			t.Fatalf("Write = %d, %v; want %d, nil", n, err, len(chunk))
+		}
+	}
+	if got := len(c.String()); got != 4608 {
+		t.Fatalf("kept %d bytes of a MiB, want 4608", got)
+	}
+}
+
+// And the bound leaves the reason of a failed create whole behind podman's
+// warnings, where a MiB follows it.
+func TestACreateThatSaysAMiBKeepsItsReason(t *testing.T) {
+	f := fakePodman(t)
+	app := anApp(t)
+	f.warns(t, podmanSays+"Error: the reason\n"+strings.Repeat("y", 1<<20))
+	f.failsOn(t, "create")
+	err := NewPodman(f.bin).Create(context.Background(), Container{
+		Name: "cd-terminal-1a2b3c4d", Image: "cd/terminal:1.0.0",
+		UID: app.uid, GID: app.gid, DataDir: "/var/lib/cd/apps/org.sorglos.terminal",
+		Hold: "/usr/lib/cd/cd-controller",
+	})
+	var said *Said
+	if !errors.As(err, &said) || !strings.HasPrefix(said.Text, "podman said: Error: the reason\n") {
+		t.Fatalf("err = %v, want the reason first", err)
+	}
+}

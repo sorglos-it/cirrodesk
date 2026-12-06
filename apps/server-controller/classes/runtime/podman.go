@@ -363,8 +363,8 @@ func (p *Podman) Create(ctx context.Context, c Container) error {
 	// create fails, it is the one thing that says why. It goes into the error,
 	// as Start's does. Nothing secret can be in it - a create is handed no
 	// environment, only the names, paths and numbers of createArgs.
-	var said bytes.Buffer
-	if _, err := p.run(ctx, u, nil, args, nil, nil, &said); err != nil {
+	said := newCapped()
+	if _, err := p.run(ctx, u, nil, args, nil, nil, said); err != nil {
 		return errors.Join(err, &Said{Text: trimSaid(said.String())})
 	}
 	return nil
@@ -405,8 +405,8 @@ func (p *Podman) Start(ctx context.Context, name string, l Limits) error {
 	// what podman did with a switch it accepted. It goes into the error, not
 	// into a log: this package writes none, and what a call was given can be
 	// secret.
-	var said bytes.Buffer
-	if _, err := p.run(ctx, u, cg, []string{"start", name}, nil, nil, &said); err != nil {
+	said := newCapped()
+	if _, err := p.run(ctx, u, cg, []string{"start", name}, nil, nil, said); err != nil {
 		return errors.Join(err, &Said{Text: trimSaid(said.String())})
 	}
 	// The container is up. Is it up inside the ceiling? A cgroup of this app
@@ -433,6 +433,30 @@ func (p *Podman) Start(ctx context.Context, name string, l Limits) error {
 // first and the warnings follow as their bare sentences (ownLines) - still in
 // the error, because where a start went past its cgroup they are what names
 // the fault.
+// maxSaid is how much of podman's output on one call is kept: the head
+// trimSaid takes apart (maxOwn lines of maxOwnLine) and the 512 bytes it keeps
+// after it. A podman that writes more must not grow the controller's memory.
+const maxSaid = maxOwn*maxOwnLine + 512
+
+// capped keeps the first n bytes written to it and drops the rest. It never
+// answers an error: exec stops copying at one, and podman would then block on
+// a full pipe instead of ending.
+type capped struct {
+	b bytes.Buffer
+	n int
+}
+
+func newCapped() *capped { return &capped{n: maxSaid} }
+
+func (c *capped) Write(p []byte) (int, error) {
+	if room := c.n - c.b.Len(); room > 0 {
+		c.b.Write(p[:min(len(p), room)])
+	}
+	return len(p), nil
+}
+
+func (c *capped) String() string { return c.b.String() }
+
 // Said is what podman wrote on the stderr of a call that failed, cut by
 // trimSaid, as an error of its own kind: a caller finds it with errors.As and
 // writes it where its own rules allow (install.why, A11) without parsing the
@@ -595,13 +619,13 @@ func (p *Podman) Running(ctx context.Context, name string) (bool, error) {
 	// back at all: the filter names one container by both ends of its name and
 	// asks for the running ones, so an answer is the answer. A container whose
 	// name merely begins with this one cannot answer for it.
-	var out bytes.Buffer
+	out := newCapped()
 	args := []string{"ps", "--quiet", "--no-trunc",
 		"--filter", "name=^" + name + "$", "--filter", "status=running"}
-	if _, err := p.run(ctx, u, nil, args, nil, &out, nil); err != nil {
+	if _, err := p.run(ctx, u, nil, args, nil, out, nil); err != nil {
 		return false, err
 	}
-	return len(bytes.TrimSpace(out.Bytes())) > 0, nil
+	return len(bytes.TrimSpace(out.b.Bytes())) > 0, nil
 }
 
 // EndSurplus ends the process sets of this app that do not belong to the
@@ -624,9 +648,9 @@ func (p *Podman) EndSurplus(ctx context.Context, name string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	var out, said bytes.Buffer
+	out, said := newCapped(), newCapped()
 	if _, err := p.run(ctx, u, nil,
-		[]string{"inspect", "-f", "{{.State.Pid}}", name}, nil, &out, &said); err != nil {
+		[]string{"inspect", "-f", "{{.State.Pid}}", name}, nil, out, said); err != nil {
 		return 0, errors.Join(ErrSurplus, err, &Said{Text: trimSaid(said.String())})
 	}
 	pid, err := pidFromInspect(out.String())
