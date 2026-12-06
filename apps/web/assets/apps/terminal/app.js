@@ -365,10 +365,11 @@
         // default, and true colour is skipped; upgrade with a palette if a
         // program people use here needs it.
         if (ps[i + 1] === 5) {
+          // Past 15 the default and not the colour before: that one would be
+          // a colour the program never asked for.
           const c = ps[i + 2];
-          if (c >= 0 && c < 16) {
-            attr = n === 38 ? (attr & ~FG) | (c + 1) : (attr & ~BG) | ((c + 1) << BG_SHIFT);
-          }
+          const k = c >= 0 && c < 16 ? c + 1 : 0;
+          attr = n === 38 ? (attr & ~FG) | k : (attr & ~BG) | (k << BG_SHIFT);
           i += 2;
         } else if (ps[i + 1] === 2) {
           i += 4;
@@ -529,6 +530,11 @@
           const body = seq.slice(prefix.length).replace(/[ -/]+$/, "");
           const ps = body === "" ? [] : body.split(/[;:]/).map((p) => (p === "" ? 0 : Math.min(MAX_PARAM, Number(p))));
           if (/^[0-9;:]*$/.test(body) && ps.length <= MAX_PARAMS) csi(prefix, ps, ch);
+        } else if (code === 0x1b) {
+          // ESC cancels the sequence and starts the next one, as in the VT
+          // state machine: dropping it too would draw the rest of the next
+          // sequence as text.
+          state = ESC;
         } else if (seq.length >= MAX_SEQ || code < 0x20) {
           // A broken sequence is dropped and the screen goes on with what
           // follows.
@@ -866,10 +872,11 @@
   // a paste is text and never keys - an ESC in a copied page would otherwise
   // drive vi or a shell's line editor. There is no bracketed paste here
   // (CSI ? 2004 h is not followed), so no paste can break out of one either.
+  // The C1 set (U+0080 to U+009F) goes too: U+009B is a CSI of its own.
   const flush = () => {
     const text = input.value;
     input.value = "";
-    const clean = text.replace(/\r?\n/g, "\r").replace(/[\x00-\x08\x0a-\x0c\x0e-\x1f\x7f]/g, "");
+    const clean = text.replace(/\r?\n/g, "\r").replace(/[\x00-\x08\x0a-\x0c\x0e-\x1f\x7f-\x9f]/g, "");
     if (clean !== "") send(clean);
   };
   // A soft keyboard often sends no keydown for Backspace and Enter (keyCode

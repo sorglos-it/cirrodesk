@@ -599,12 +599,37 @@ test("the terminal answers where its cursor is", async ({ shell }) => {
 test("a paste is text, never keys", async ({ shell }) => {
   // A line copied from a web page can carry an ESC; sent as it is, it would
   // drive vi or the shell's line editor - and "ESC [ 2 0 1 ~" is the way out
-  // of a bracketed paste. Control characters leave a paste; Tab stays, and a
-  // line break is Enter.
+  // of a bracketed paste. Control characters leave a paste, the C1 set too
+  // (U+009B is a CSI by itself); Tab stays, and a line break is Enter.
   const t = await terminal(shell);
   await ready(t);
-  await t.input.fill("echo a\x1b[201~b\x03c\tq\nls");
-  await expect.poll(async () => (await keysOf(shell)).join("")).toBe("echo a[201~bc\tq\rls");
+  await t.input.fill("echo a\x1b[201~b\x03c\tq\u009b201~\u0085\u0080\u009fd\nls");
+  await expect.poll(async () => (await keysOf(shell)).join("")).toBe("echo a[201~bc\tq201~d\rls");
+});
+
+test("an ESC inside a sequence starts the next one", async ({ shell }) => {
+  // As in the VT state machine: the broken sequence is dropped, the ESC is
+  // kept. Dropped with it, "[32m" would stand on the screen as text.
+  await shell.evaluate(() => { window.__cdTest.terminalOutput = "\x1b[31\x1b[32mgrün\x1b[0m"; });
+  const t = await terminal(shell);
+  await ready(t);
+  await t.input.press("Enter");
+  await expect(t.out.locator("span.f2")).toHaveText("grün");
+  await expect(t.out).not.toContainText("[32m");
+});
+
+test("a colour past the sixteen is the default, not the one before", async ({ shell }) => {
+  // Only the first 16 of 256 colours are drawn (shortcut in app.js); a higher
+  // one must not leave the previous colour standing.
+  await shell.evaluate(() => {
+    window.__cdTest.terminalOutput = "\x1b[31;41mA\x1b[38;5;196;48;5;21mB\x1b[38;5;9mC\x1b[0m";
+  });
+  const t = await terminal(shell);
+  await ready(t);
+  await t.input.press("Enter");
+  await expect(t.out.locator("span.f9")).toHaveText("C");
+  await expect(t.out.locator("span.f1")).toHaveText("A");
+  await expect(t.out.locator("span.b1")).toHaveText("A");
 });
 
 test("the keys a soft keyboard lacks are there on a touch screen", async ({ shell }) => {
@@ -684,18 +709,15 @@ test("the screen survives whatever the service writes", async ({ shell }) => {
         + "\x1b[99999999T\x1b[99999999;99999999H\x1b[99999999;99999999r\x1b[99999999A\x1b[Hgeschafft"
         + "\x1b[1;".repeat(40)
       : Array.from({ length: Math.floor(rand() * 300) }, () => ALPHABET[Math.floor(rand() * ALPHABET.length)]).join("");
-    // Every tenth round the window changes size (review of #296, B1: a saved
-    // cursor outlived a smaller screen, and a fuzz that never resizes cannot
-    // find that). Two font sizes in turn, so every change is a new grid; the
-    // round goes on once the service was told.
-    if (round > 0 && round % 10 === 0) {
-      const before = (await framesOf(shell)).filter((f) => f.kind === "resize").length;
+    // Now and then the window changes size, at random and without waiting, so
+    // the new grid lands somewhere in the middle of what the service writes
+    // (review of #296, B1: a saved cursor outlived a smaller screen, and a
+    // fuzz that never resizes cannot find that).
+    if (round > 0 && rand() < 0.2) {
       await t.out.evaluate((out, px) => {
         out.style.fontSize = `${px}px`;
         window.dispatchEvent(new Event("resize"));
-      }, (round / 10) % 2 ? 22 : 10);
-      await expect.poll(async () => (await framesOf(shell)).filter((f) => f.kind === "resize").length)
-        .toBeGreaterThan(before);
+      }, 8 + Math.floor(rand() * 20));
     }
     await shell.evaluate((s) => { window.__cdTest.terminalOutput = s; }, text);
     const start = Date.now();
@@ -715,15 +737,19 @@ test("the screen survives whatever the service writes", async ({ shell }) => {
   await t.input.press("Enter");
   await expect(t.out).toContainText("noch da");
   expect(await t.out.evaluate(() => window.__errs)).toEqual([]);
-  const size = (await framesOf(shell)).filter((f) => f.kind === "resize").at(-1);
-  const shape = await t.out.evaluate((out, n) => ({
-    rows: out.children.length,
-    widths: [...new Set([...out.children].slice(-n).map((d) => d.textContent.length))],
-  }), size.rows);
   // Every row of the screen as wide as the service was told (the history
   // keeps the widths it had: no reflow), and the history within its bound of
-  // 1000 lines above the screen.
-  expect(shape.widths).toEqual([size.cols]);
+  // 1000 lines above the screen. Polled: the last resize settles 80 ms late.
+  let size;
+  let shape;
+  await expect.poll(async () => {
+    size = (await framesOf(shell)).filter((f) => f.kind === "resize").at(-1);
+    shape = await t.out.evaluate((out, n) => ({
+      rows: out.children.length,
+      widths: [...new Set([...out.children].slice(-n).map((d) => d.textContent.length))],
+    }), size.rows);
+    return JSON.stringify({ widths: shape.widths, expected: [size.cols] });
+  }).toMatch(/"widths":(\[\d+\]),"expected":\1}/);
   expect(shape.rows).toBeLessThanOrEqual(size.rows + 1000);
   expect(shape.rows).toBeGreaterThanOrEqual(size.rows);
   // And the service read every Enter: no frame the controller would refuse
