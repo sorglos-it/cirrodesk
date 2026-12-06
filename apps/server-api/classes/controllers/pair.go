@@ -59,7 +59,7 @@ func (srv *Server) NewPairCode(ctx context.Context) (tunnel.PairCode, int64, err
 // only a request that holds the secret spends it with OnceUse. Before, the
 // value was spent FIRST, so whoever knew the hash in the query could burn
 // every waiting pairing code with a wrong MAC. That order was chosen because
-// the other one let anyone who saw a code guess at the MAC for a day; the
+// the other one let anyone who saw a code guess at the MAC for as long as the code is good; the
 // count closes that instead: once.Limit wrong MACs lock the code (once.Miss).
 // OnceUse still decides alone which of two requests with the right secret
 // wins.

@@ -90,7 +90,7 @@ func (j *Join) NewJoinCode(ctx context.Context) (tunnel.JoinCode, int64, error) 
 // whoever knew the hash in the query could burn every waiting join code with a
 // wrong MAC. Guessing at the MAC instead gains nothing: it is keyed with a
 // secret of tunnel.SecretSize random bytes, and once.Limit wrong MACs lock the
-// code (once.Miss), so nobody guesses at one code for a day. OnceUse still
+// code (once.Miss), so nobody guesses at one code while it is good. OnceUse still
 // decides alone which of two requests with the right secret wins.
 //
 // Nothing here puts the new server anywhere near the trust list: the request

@@ -122,7 +122,7 @@ func TestPairNeedsTheHashOfASecret(t *testing.T) {
 // as Frage 23 decided it on 24.10.2026: whoever holds the hash of a code but
 // not its secret can no longer burn it with a wrong MAC. It replaces
 // TestPairSpendsTheSecretBeforeTheMAC, which held the old order on purpose;
-// what that order guarded against, guessing at the MAC for a day, is held by
+// what that order guarded against, guessing at the MAC while the code is good, is held by
 // TestThreeWrongMACsLockAPairingCode now.
 func TestPairChecksTheMACBeforeItSpendsTheSecret(t *testing.T) {
 	srv, _ := newServer(t)

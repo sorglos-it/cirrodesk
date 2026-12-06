@@ -33,6 +33,11 @@ func newCode(t *testing.T) (dbapi.Store, []byte) {
 }
 
 func TestTheThirdWrongMACLocksTheCode(t *testing.T) {
+	// 3 is a decision (Frage 23, measurement M3), not a free constant: the
+	// loop below follows Limit, so only this line notices a changed number.
+	if Limit != 3 {
+		t.Fatalf("Limit is %d, decided is 3", Limit)
+	}
 	db, hash := newCode(t)
 	for i := 1; i < Limit; i++ {
 		locked, err := Miss(ctx, db, dbapi.OncePair, dbapi.OncePairMiss, hash, now)
