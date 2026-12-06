@@ -146,7 +146,10 @@ Sie kommt als Vertragsänderung nach der Freigabe der Verträge und vor den Plä
   (`store.Release.Version`), die über allen Programmen steht, die es ausliefert, und nicht aus
   der Nummer eines von ihnen kommt (Frage 31 in `docs/thomas-entscheidet.md`). Die fünf
   Programmnummern daneben (Frage 31) sind noch nicht gebaut; bis dahin stempelt
-  `tools/build-release.sh` die Release-Nummer in jedes Programm.
+  `tools/build-release.sh` die Release-Nummer in jedes Programm. Die Release-Datei von `cd-api`
+  und `cd-controller` ist ein tar mit genau den Programmen aus `store.ReleaseFiles`; `cd-db`
+  fährt in dem von `cd-api` mit (S9). Gelesen wird sie nur über `store.WalkRelease`, von
+  `cd-store contents` wie vom Controller.
 - **Testdaten**: `shared/testdata/` ist die gemeinsame Wahrheit (Tabelle unten). Go-Tests
   schreiben sie mit dem Schalter `-update`, gezielt mit `-run` auf den Test, der die Datei erzeugt.
   `proof.json` enthält zufällige Schlüssel und entsteht nur bei einer Vertragsänderung neu. Das
@@ -277,6 +280,7 @@ Vorher prüft das Budget in einem Durchgang, der nichts aufbaut:
 | Katalog | `store.VerifyCatalog` | `sign.MaxPayload` | `apps` 10000, `apps/*/versions` 100, `apps/*/versions/*/needs` 2; insgesamt `apps/*/versions` 30000 (`store.MaxCatalogVersions`) |
 | Lizenz | `store.VerifyLicense` | `store.MaxLicense` (8 KiB) | keine |
 | Release | `store.VerifyRelease` | `sign.MaxPayload` | `files` 16 |
+| Archiv eines Programmteils (`cd-api-<arch>.tar`, `cd-controller-<arch>.tar`) | `store.WalkRelease` | `store.MaxProgram` (256 MiB) je Programm | genau die Namen aus `store.ReleaseFiles`: `cd-api`, `cd-store`, `cd-db` bzw. `cd-controller`, je einmal, gewöhnliche Dateien ohne `./`, Ordner, Links und Sparse-Dateien |
 | Manifest | `store.ParseManifest` | `store.MaxManifest` (64 KiB) | `actions` 64, `services` 16, `services/*/command` 32, `needs` 2 |
 | `web.json` | `config.LoadWeb` | `config.MaxConfig` (1 MiB) | `apis` 16 (Objekte mit `url` und `tls`), `rp/origins` 8 |
 | `api.json` | `config.LoadAPI` | `config.MaxConfig` | `db/nodes` 16 |
