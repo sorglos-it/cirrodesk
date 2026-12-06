@@ -186,6 +186,25 @@ func TestTheStoreOfALicenceIsTheOneOfTheRow(t *testing.T) {
 	}
 }
 
+// A licence over store.MaxLicense fits the channel (core.MaxLicenseIn is
+// twice that) and is refused by the envelope all the same, before the app is
+// looked up: for an app that does not run here the answer is E_VERIFY and not
+// E_NOTFOUND, and that is what tells a wider bound of ParseEnvelope apart.
+func TestALicenceOverMaxLicenseIsRefused(t *testing.T) {
+	w := newWorld(t)
+	big := mustJSON(t, sign.Envelope{Payload: bytes.Repeat([]byte{'x'}, store.MaxLicense+1),
+		KeyID: enc.B64.EncodeToString(make([]byte, sign.KeyIDSize)), Sig: make([]byte, 64)})
+	if len(big) > core.MaxLicenseIn {
+		t.Fatalf("the case is %d bytes, more than the channel takes: it measures the wrong bound", len(big))
+	}
+	for _, params := range []string{appParams, `{"app":"org.sorglos.other"}`} {
+		wantCode(t, w.closedLicence(t, params, big), wire.CodeVerify)
+	}
+	if _, _, err := w.st.License(context.Background(), testApp); err != dbapi.ErrNotFound {
+		t.Fatalf("an oversized licence was kept: %v", err)
+	}
+}
+
 // An app this controller does not run takes no licence, and keeps none.
 func TestALicenceForAnAppThatDoesNotRunHere(t *testing.T) {
 	w := newWorld(t)
