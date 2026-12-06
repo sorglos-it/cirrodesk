@@ -352,7 +352,7 @@ func (st *Stores) InstallKey(ctx context.Context) (core.InstallKey, error) {
 	return core.InstallKey{Installation: id, Key: enc.Bytes(key.PublicKey().Bytes())}, nil
 }
 
-// PushLicenses hands send the newest licence of every paid app, for the
+// PushLicenses hands send the newest licence of every active paid app, for the
 // controller the app runs on (cd.store/controller/license).
 //
 // Who calls it: server.Server.hello, on every tunnel that comes up -- so a

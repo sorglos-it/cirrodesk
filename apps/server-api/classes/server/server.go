@@ -908,5 +908,10 @@ func licenceAnswer(app string, out []byte, code wire.Code) error {
 	if r.App != app {
 		return errors.New("server: the controller answered for another app")
 	}
+	// After Keep the controller holds a licence, the one sent or an older
+	// one, and answers its state (license.Keep): "none" says it holds nothing.
+	if r.State == core.LicenseNone {
+		return errors.New("server: the controller kept no licence")
+	}
 	return nil
 }

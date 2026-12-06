@@ -419,6 +419,7 @@ func TestTheAnswerToALicenceIsRead(t *testing.T) {
 		"not a result":      {`{}`, ""},
 		"an unknown state":  {`{"app":"` + app + `","state":"paid"}`, ""},
 		"another app":       {`{"app":"org.sorglos.mail","state":"valid"}`, ""},
+		"no licence kept":   {`{"app":"` + app + `","state":"none"}`, ""},
 		"an unknown member": {`{"app":"` + app + `","state":"valid","x":1}`, ""},
 	} {
 		if err := licenceAnswer(app, []byte(c.out), c.code); err == nil {
