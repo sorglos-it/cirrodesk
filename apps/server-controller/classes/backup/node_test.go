@@ -187,3 +187,71 @@ func TestAFailedBackupLeavesNoRun(t *testing.T) {
 		}
 	}
 }
+
+// changing is the row store of an activation or an update that lands after
+// the first read of RestoreApp and before its locks.
+type changing struct {
+	apps
+	reads int
+	then  dbapi.App
+}
+
+func (c *changing) App(ctx context.Context, id string) (dbapi.App, error) {
+	a, err := c.apps.App(ctx, id)
+	if c.reads++; c.reads == 1 {
+		c.apps[id] = c.then
+	}
+	return a, err
+}
+
+func TestRestoreAppDecidesByTheRowUnderItsLocks(t *testing.T) {
+	ctx := context.Background()
+	s := newNode(t, "1.0.0")
+	run, err := s.n.Backup(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait(t, s.n)
+	rows := s.n.Apps.(apps)
+
+	// Taken back to an older version than the backup's while it waited.
+	s.n.Apps = &changing{apps: rows, then: dbapi.App{ID: app, Version: "0.9.0", Active: true}}
+	if err := s.n.RestoreApp(ctx, run, app); !errors.Is(err, ErrNewer) {
+		t.Fatalf("an older version by now: %v", err)
+	}
+	if len(s.stopped) != 0 {
+		t.Fatalf("stopped %v", s.stopped)
+	}
+
+	// Deactivated while it waited: restored, not started.
+	rows[app] = dbapi.App{ID: app, Version: "1.0.0", Active: true}
+	s.n.Apps = &changing{apps: rows, then: dbapi.App{ID: app, Version: "1.0.0"}}
+	if err := s.n.RestoreApp(ctx, run, app); err != nil {
+		t.Fatal(err)
+	}
+	if j := wait(t, s.n); j.State != core.JobOK {
+		t.Fatalf("%+v", j)
+	}
+	if len(s.started) != 0 {
+		t.Fatalf("a deactivated app was started: %v", s.started)
+	}
+
+	// Started while the app is still held: an update cannot come between.
+	rows[app] = dbapi.App{ID: app, Version: "1.0.0", Active: true}
+	s.n.Apps = rows
+	held := false
+	s.n.Start = func(_ context.Context, a dbapi.App) {
+		if release, ok := s.n.Locks.Try(a.ID); ok {
+			release()
+		} else {
+			held = true
+		}
+	}
+	if err := s.n.RestoreApp(ctx, run, app); err != nil {
+		t.Fatal(err)
+	}
+	wait(t, s.n)
+	if !held {
+		t.Fatal("the app was let go before it was started")
+	}
+}

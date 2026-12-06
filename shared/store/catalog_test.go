@@ -83,12 +83,18 @@ func testLicense() License {
 		Key: &WrappedKey{Ephemeral: bytes.Repeat([]byte{2}, 32), Nonce: bytes.Repeat([]byte{3}, 12), Sealed: bytes.Repeat([]byte{4}, 48)}}
 }
 
+// testPrograms are five program numbers, none of them the release number:
+// they come from the parts and not from the release (question 31).
+func testPrograms() Programs {
+	return Programs{Web: "0.2.1", API: "0.2.0", Store: "0.2.0", DB: "0.1.0", Controller: "1.0.0"}
+}
+
 func testRelease() Release {
 	sum := bytes.Repeat([]byte{0x05}, 32)
 	f := func(part, arch string) File {
 		return File{Part: part, Arch: arch, URL: "https://releases.cd.test/1.1.0/" + part + "-" + arch + ".tar", Size: 1000, SHA256: sum}
 	}
-	return Release{Seq: 3, Issued: issued, Version: "1.1.0", Notes: "Fehler behoben.", Files: []File{
+	return Release{Seq: 3, Issued: issued, Version: "1.1.0", Programs: testPrograms(), Notes: "Fehler behoben.", Files: []File{
 		f(ReleaseWeb, "all"), f(ReleaseAPI, "amd64"), f(ReleaseAPI, "arm64"), f(ReleaseController, "amd64"), f(ReleaseController, "arm64"),
 	}}
 }
@@ -325,6 +331,13 @@ func TestRelease(t *testing.T) {
 		"old part name api":        func(r *Release) { r.Files[1].Part = "api" },
 		"old part name controller": func(r *Release) { r.Files[3].Part = "controller" },
 		"component name db":        func(r *Release) { r.Files[1].Part = "cd-db" },
+		"no programs":              func(r *Release) { r.Programs = Programs{} },
+		"no cd-web":                func(r *Release) { r.Programs.Web = "" },
+		"no cd-api":                func(r *Release) { r.Programs.API = "" },
+		"no cd-store":              func(r *Release) { r.Programs.Store = "" },
+		"no cd-db":                 func(r *Release) { r.Programs.DB = "" },
+		"no cd-controller":         func(r *Release) { r.Programs.Controller = "" },
+		"program version":          func(r *Release) { r.Programs.Controller = "1.0" },
 	} {
 		r := testRelease()
 		mutate(&r)
@@ -741,6 +754,7 @@ func releaseRejects(t testing.TB) []releaseReject {
 		{Name: "signed for purpose catalog", Release: signJSON(t, releaseKey, sign.PurposeCatalog, testRelease()), want: sign.ErrBadSignature,
 			signer: signer{purpose: sign.PurposeCatalog}},
 		{Name: "old part name web", Release: signed(func(r *Release) { r.Files[0].Part = "web" }), want: ErrRelease},
+		{Name: "no number for cd-db", Release: signed(func(r *Release) { r.Programs.DB = "" }), want: ErrRelease},
 		// A second file, not the same one twice.
 		{Name: "two files for cd-api amd64", Release: signed(func(r *Release) {
 			twin := r.Files[1]
@@ -892,7 +906,7 @@ func TestReleaseScriptVector(t *testing.T) {
 	}
 	keyPEM := pem.EncodeToMemory(&pem.Block{Type: "PUBLIC KEY", Bytes: der})
 	sum := sha256.Sum256(releaseFile)
-	env := signJSON(t, releaseKey, sign.PurposeRelease, Release{Seq: 3, Issued: issued, Version: "1.1.0",
+	env := signJSON(t, releaseKey, sign.PurposeRelease, Release{Seq: 3, Issued: issued, Version: "1.1.0", Programs: testPrograms(),
 		Files: []File{{Part: ReleaseWeb, Arch: "all", URL: "cd-web-all.tar", Size: int64(len(releaseFile)), SHA256: sum[:]}}})
 	release, err := json.Marshal(env)
 	if err != nil {
@@ -962,7 +976,7 @@ func TestReleaseScript(t *testing.T) {
 	apiARM := File{Part: ReleaseAPI, Arch: "arm64", URL: "https://example.org/1.1.0/cd-api-arm64.tar", Size: 1, SHA256: checksum([]byte("x"))}
 	webAt := func(url string) File { f := web; f.URL = url; return f }
 	payload := func(files ...File) []byte {
-		b, err := json.Marshal(Release{Seq: 3, Issued: issued, Version: "1.1.0", Files: files})
+		b, err := json.Marshal(Release{Seq: 3, Issued: issued, Version: "1.1.0", Programs: testPrograms(), Files: files})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -1186,6 +1200,66 @@ func FuzzValidDownloadURL(f *testing.F) {
 		}
 		if p, err := url.Parse(u); err == nil && (p.Scheme != "https" || p.Host != authority || p.User != nil || p.Fragment != "") {
 			t.Fatalf("accepted %q: net/url reads scheme %q, host %q, user %v, fragment %q", u, p.Scheme, p.Host, p.User, p.Fragment)
+		}
+	})
+}
+
+// TestReleaseProgramsAreStrict holds the reason Programs has fields and not a
+// map: a sixth name, a name in another spelling or a number that is not text is
+// refused by the strict reader, and a release without the object is refused by
+// Validate (question 31).
+func TestReleaseProgramsAreStrict(t *testing.T) {
+	good, err := json.Marshal(testRelease())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := parseRelease(good); err != nil {
+		t.Fatalf("the valid release: %v", err)
+	}
+	programs := `"programs":{"cd-web":"0.2.1","cd-api":"0.2.0","cd-store":"0.2.0","cd-db":"0.1.0","cd-controller":"1.0.0"}`
+	if !bytes.Contains(good, []byte(programs)) {
+		t.Fatalf("the release does not carry %s: %s", programs, good)
+	}
+	for name, change := range map[string]string{
+		"a sixth program":    `"programs":{"cd-web":"0.2.1","cd-api":"0.2.0","cd-store":"0.2.0","cd-db":"0.1.0","cd-controller":"1.0.0","cd-uhr":"1.0.1"}`,
+		"another spelling":   `"programs":{"cd-web":"0.2.1","CD-API":"0.2.0","cd-store":"0.2.0","cd-db":"0.1.0","cd-controller":"1.0.0"}`,
+		"a name twice":       `"programs":{"cd-web":"0.2.1","cd-web":"0.2.1","cd-api":"0.2.0","cd-store":"0.2.0","cd-db":"0.1.0","cd-controller":"1.0.0"}`,
+		"a number, not text": `"programs":{"cd-web":1,"cd-api":"0.2.0","cd-store":"0.2.0","cd-db":"0.1.0","cd-controller":"1.0.0"}`,
+		"a list, not object": `"programs":["0.2.1","0.2.0","0.2.0","0.1.0","1.0.0"]`,
+		"a missing program":  `"programs":{"cd-web":"0.2.1","cd-api":"0.2.0","cd-store":"0.2.0","cd-db":"0.1.0"}`,
+		"no programs at all": `"programs":{}`,
+	} {
+		b := bytes.Replace(good, []byte(programs), []byte(change), 1)
+		if _, err := parseRelease(b); err != ErrRelease {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+	without := bytes.Replace(good, []byte(programs+","), nil, 1)
+	if _, err := parseRelease(without); err != ErrRelease {
+		t.Errorf("a release without programs: %v", err)
+	}
+}
+
+// FuzzParseRelease feeds a release payload. An accepted one must survive
+// Validate again and name five program numbers.
+func FuzzParseRelease(f *testing.F) {
+	good, err := json.Marshal(testRelease())
+	if err != nil {
+		f.Fatal(err)
+	}
+	f.Add(good)
+	f.Add([]byte(`{}`))
+	f.Add([]byte(`{"seq":1,"issued":1,"version":"1.0.0","programs":{},"files":[]}`))
+	f.Fuzz(func(t *testing.T, b []byte) {
+		r, err := parseRelease(b)
+		if err != nil {
+			return
+		}
+		if err := r.Validate(); err != nil {
+			t.Fatalf("accepted %q, then Validate: %v", b, err)
+		}
+		if !r.Programs.Valid() {
+			t.Fatalf("accepted %q without five program numbers", b)
 		}
 	})
 }

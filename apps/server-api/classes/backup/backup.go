@@ -36,6 +36,8 @@ var (
 	// ErrDBThere: a database of another content is in place. It is never
 	// overwritten: it may be a living API's.
 	ErrDBThere = errors.New("backup: a database of another content is already in place")
+	// ErrJournal: a journal of SQLite lies where the database is put back.
+	ErrJournal = errors.New("backup: a journal of another database lies beside it; move it away first")
 )
 
 // Node is the backup of this API.
@@ -207,15 +209,51 @@ func (n *Node) Restore(run string, out io.Writer) error {
 	case !errors.Is(err, fs.ErrNotExist):
 		return err
 	}
-	tmp := n.DBFile + ".zurueck"
-	if err := os.WriteFile(tmp, b.Bytes(), 0o600); err != nil {
-		return err
+	// SQLite would apply a journal left of another database to the one put
+	// back. It is refused, not removed: it may hold the last writes of that one.
+	for _, j := range []string{n.DBFile + "-wal", n.DBFile + "-shm"} {
+		if _, err := os.Lstat(j); !errors.Is(err, fs.ErrNotExist) {
+			return fmt.Errorf("%w: %s", ErrJournal, j)
+		}
 	}
-	if err := os.Rename(tmp, n.DBFile); err != nil {
-		os.Remove(tmp)
+	if err := put(n.DBFile, b.Bytes()); err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "Datenbank nach %s zurückgelegt. Die API kann starten.\n", n.DBFile)
+	return nil
+}
+
+// put writes b to file through a temporary file, on the disk before it gets
+// the name and the name on the disk before it returns: a crash leaves the old
+// state or the whole new file.
+func put(file string, b []byte) error {
+	tmp := file + ".zurueck"
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, file)
+	}
+	if err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	d, err := os.Open(filepath.Dir(file))
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	if err := d.Sync(); err != nil && !errors.Is(err, os.ErrInvalid) && !errors.Is(err, fs.ErrPermission) {
+		return err // Windows cannot sync a folder; it is no target
+	}
 	return nil
 }
 

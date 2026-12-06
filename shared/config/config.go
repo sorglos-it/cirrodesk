@@ -302,6 +302,7 @@ var (
 	apiBudget        = enc.Budget{Size: MaxConfig, Items: map[string]int{"db/nodes": maxList}}
 	controllerBudget = enc.Budget{Size: MaxConfig, Items: map[string]int{"apis": maxList, "roles": maxRoles, "migrate/nodes": maxList}}
 	anchorBudget     = enc.Budget{Size: MaxConfig}
+	migrateBudget    = enc.Budget{Size: MaxConfig, Items: map[string]int{"nodes": maxList}}
 )
 
 // decode decodes b into v within budget, wrapping any failure as ErrConfig.
@@ -353,6 +354,37 @@ func LoadAPI(path string) (*API, error) {
 		return nil, err
 	}
 	return parseAPI(b)
+}
+
+// ParseMigrate reads what "cd-api migrate" gets on its standard input: one DB
+// object in exactly the form it has under "migrate" in controller.json, and
+// nothing else (P7 (a), decided 24.10.2026). It is its own reader and not
+// LoadAPI because the program that migrates needs the schema account and
+// nothing of the tunnel, the keys or the listen address -- a db node has none
+// of those, and on MariaDB the account of api.json may not even CREATE.
+// (*API).Validate stays exactly as strict as it is for every server that
+// serves.
+func ParseMigrate(b []byte) (*DB, error) {
+	var d DB
+	if err := decode(migrateBudget, b, &d); err != nil {
+		return nil, err
+	}
+	if err := d.Validate(); err != nil {
+		return nil, err
+	}
+	return &d, nil
+}
+
+// MarshalMigrate writes d with its secrets in the form ParseMigrate takes. It
+// exists for one caller: the controller that hands its Migrate to cd-api
+// migrate on that program's standard input. What it returns is a secret: it
+// goes into a pipe and nowhere else -- not into argv, the environment, a file
+// or a log.
+func MarshalMigrate(d *DB) ([]byte, error) {
+	if d == nil || d.Validate() != nil {
+		return nil, ErrConfig
+	}
+	return marshalFile(d)
 }
 
 // parseController decodes controller.json's payload, fills in the defaults

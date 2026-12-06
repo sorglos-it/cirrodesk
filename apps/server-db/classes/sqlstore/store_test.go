@@ -362,13 +362,13 @@ func TestAppRoundTrip(t *testing.T) {
 	s := open(t)
 	a := dbapi.App{ID: "org.sorglos.terminal", Version: "1.0.0", Store: "global", Node: "ctl-1", Active: true,
 		Manifest: []byte(`{"id":"org.sorglos.terminal"}`), SHA256: bytes.Repeat([]byte{1}, 32),
-		Grants: []string{"network"}, KeptData: 42, Updated: 1790000000}
+		Image: "cd/terminal:1.0.0", Grants: []string{"network"}, KeptData: 42, Updated: 1790000000}
 	if err := s.AppPut(ctx, a); err != nil {
 		t.Fatal(err)
 	}
 	got, err := s.AppGet(ctx, a.ID)
 	if err != nil || got.Version != a.Version || got.Store != a.Store || got.Node != a.Node ||
-		!got.Active || got.KeptData != 42 || !bytes.Equal(got.SHA256, a.SHA256) ||
+		!got.Active || got.KeptData != 42 || !bytes.Equal(got.SHA256, a.SHA256) || got.Image != a.Image ||
 		len(got.Grants) != 1 || got.Grants[0] != "network" {
 		t.Fatalf("get: %+v, %v", got, err)
 	}
@@ -401,7 +401,7 @@ func TestAppListReadsTheSameRow(t *testing.T) {
 	apps := []dbapi.App{
 		{ID: "org.sorglos.terminal", Version: "1.0.0", Store: "global", Node: "ctl-1", Active: true,
 			Manifest: []byte(`{"id":"org.sorglos.terminal"}`), SHA256: bytes.Repeat([]byte{1}, 32),
-			Grants: []string{"network", "root"}, KeptData: 42, Updated: 1790000000},
+			Image: "cd/terminal:1.0.0", Grants: []string{"network", "root"}, KeptData: 42, Updated: 1790000000},
 		{ID: "org.sorglos.calculator", Version: "2.0.0", Store: "global", Node: "ctl-2"},
 	}
 	for _, a := range apps {
@@ -425,7 +425,7 @@ func TestAppListReadsTheSameRow(t *testing.T) {
 		if got.Version != a.Version || got.Store != a.Store || got.Node != a.Node || got.Active != a.Active ||
 			!bytes.Equal(got.Manifest, a.Manifest) || !bytes.Equal(got.SHA256, a.SHA256) ||
 			strings.Join(got.Grants, ",") != strings.Join(a.Grants, ",") ||
-			got.KeptData != a.KeptData || got.Updated != a.Updated {
+			got.KeptData != a.KeptData || got.Updated != a.Updated || got.Image != a.Image {
 			t.Errorf("%s: list %+v, get %+v", a.ID, a, got)
 		}
 	}
@@ -530,6 +530,30 @@ func TestARowNobodyOfOursWrote(t *testing.T) {
 	}
 	if list, err := s.AppList(ctx); err == nil {
 		t.Errorf("AppList took the same row: %+v", list)
+	}
+}
+
+// TestARowFromBefore0002HasNoImage: a row written before migration 0002 has
+// NULL in image, and that reads as "" - an app whose image nobody wrote down -
+// not as an error that would make every app of an older installation
+// unreadable.
+func TestARowFromBefore0002HasNoImage(t *testing.T) {
+	s, db := openDB(t)
+	if _, err := db.ExecContext(ctx, "INSERT INTO cd_app (id, version, store, node, active, manifest, "+
+		"sha256, grants, kept_data, updated) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+		[]byte("org.sorglos.terminal"), []byte("1.0.0"), []byte("global"), []byte("ctl-1"), int64(1), []byte("{}"),
+		[]byte(""), []byte(""), int64(0), int64(0)); err != nil {
+		t.Fatal(err)
+	}
+	var null int
+	if err := db.QueryRowContext(ctx, "SELECT COUNT(*) FROM cd_app WHERE image IS NULL").Scan(&null); err != nil || null != 1 {
+		t.Fatalf("the planted row is not NULL in image: %d, %v", null, err)
+	}
+	if a, err := s.AppGet(ctx, "org.sorglos.terminal"); err != nil || a.Image != "" || a.Version != "1.0.0" {
+		t.Errorf("AppGet: %+v, %v", a, err)
+	}
+	if l, err := s.AppList(ctx); err != nil || len(l) != 1 || l[0].Image != "" {
+		t.Errorf("AppList: %+v, %v", l, err)
 	}
 }
 

@@ -109,6 +109,7 @@ func TestWalkReleaseRefusesEveryOtherForm(t *testing.T) {
 		"a folder entry":                 {ReleaseAPI, append([]relEntry{{name: "bin/", typ: tar.TypeDir}}, apiThree...)},
 		"a symlink":                      {ReleaseAPI, []relEntry{apiThree[0], apiThree[1], {name: "cd-db", typ: tar.TypeSymlink}}},
 		"a hard link":                    {ReleaseAPI, []relEntry{apiThree[0], apiThree[1], {name: "cd-db", typ: tar.TypeLink}}},
+		"an empty program":               {ReleaseAPI, []relEntry{{name: "cd-api"}, apiThree[1], apiThree[2]}},
 		"a program over MaxProgram":      {ReleaseAPI, []relEntry{apiThree[0], {name: "cd-store", size: MaxProgram + 1}}},
 		"the api archive as control":     {ReleaseController, apiThree},
 		"cd-web is no program part":      {ReleaseWeb, apiThree},

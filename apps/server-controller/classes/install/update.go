@@ -203,18 +203,13 @@ func (m *Manager) Update(ctx context.Context, in AppUpdate) error {
 	// version, so the user of the app and its encrypted data directory are
 	// never taken away by a failure of this call.
 	//
-	// WHAT THIS COSTS, MEASURED AND REPORTED, NOT FIXED: the image of the new
-	// version is loaded into the store of the app's own user, and that store
-	// lies INSIDE the data directory - runtime.DataDirOf(app) is the home of
-	// that user (runtime.EnsureUser, --home-dir), and rootless podman is
-	// started with HOME set to it (runtime.Podman.run). So every update adds a
-	// set of image layers under config.AppDataDir/<app>, and
-	// runtime.DataSize(app) counts them as the data of the user. The image of
-	// the version before is NOT removed either, for the reason activate.go
-	// names at the same place: nothing writes down the reference an image has
-	// (dbapi.App has no field for it), so there is no name to hand
-	// Engine.RemoveImage. Both would be fixed by one field in shared/dbapi,
-	// which is frozen - BLOCKED, not built.
+	// The image of the version before goes once the new one stands, also when
+	// the new version has no services (setUp, dropOld; dbapi.App.Image). What
+	// stays: the store of the app's own user lies INSIDE its data directory -
+	// runtime.DataDirOf(app) is the home of that user (runtime.EnsureUser,
+	// --home-dir), and rootless podman runs with HOME set to it
+	// (runtime.Podman.run) - so runtime.DataSize(app) counts the layers of the
+	// image in use as data of the app. That is a point of its own.
 	return m.setUp(ctx, set, mf, old, true, nil, nil)
 }
 

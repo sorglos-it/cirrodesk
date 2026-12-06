@@ -60,6 +60,10 @@ export const ACT_JOIN_CODE = "join-code";
 export const ACT_PENDING = "pending";
 export const ACT_PENDING_API = "pending-api";
 export const ACT_NODES = "nodes";
+// PART_DB is the kind of a database node in cd.users/nodes (core.PartDB);
+// the other two kinds are the node kinds of the trust list.
+export const PART_DB = "db";
+const NODE_KINDS = new Set([trust.NODE_CONTROLLER, trust.NODE_API, PART_DB]);
 export const ACT_LOG = "log";
 
 export const ACT_SOURCES = "sources";
@@ -78,6 +82,7 @@ export const ACT_UNINSTALL = "uninstall";
 export const ACT_DELETE_DATA = "delete-data";
 export const ACT_STAGE = "stage";
 export const ACT_INSTALL = "install";
+export const ACT_MIGRATE = "migrate";
 
 // MAX_NOTICE limits the body of a "notify" control message, and
 // MAX_TRANSFER_HEADER the JSON header of a file the API sends a controller
@@ -153,6 +158,7 @@ export const ACTIONS = Object.freeze([
   [APP_STORE, SERVICE_CONTROLLER, ACT_DELETE_DATA, true, true, true, FLOW_CALL, 0],
   [APP_STORE, SERVICE_CONTROLLER, ACT_STAGE, true, false, false, FLOW_TRANSFER, MAX_TRANSFER_IN],
   [APP_STORE, SERVICE_CONTROLLER, ACT_INSTALL, true, true, true, FLOW_CALL, 0],
+  [APP_STORE, SERVICE_CONTROLLER, ACT_MIGRATE, true, true, true, FLOW_CALL, 0],
   [APP_STORE, SERVICE_CONTROLLER, ACT_LICENSE, true, false, true, FLOW_IN, MAX_LICENSE_IN],
 ].map(([app, service, name, admin, root, changes, flow, maxIn]) =>
   Object.freeze({ app, service, name, admin, root, changes, flow, maxIn })));
@@ -369,6 +375,7 @@ const PARAMS_OF = {
   "cd.store/controller/delete-data": KIND_APP,
   "cd.store/controller/stage": KIND_STAGE,
   "cd.store/controller/install": KIND_INSTALL,
+  "cd.store/controller/migrate": KIND_INSTALL,
   "cd.store/controller/license": KIND_APP,
 };
 
@@ -516,7 +523,9 @@ const roleRightsShape = S({ role: str, rights: A(str) });
 const pairCodeShape = S({ code: str, expires: int });
 const pendingShape = S({ name: str, key: bytes, since: int });
 const pendingAPIShape = S({ node: str, noise: bytes, sign: bytes, tls: bytes, url: str, since: int });
-const nodeInfoShape = S({ node: str, online: bool, roles: A(str), version: str, arch: str });
+const nodeInfoShape = S({
+  node: str, kind: str, online: bool, since: int, roles: A(str), version: str, arch: str,
+});
 const logEntryShape = S({
   id: str, time: int, user: str, kind: str, app: str, action: str, node: str, result: str, detail: str,
 });
@@ -635,6 +644,7 @@ const RESULTS = {
   "cd.store/delete-data": { shape: noneShape, items: {}, check: () => true },
   "cd.store/stage": { shape: noneShape, items: {}, check: () => true },
   "cd.store/install": { shape: noneShape, items: {}, check: () => true },
+  "cd.store/migrate": { shape: noneShape, items: {}, check: () => true },
 };
 
 // RESULT_SHAPES is the form of every action's result, taken out of the one
@@ -768,6 +778,10 @@ const checkPendingAPI = (v) => pendingAPIFault(v) === "";
 // (docs/vertraege-v1.2.md, point 71).
 function nodeInfoFault(v) {
   if (!validName(v.node)) return "node";
+  if (!NODE_KINDS.has(v.kind)) return "kind";
+  // since is set only while a part is missing, and a part that is online
+  // is not missing: both at once is an answer nobody can show.
+  if (v.since < 0 || (v.online && v.since !== 0)) return "since";
   if (v.roles.length > MAX_NODE_ROLES || !noDuplicate(v.roles)
     || !v.roles.every((r) => NODE_ROLES.has(r))) return "roles";
   return "";
@@ -786,6 +800,10 @@ const checkNodeInfo = (v) => nodeInfoFault(v) === "";
 // caller holds it yet.
 function softenNodes(v) {
   for (const n of v) {
+    // An API one update behind this shell sends no kind (A8a): its rows
+    // are all controllers, the only kind it ever listed. A missing since
+    // reads as 0 already, which is "not missing".
+    if (n.kind === "") n.kind = trust.NODE_CONTROLLER;
     if (!optVersion(n.version)) n.version = "";
     if (n.arch !== "" && !ARCHS.has(n.arch)) n.arch = "";
   }

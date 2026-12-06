@@ -21,10 +21,9 @@
 //
 //   - It does not run the migrations of an UPDATE. A controller with the role
 //     db starts those as a program ("cd-api migrate",
-//     docs/vertraege-v1.2.md point 28), and that subcommand is task 24 of the
-//     API plan and does not exist yet (apps/server-api/main.go knows -version
-//     and -config). There is no migrate.go here, and that is the decision: a
-//     scaffold would look like a promise.
+//     docs/vertraege-v1.2.md point 28) when the API sends
+//     cd.store/controller/migrate - update/migrate.go, reached through the
+//     updater below, and not from this loop.
 //
 //     What openState DOES do is bring the schema of this controller's own
 //     SQLite up to date, because sqlite.Open does that at every open. The two
@@ -1040,6 +1039,12 @@ func (u updater) deps(list *trust.List) update.Deps {
 		// goes through the activation (install.Manager) on this controller.
 		// A CirroDesk part needs none of it, and update.wired does not ask for it.
 		Apps: nil,
+		// The schema account, nil on every server without the role db; it
+		// reaches cd-api migrate on that program's standard input only
+		// (update/migrate.go).
+		Migrate:    u.cfg.Migrate,
+		Node:       u.node(),
+		RunMigrate: update.RunMigrate,
 	}
 }
 
@@ -1055,6 +1060,13 @@ func (u updater) Stage(ctx context.Context, list *trust.List, d access.Decision,
 func (u updater) Install(ctx context.Context, list *trust.List,
 	d access.Decision) ([]byte, error) {
 	return update.New(u.deps(list)).Install(ctx, d)
+}
+
+// Migrate plays the migrations of the cd-api lying ready in, on the trust list
+// of its channel.
+func (u updater) Migrate(ctx context.Context, list *trust.List,
+	d access.Decision) ([]byte, error) {
+	return update.New(u.deps(list)).Migrate(ctx, d)
 }
 
 // System updates the system packages of this server with apt.

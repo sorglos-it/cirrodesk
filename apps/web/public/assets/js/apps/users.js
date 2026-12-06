@@ -1512,9 +1512,16 @@ class Users {
     });
   }
 
+  // The parts of the installation as the API sees them (A8a). A part that is
+  // missing - the API says so with since, after two minute rounds away - is
+  // named above the table as well, so an admin sees it without reading the
+  // rows; a short restart is no row's since and no warning.
   async fillNodes(box) {
-    const tbl = table([t("users.col.server"), t("users.col.online"), t("users.col.tasks"), t("users.col.version"), t("users.col.arch")]);
-    box.append(tbl.el);
+    const tbl = table([t("users.col.server"), t("users.col.kind"), t("users.col.online"),
+      t("users.col.since"), t("users.col.tasks"), t("users.col.version"), t("users.col.arch")]);
+    const warn = el("div", "missing");
+    warn.setAttribute("role", "status");
+    box.append(warn, tbl.el);
     let list;
     try {
       list = await this.call(core.ACT_NODES);
@@ -1524,10 +1531,17 @@ class Users {
     }
     if (this.dead) return;
     for (const n of list) {
+      const kind = t("users.kind." + n.kind);
+      if (n.since > 0) {
+        warn.append(el("p", "status warn",
+          t("users.missing", { kind, name: n.node, when: when(n.since) })));
+      }
       const r = row();
       r.append(
         cell("nm", n.node),
+        cell("kind", kind),
         cell("online", n.online ? t("users.yes") : t("users.no")),
+        cell("since", n.since > 0 ? when(n.since) : ""),
         cell("roles", n.roles.join(", ")),
         cell("version", n.version),
         cell("arch", n.arch),

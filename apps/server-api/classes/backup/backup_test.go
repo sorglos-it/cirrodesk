@@ -105,3 +105,30 @@ func TestATamperedBackupIsNotRestored(t *testing.T) {
 		t.Fatalf("a database was written: %v", err)
 	}
 }
+
+// A journal of SQLite left beside the missing database would be applied to
+// the one put back: it is refused and left where it is.
+func TestAJournalBesideIsRefused(t *testing.T) {
+	for _, j := range []string{"-wal", "-shm"} {
+		n := newNode(t)
+		run, _, err := n.Run(context.Background())
+		if err != nil {
+			t.Fatal(err)
+		}
+		os.Remove(n.DBFile)
+		os.WriteFile(n.DBFile+j, []byte("fremd"), 0o600)
+		if err := n.Restore(run, io.Discard); !errors.Is(err, ErrJournal) {
+			t.Fatalf("%s: %v", j, err)
+		}
+		if _, err := os.Stat(n.DBFile); !os.IsNotExist(err) {
+			t.Fatalf("%s: a database was written: %v", j, err)
+		}
+		if b, _ := os.ReadFile(n.DBFile + j); string(b) != "fremd" {
+			t.Fatalf("%s: the journal was touched: %q", j, b)
+		}
+		os.Remove(n.DBFile + j)
+		if err := n.Restore(run, io.Discard); err != nil {
+			t.Fatalf("%s: without it: %v", j, err)
+		}
+	}
+}

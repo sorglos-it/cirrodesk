@@ -11,6 +11,7 @@ import * as core from "../contracts/core.js";
 import { Win, minSize } from "./window.js";
 import { storeApp } from "../apps/store.js";
 import { usersApp } from "../apps/users.js";
+import { totpApp } from "./totp.js";
 import { UICache, openAppUI } from "./appframe.js";
 import { iconName, fillGlyph } from "./icon.js";
 import { APPS, Changed, RIGHTS } from "./changed.js";
@@ -38,6 +39,11 @@ import {
 // fenced frame, because the frame exists to keep an app AWAY from exactly
 // those. They are surfaces of the shell, like the taskbar, and they are built
 // like one - which is also why the contract refuses them a user interface.
+// The window of the second factor carries this in place of an app id. It is
+// no valid app id (wire.ValidAppID wants a dot-separated name), so it can
+// never stand for an app of the list.
+const TOTP_WINDOW = "#totp";
+
 const BUILTIN = {
   __proto__: null,
   "cd.store": storeApp,
@@ -481,10 +487,18 @@ class Desktop {
       this.closeAll();
       this.toggleMenu(false);
     });
+    // The person's own second factor stands beside the way out: it is about
+    // this account and every user has it, admin or not.
+    const factor = button(null, t("totp.title"), null);
+    factor.id = "smtotp";
+    factor.addEventListener("click", () => {
+      this.openTOTP();
+      this.toggleMenu(false);
+    });
     const out = button(null, t("logout.button"), null);
     out.id = "smlogout";
     out.addEventListener("click", () => { this.signOut(); });
-    foot.append(tile, closeAll, out);
+    foot.append(tile, closeAll, factor, out);
     return foot;
   }
 
@@ -992,6 +1006,25 @@ class Desktop {
         notice: (level, txt) => this.notice(level, txt, a.id),
       });
     }
+    return win;
+  }
+
+  // openTOTP opens the window of the person's second factor (shell/totp.js).
+  // It is no app of the list - no app id, no right, no store - so it is
+  // opened here and not by openApp, one window at a time all the same.
+  openTOTP() {
+    for (const w of this.windows.values()) {
+      if (w.appID === TOTP_WINDOW) {
+        if (w.min) w.restore();
+        else w.focus();
+        return w;
+      }
+    }
+    const win = new Win(this, { id: "w" + ++this.uid, title: t("totp.title"), icon: "einstellungen",
+      width: 460, height: 520 });
+    win.appID = TOTP_WINDOW;
+    win.open();
+    win.onClose = totpApp(win, this.appCtx(win));
     return win;
   }
 

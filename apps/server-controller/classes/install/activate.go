@@ -428,20 +428,11 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 		}
 		_ = m.d.Engine.Remove(ctx, u.Name)
 		_ = m.d.Sys.DropRun(u.Name)
-		// The image of the version before stays where it is, and that is
-		// named rather than fixed: the reference an image has in the store of
-		// the app is read out of the tar of the package it came with
-		// (runtime.ImageTag), and this activation has no such tar - the new
-		// package carries none. Nothing of this installation writes that
-		// reference down either (dbapi.App has no field for it), so there is
-		// no name to hand Engine.RemoveImage. Removing "whatever is in there"
-		// is not on offer: the engine takes a reference, and reading a list
-		// out of its output is exactly what this package does not do
-		// (runtime.Engine.LoadImage). So the image of such an app is left
-		// behind, it costs the disk of its own user, and whoever uninstalls
-		// the app takes it with the user. A reference in the row would fix it
-		// and is a change to shared/dbapi - reported, not built.
-		if err := m.putRow(ctx, p, mf, old); err != nil {
+		// The image of the version before goes once this row stands (dropOld):
+		// the new package carries no tar to read a reference out of, so the
+		// one the old row wrote down (dbapi.App.Image) is the only name there
+		// is for it. This row has none.
+		if err := m.putRow(ctx, p, mf, old, ""); err != nil {
 			return m.why(p.app, stepRow, err)
 		}
 		if err := m.keepLicence(ctx, p.app, env, lic); err != nil {
@@ -451,6 +442,7 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 			return m.why(p.app, stepSeq, err)
 		}
 		ok = true
+		m.dropOld(ctx, p.app, u.Name, old, "")
 		return nil
 	}
 	if _, err := m.d.Sys.EnsureRun(ctx, u); err != nil {
@@ -530,7 +522,7 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 		return m.why(p.app, stepContainer, err)
 	}
 
-	if err := m.putRow(ctx, p, mf, old); err != nil {
+	if err := m.putRow(ctx, p, mf, old, ref); err != nil {
 		return m.why(p.app, stepRow, err)
 	}
 	if err := m.keepLicence(ctx, p.app, env, lic); err != nil {
@@ -540,7 +532,26 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 		return m.why(p.app, stepSeq, err)
 	}
 	ok = true
+	m.dropOld(ctx, p.app, u.Name, old, ref)
 	return nil
+}
+
+// dropOld takes the image of the version before out of the store of the app,
+// once the activation stands whole: before that a failure would take the new
+// one back (the undos) and the old one has to be there for it. Nothing to do
+// for a row from before P5 (no image written down) or for the same image.
+//
+// A failure here does not fail the activation - the app runs, its row names
+// the new image - but it is not swallowed either: the old image stays in the
+// data directory of the app and takes its room, and the journal says which.
+func (m *Manager) dropOld(ctx context.Context, app, user string, old dbapi.App, image string) {
+	if old.Image == "" || old.Image == image {
+		return
+	}
+	if err := m.d.Engine.RemoveImage(ctx, user, old.Image); err != nil {
+		m.log().Warn("the image of the version before could not be removed and stays in the store of the app",
+			"app", app, "image", old.Image, "reason", reasonFor(err))
+	}
 }
 
 // keepSeq raises the floor of the store this package came out of, so the next
@@ -569,14 +580,14 @@ func (m *Manager) keepSeq(ctx context.Context, p appSetup) error {
 // store signed are not here any more. This is a re-encoding of exactly what
 // was checked, which store.ParseManifest reads back; the checksum of the
 // package file (p.SHA256) is what binds the row to the delivered bytes.
-func (m *Manager) putRow(ctx context.Context, p appSetup, mf *store.Manifest, old dbapi.App) error {
+func (m *Manager) putRow(ctx context.Context, p appSetup, mf *store.Manifest, old dbapi.App, image string) error {
 	raw, err := json.Marshal(mf)
 	if err != nil {
 		return err
 	}
 	return m.d.State.PutApp(ctx, dbapi.App{
 		ID: p.app, Version: p.version, Store: p.store, Node: m.d.Node, Active: true,
-		Manifest: raw, SHA256: p.sha256, Grants: slices.Clone(p.grants),
+		Manifest: raw, SHA256: p.sha256, Image: image, Grants: slices.Clone(p.grants),
 		// What the app kept from before stays its own number; this activation
 		// did not change it.
 		KeptData: old.KeptData, Updated: m.d.Now(),

@@ -2,26 +2,32 @@
 //
 // Three ways to start it, and no more:
 //
-//	cd-api                  run the API
-//	cd-api -join <code>     join an installation and fetch its shared keys
-//	cd-api migrate          bring the database schema up to this release
-//	cd-api backup <file>    write a copy of the database to <file>
-//	cd-api anchor           root only: set the trust anchor outside the
-//	                        database to the newest version in the database
+//	cd-api                     run the API
+//	cd-api join                join an installation and fetch its shared keys;
+//	                           the join code comes over the standard input
+//	cd-api migrate -node <id>  bring the database schema up to this release
+//	cd-api backup <file>       write a copy of the database to <file>
+//	cd-api anchor              root only: set the trust anchor outside the
+//	                           database to the newest version in the database
 //
 // migrate is a subcommand of this program and not a library the controller
 // calls: one runner over one schema (Verträge V1.2, Punkt 28). The controller
-// starts it like any other program.
+// starts it like any other program. It reads no api.json: the schema account
+// comes on its standard input (config.ParseMigrate, P7 (a)).
 package main
 
 import (
+	"bufio"
+	"bytes"
 	"context"
 	"errors"
 	"flag"
 	"fmt"
+	"io"
 	"log/slog"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
@@ -44,6 +50,7 @@ import (
 	// start -- which is exactly what it did until this line existed.
 	_ "github.com/sorglos-it/cirrodesk/apps/server-db/classes/register"
 	"github.com/sorglos-it/cirrodesk/shared/tunnel"
+	"github.com/sorglos-it/cirrodesk/shared/wire"
 )
 
 // Version is set when building: -ldflags "-X main.Version=1.0.0".
@@ -53,15 +60,43 @@ func main() { os.Exit(run(os.Args[1:])) }
 
 // run is main with the exit code as a value, so a test can drive it.
 func run(args []string) int {
+	// Before anything else reads the call: the flag that once took the join
+	// code is answered on its own, and its value is never looked at -- it may
+	// be the code.
+	if joinFlag(args) {
+		fmt.Fprintln(os.Stderr, msgJoinFlag)
+		return 2
+	}
 	args, cmd, arg, ok := subcommand(args)
 	if !ok {
 		return 2
 	}
 	fs := flag.NewFlagSet("cd-api", flag.ContinueOnError)
+	// The flag package names a bad value in its message ("invalid boolean
+	// value ... for -version"), and a join code pasted into the wrong place
+	// would be that value. Its own lines go nowhere; ours name no word.
+	fs.SetOutput(io.Discard)
 	version := fs.Bool("version", false, "print the version and exit")
 	path := fs.String("config", config.APIFile, "configuration file")
-	joinCode := fs.String("join", "", "join an installation with a join code and fetch its shared keys")
+	node := fs.String("node", "", "migrate: node ID of the server that migrates, for the migration lock")
 	if err := fs.Parse(args); err != nil {
+		fmt.Fprintln(os.Stderr, msgUsage)
+		return 2
+	}
+	set := map[string]bool{}
+	fs.Visit(func(f *flag.Flag) { set[f.Name] = true })
+	// -node belongs to migrate and -config to everything else. Either one in
+	// the wrong place is refused rather than ignored: "cd-api migrate -config
+	// /etc/cd/api.json" would otherwise wait on a terminal for input the admin
+	// never meant to give, and "-node" on a normal start would look like it
+	// set something.
+	switch {
+	case cmd == "migrate" && (set["config"] || !set["node"]):
+		fmt.Fprintln(os.Stderr, "cd-api: migrate liest keine Konfigurationsdatei. Aufruf: "+
+			"cd-api migrate -node <Knoten-ID>, der Zugang zur Datenbank kommt über die Standardeingabe.")
+		return 2
+	case cmd != "migrate" && set["node"]:
+		fmt.Fprintln(os.Stderr, "cd-api: -node gehört nur zu migrate")
 		return 2
 	}
 	if *version {
@@ -76,7 +111,7 @@ func run(args []string) int {
 	defer stop()
 	switch {
 	case cmd == "migrate":
-		return migrate(ctx, *path)
+		return migrate(ctx, *node, os.Stdin)
 	case cmd == "backup":
 		return backupRun(ctx, *path, arg)
 	case cmd == "sicherung":
@@ -85,8 +120,8 @@ func run(args []string) int {
 		return restoreRun(*path, arg)
 	case cmd == "anchor":
 		return anchorRun(ctx, *path)
-	case *joinCode != "":
-		return joinRun(ctx, *path, *joinCode)
+	case cmd == "join":
+		return joinRun(ctx, *path, os.Stdin)
 	}
 	return serve(ctx, *path)
 }
@@ -108,7 +143,7 @@ func subcommand(args []string) (rest []string, cmd, arg string, ok bool) {
 			rest = append(rest, a)
 			// A flag that takes a value may carry it as the next argument,
 			// and that value must not be read as a subcommand.
-			if (a == "-config" || a == "--config" || a == "-join" || a == "--join") && i+1 < len(args) {
+			if (a == "-config" || a == "--config" || a == "-node" || a == "--node") && i+1 < len(args) {
 				i++
 				rest = append(rest, args[i])
 			}
@@ -121,17 +156,21 @@ func subcommand(args []string) (rest []string, cmd, arg string, ok bool) {
 		// none, and a second word for either is refused rather than dropped:
 		// "cd-api backup /mnt/a /mnt/b" would otherwise write one of the
 		// two and say nothing about the other.
+		//
+		// Neither refusal names the word it refuses: a join code pasted onto
+		// the command line ("cd-api join cd-join:...") is that word, and it
+		// would go to the journal of the ulh run.
 		switch {
 		case cmd == "":
-			if a != "migrate" && a != "backup" && a != "sicherung" && a != "restore" && a != "anchor" {
-				fmt.Fprintf(os.Stderr, "cd-api: unbekannter Befehl %q\n", a)
+			if a != "migrate" && a != "backup" && a != "anchor" && a != "join" && a != "sicherung" && a != "restore" {
+				fmt.Fprintln(os.Stderr, "cd-api: unbekannter Befehl. "+msgUsage)
 				return nil, "", "", false
 			}
 			cmd = a
 		case (cmd == "backup" || cmd == "restore") && arg == "":
 			arg = a
 		default:
-			fmt.Fprintf(os.Stderr, "cd-api: zu viele Angaben hinter %q: %q\n", cmd, a)
+			fmt.Fprintf(os.Stderr, "cd-api: zu viele Angaben hinter %s. %s\n", cmd, msgUsage)
 			return nil, "", "", false
 		}
 	}
@@ -224,12 +263,32 @@ func serve(ctx context.Context, path string) int {
 }
 
 // migrate brings the schema up to date and prints what it did.
-func migrate(ctx context.Context, path string) int {
-	cfg, ok := load(path)
-	if !ok {
+//
+// The database account comes on in, in the form of "migrate" in
+// controller.json, and never from a file of its own (P7 (a), decided
+// 24.10.2026). Two reasons, both measured: a db node has no api.json, and on
+// MariaDB the account in an api.json may not CREATE (docs/proxmox-sechs.md,
+// Error 1142). The schema account therefore travels only through a pipe:
+// the controller writes it there out of its own controller.json, ulh out of
+// what the admin typed at the first install. Nothing of it is written to a
+// log -- a failure names the category, not the input.
+func migrate(ctx context.Context, node string, in io.Reader) int {
+	if !wire.ValidName(node) {
+		slog.Error("migrate braucht mit -node die Knoten-ID dieses Servers")
+		return 2
+	}
+	b, err := io.ReadAll(io.LimitReader(in, config.MaxConfig+1))
+	if err != nil {
+		slog.Error("der Zugang zur Datenbank lässt sich nicht von der Standardeingabe lesen")
 		return 1
 	}
-	if err := dbopen.Migrate(ctx, cfg.DB, dbopen.OwnerOf(cfg.Node), os.Stdout); err != nil {
+	cfg, err := config.ParseMigrate(b)
+	clear(b)
+	if err != nil {
+		slog.Error("auf der Standardeingabe steht kein gültiger Zugang zur Datenbank; erwartet wird der Eintrag migrate aus controller.json")
+		return 1
+	}
+	if err := dbopen.Migrate(ctx, *cfg, dbopen.OwnerOf(node), os.Stdout); err != nil {
 		if errors.Is(err, dbopen.ErrNoMigrator) {
 			slog.Error("dieses Programm wurde ohne die Datenbank-Migrationen gebaut")
 			return 1
@@ -240,15 +299,25 @@ func migrate(ctx context.Context, path string) int {
 	return 0
 }
 
-// joinRun is cd-api -join: it asks a running API of the installation to take
+// joinRun is cd-api join: it asks a running API of the installation to take
 // this server in and waits for an admin to sign it into the trust list.
 //
 // api.json is already there when this runs -- the ulh script writes it first,
 // with keys of its own -- but the shared keys in it are not yet the
 // installation's. That is what this fetches, and the script writes them in.
-func joinRun(ctx context.Context, path, code string) int {
+//
+// The join code comes over in, never as an argument: argv is in
+// /proc/<pid>/cmdline for every user of the machine, for as long as the join
+// waits for an admin, and the code is good for an hour. The configuration is
+// read first, so a call that cannot run asks for nothing.
+func joinRun(ctx context.Context, path string, in io.Reader) int {
 	cfg, ok := load(path)
 	if !ok {
+		return 1
+	}
+	code, err := readJoinCode(in)
+	if err != nil {
+		slog.Error(msgJoinBadCode, "node", cfg.Node)
 		return 1
 	}
 	host, err := apitls.Host(cfg.URL)
@@ -284,6 +353,45 @@ func joinRun(ctx context.Context, path, code string) int {
 	return 0
 }
 
+// readJoinCode reads the one line that is the join code: at most
+// tunnel.MaxPairCode bytes, ended by one "\n" or "\r\n" or by the end of the
+// input. A longer line, or none, is no code, and the error says nothing of what
+// came in. What was read is cleared again; the string handed on is the one
+// copy that stays, and join.Run needs it as a string.
+func readJoinCode(in io.Reader) (string, error) {
+	// Two bytes over the bound for the line end. bufio and not ReadAll: at a
+	// terminal the line arrives with Enter, and ReadAll would wait for an
+	// end of input the admin does not know to type.
+	r := bufio.NewReaderSize(io.LimitReader(in, tunnel.MaxPairCode+2), tunnel.MaxPairCode+2)
+	line, err := r.ReadSlice('\n')
+	defer clear(line)
+	if err != nil && !errors.Is(err, io.EOF) {
+		return "", tunnel.ErrJoinCode
+	}
+	code := bytes.TrimSuffix(bytes.TrimSuffix(line, []byte("\n")), []byte("\r"))
+	if len(code) == 0 || len(code) > tunnel.MaxPairCode {
+		return "", tunnel.ErrJoinCode
+	}
+	return string(code), nil
+}
+
+// joinFlag reports whether the call still carries -join, the flag that once
+// took the join code. It reads the names of the words, never their values.
+func joinFlag(args []string) bool {
+	for _, a := range args {
+		if a == "--" {
+			return false
+		}
+		if len(a) < 2 || a[0] != '-' {
+			continue // subcommand looks for flags behind words too
+		}
+		if name, _, _ := strings.Cut(strings.TrimPrefix(a[1:], "-"), "="); name == "join" {
+			return true
+		}
+	}
+	return false
+}
+
 // What a failed join says, one line per CATEGORY of join.Run, and each of
 // them says what to do next. None names a value: not the address of the
 // issuing API, not the path of a key file, not the code and no answer of a
@@ -298,6 +406,8 @@ func joinRun(ctx context.Context, path, code string) int {
 // written with the path of that key file. join.Run keeps both to itself now;
 // these lines are what is left to say.
 const (
+	msgJoinFlag      = "Der Beitrittscode wird nicht mehr in der Kommandozeile übergeben. Bitte cd-api join aufrufen und den Code über die Standardeingabe geben, zum Beispiel aus ulh."
+	msgUsage         = "Aufruf: cd-api [-config <Datei>] [join | backup <Datei> | anchor | sicherung | restore <Lauf>], cd-api migrate -node <Knoten-ID> oder cd-api -version."
 	msgJoinFailed    = "Der Beitritt ist gescheitert. Bitte einen neuen Beitrittscode in CirroDesk erzeugen und es noch einmal versuchen."
 	msgJoinNothing   = "Der Beitritt wurde nicht abgeschickt: dieser Server passt mit seinen eigenen Angaben nicht zu einem Beitritt. Bitte die Einrichtung dieses Servers mit ulh wiederholen. Der Beitrittscode ist noch gültig."
 	msgJoinBadCode   = "Kein gültiger Beitrittscode. Bitte den Code aus CirroDesk vollständig einfügen und es noch einmal versuchen."

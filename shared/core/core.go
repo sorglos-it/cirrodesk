@@ -68,6 +68,12 @@ const (
 	ActDeleteData = "delete-data"
 	ActStage      = "stage"
 	ActInstall    = "install"
+	// ActMigrate plays the migrations of a staged cd-api in: the controller
+	// with the role db runs "cd-api migrate" out of the file lying ready, with
+	// its own config.Controller.Migrate on the program's standard input. Its
+	// params are InstallParams with the target trust.AutoAPI, and it is held
+	// to the same walls as the install it comes before (P7 (a)).
+	ActMigrate = "migrate"
 )
 
 // What the opener of a FlowIn channel may send (Action.MaxIn).
@@ -171,6 +177,7 @@ var actions = []Action{
 	{AppStore, ServiceController, ActDeleteData, true, true, true, FlowCall, newParams[AppParams](), 0},
 	{AppStore, ServiceController, ActStage, true, false, false, FlowTransfer, newParams[StageParams](), maxTransferIn},
 	{AppStore, ServiceController, ActInstall, true, true, true, FlowCall, newParams[InstallParams](), 0},
+	{AppStore, ServiceController, ActMigrate, true, true, true, FlowCall, newParams[InstallParams](), 0},
 	{AppStore, ServiceController, ActLicense, true, false, true, FlowIn, newParams[AppParams](), MaxLicenseIn},
 }
 
@@ -190,7 +197,7 @@ func Lookup(app, service, name string) (Action, bool) {
 // ShellOpens reports whether the shell may open a channel for a: every
 // action of service api, with a signed task only where task.Check asks for
 // one, and the root tasks of service controller (activate, deactivate,
-// uninstall, delete-data, install), always with a signed task. The API alone
+// uninstall, delete-data, install, migrate), always with a signed task. The API alone
 // opens stage, license and cd.users/controller/trust, without a user
 // (WithoutUser), and refuses a shell's OPEN for them with E_FORBIDDEN. On a
 // transfer action the shell opened (activate) it sends EOF at once; the API
@@ -201,15 +208,16 @@ func ShellOpens(a Action) bool { return a.Service == ServiceAPI || a.Root }
 // WithoutUser reports whether the API may open a channel for action a without
 // a user (tunnel.Open without client certificate): cd.users/controller/trust
 // (the versions carry their own signatures), cd.store/controller/stage
-// (nothing is installed), cd.store/controller/install (see Unattended) and
-// cd.store/controller/license (the license carries the store's signature,
+// (nothing is installed), cd.store/controller/install (see Unattended),
+// cd.store/controller/migrate (the same standing approval as the install of
+// cd-api it comes before) and cd.store/controller/license (the license carries the store's signature,
 // which the controller checks with store.VerifyLicenseFor).
 func WithoutUser(a Action) bool {
 	if a.Service != ServiceController {
 		return false
 	}
 	return (a.App == AppUsers && a.Name == ActTrust) ||
-		(a.App == AppStore && (a.Name == ActStage || a.Name == ActInstall || a.Name == ActLicense))
+		(a.App == AppStore && (a.Name == ActStage || a.Name == ActInstall || a.Name == ActMigrate || a.Name == ActLicense))
 }
 
 // Unattended reports whether an install without a user may run: a standing

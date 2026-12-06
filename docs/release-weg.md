@@ -383,6 +383,25 @@ diesem Dokument, welche von beiden `-ldflags` bekommt.
 vom Hausstandard festzuhalten) oder ob `store.ValidVersion` vier Stellen lernen soll (dann ist
 es eine `shared/`-Änderung und gehört in V1.3).
 
+**Entschieden (Frage 31, 06.12.2026):** Ein Release trägt eine eigene Release-Nummer
+(`store.Release.Version`) und daneben `programs`, die fünf Programmnummern aus den `VERSION`
+der Teile (`cd-web`, `cd-api`, `cd-store`, `cd-db`, `cd-controller`). `tools/pack-release.sh`
+schreibt sie in die Nutzlast, `cd-store release -programs` in das ganze Release;
+`tools/build-release.sh` nennt die Zeile dazu. Gestempelt und verglichen wird weiter die
+Release-Nummer, Stufe 2 (unveränderte Teile überspringen) ist offen. `store.ValidVersion` nimmt
+seit dem 17.10.2026 auch vier Stellen.
+
+**Ein alter Release-Ordner:** Liegt im Ausgabeordner ein `release.json` ohne `programs` (ngc
+0.2.x), bricht `cd-store release` mit `ErrReleaseSeq` ab, bei jeder Seq: `lastReleaseSeq` liest es über
+`store.VerifyRelease`, und das lehnt ein Release ohne `programs` ab. Die Meldung („the release
+needs a higher sequence number than the last one, or the release.json already in the directory
+cannot be read: signed with another key, or written before cd (make the first cd release in a
+fresh directory)“) nennt beide Ursachen und den Ausweg; bis zum 06.12.2026 kam hier das `ErrSeq` des
+Katalogs und sprach vom Katalog. Das
+erste cd-Release entsteht deshalb in einem frischen Ordner, und seine Seq beginnt neu. Das ist
+zulässig, weil jede Anlage mit dem ersten cd-Release neu aufgesetzt wird und keine sich eine
+höhere Seq gemerkt hat. Gemessen in `TestReleaseRefusesAnOldReleaseBesideIt` (`apps/cli`).
+
 ---
 
 ## 9. Was diese Sitzung gebaut hat

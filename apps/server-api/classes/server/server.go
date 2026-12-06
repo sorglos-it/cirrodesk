@@ -162,9 +162,10 @@ type Server struct {
 	// under s.round; see Server.minute.
 	trustSaid string
 
-	// missing remembers which controllers had no tunnel in the last rounds
-	// (missing.go). Written and read only by the minute round, under s.round.
-	missing absence
+	// missing remembers which nodes of the trust list were away in the last
+	// rounds (missing.go). Written by the minute round, read by
+	// cd.users/nodes through coreapp.Deps.Parts.
+	missing *absence
 }
 
 // Build makes everything the API needs and fails if anything is missing.
@@ -247,7 +248,8 @@ func Build(ctx context.Context, cfg *config.API, version string) (*Server, error
 		slog.Info("this API has no folder for its backups, cd.backup/api is not served",
 			"dir", backup.Dir, "err", err)
 	}
-	d := coreapp.New(coreapp.Deps{S: s, Log: lg, Login: lh, Tunnels: tunnels,
+	parts := &absence{}
+	d := coreapp.New(coreapp.Deps{S: s, Log: lg, Login: lh, Tunnels: tunnels, Parts: parts,
 		Controllers: ctl, Sessions: sessions, Join: jn, Relay: coreRelay{rl},
 		Store: st, Updates: up, Backup: bk})
 	bs := &browser.Server{S: s, Login: lh, Open: d, Sessions: sessions}
@@ -292,7 +294,8 @@ func Build(ctx context.Context, cfg *config.API, version string) (*Server, error
 	}
 	controllers.Version = version
 	srv := &Server{Cfg: cfg, State: s, Cert: cert, login: lh, setup: sh, st: st, up: up,
-		core: d, relay: rl, ctl: ctl, tunnels: tunnels, sessions: sessions, spool: SpoolDir}
+		core: d, relay: rl, ctl: ctl, tunnels: tunnels, sessions: sessions, spool: SpoolDir,
+		missing: parts}
 	// A controller that connects gets the newest trust list and the newest
 	// licence of every paid app it runs, right away.
 	ctl.OnHello = srv.hello
@@ -663,10 +666,18 @@ func (s *Server) minute(ctx context.Context) {
 	// the spent deadline it gives up at once, and with a version cached it
 	// answers without a store call either way.
 	if v, err := s.State.Trust(fresh); err == nil && v.List != nil {
-		s.missing.check(v.List.Nodes, func(id string) bool {
-			_, ok := s.tunnels.Get(id)
-			return ok
-		})
+		// A round of its own for the heartbeats: the refresh's deadline may
+		// be spent, and then no API would ever see this one beat.
+		beat, cancel := dbwait.Round(ctx)
+		defer cancel()
+		// time.Now and not State.Now: the heartbeat's three minutes are
+		// timed on the monotonic clock this carries.
+		at := time.Now()
+		s.missing.check(v.List.Nodes, s.Cfg.Node, at.Unix(), s.missing.beats(beat, s.State.DB,
+			v.List.Nodes, s.Cfg.Node, at, func(id string) bool {
+				_, ok := s.tunnels.Get(id)
+				return ok
+			}))
 	}
 	guard.Report()
 	httpapi.Report()
