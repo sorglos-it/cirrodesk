@@ -26,8 +26,8 @@ import { test, expect, signIn, expectDesktop, skipWithoutLogin } from "../fixtur
 // an ending that is NOT an error, which is what lets the cut-off case fail for
 // its own reason; the window closing on an open channel; the keyboard; the names
 // a screen reader reads. The four at the FOOT of the file came later and are
-// about the format of the channel; they have their own heading there. Eleven in
-// all, counted against `--list`.
+// about the format of the channel; they have their own heading there, and so
+// do the cases about raw keys and the screen (question 27) below them.
 test.beforeEach(async ({ shell }) => {
   await skipWithoutLogin(shell);
   await signIn(shell);
@@ -50,9 +50,10 @@ async function terminal(shell) {
   return { win, frame, out: frame.locator(".out"), input: frame.getByRole("textbox", { name: "Eingabe" }) };
 }
 
-// ready waits for the channel to be open. The field is disabled until it is -
-// a command typed into a terminal that has no channel is a command the person
-// thinks they sent - so this is the app's own answer to "are you connected".
+// ready waits for the channel to be open. The field that takes the keys is
+// disabled until it is - a command typed into a terminal that has no channel
+// is a command the person thinks they sent - so this is the app's own answer
+// to "are you connected".
 async function ready(t) {
   await expect(t.input).toBeEnabled();
 }
@@ -76,7 +77,8 @@ test("the terminal shows the output of the service", async ({ shell }) => {
   // from the app writing it as well - and that is what would put a password
   // there that the pty kept quiet.
   expect(await t.out.evaluate((e) => (e.textContent.match(/cp -r/g) ?? []).length)).toBe(1);
-  // And the field is empty again, ready for the next one.
+  // And the field that took the keys holds none of them: they went to the
+  // shell the moment they were typed.
   await expect(t.input).toHaveValue("");
 });
 
@@ -88,10 +90,12 @@ test("output from the service is never HTML", async ({ shell }) => {
   await expect(t.out).toContainText("<img src=x onerror=alert(1)>");
   expect(await t.out.locator("img").count()).toBe(0);
   // Nowhere on the page, not only in the output: a service's bytes must not
-  // have become an element anywhere. The output holds lines, and a line holds
-  // text and nothing else.
+  // have become an element anywhere. The output holds rows, a row holds text
+  // and the spans the app makes for colours and the cursor - each with a
+  // class out of its own list and no other attribute.
   expect(await t.out.evaluate((e) => [...e.querySelectorAll("*")]
-    .filter((n) => n.tagName !== "DIV").length)).toBe(0);
+    .filter((n) => !["DIV", "SPAN"].includes(n.tagName)
+      || [...n.attributes].some((a) => a.name !== "class")).length)).toBe(0);
   // The two scripts of the page are the shell's own, written in as data:
   // addresses; what an "<img ...>" out of an answer could have become is not
   // there at all.
@@ -201,8 +205,9 @@ test("the same sentence twice is said once", async ({ shell }) => {
 
 test("a stream that ends with ok is not an error", async ({ shell }) => {
   // The other half of the case above, and the one that makes it able to fail:
-  // the app must not cry "cut" at every ending. Strg+D is the ending the app
-  // asks for itself, and the stand-in answers it with "ok".
+  // the app must not cry "cut" at every ending. Strg+D on an empty line goes
+  // to the shell as the byte 4, the shell ends, and the stand-in answers that
+  // with "ok", as the service does when its shell has exited.
   const t = await terminal(shell);
   await ready(t);
   await t.input.fill("cp -r");
@@ -251,7 +256,7 @@ test("the terminal can be worked with the keyboard alone", async ({ shell }) => 
 test("every control of the terminal has a name a screen reader can read", async ({ shell }) => {
   const t = await terminal(shell);
   await ready(t);
-  const nameless = await t.frame.locator("button, input").evaluateAll((cs) => cs
+  const nameless = await t.frame.locator("button, input, textarea").evaluateAll((cs) => cs
     .filter((c) => !(c.getAttribute("aria-label") || c.textContent || "").trim())
     .map((c) => c.className || c.tagName));
   expect(nameless).toEqual([]);
@@ -318,18 +323,19 @@ test("the first thing the terminal sends is the window size, byte for byte", asy
   expect(frames[0]).toEqual({ kind: "resize", len: 4, cols, rows });
 });
 
-test("a typed line goes out as one keys frame, byte for byte", async ({ shell }) => {
+test("typed text and the Enter key go out as keys frames, byte for byte", async ({ shell }) => {
   const t = await terminal(shell);
   await ready(t);
   await t.input.fill("ls");
   await t.input.press("Enter");
   await expect(t.out).toContainText("command not found");
   const keys = (await rawOf(shell)).filter((f) => f[0] === TermKeys);
-  // 1, length 3, then "ls\n". Written out as the numbers they are, so the
-  // header and the payload are both nailed down by one comparison: a length
-  // byte pair that counted characters, or counted the header in, is a
-  // different array.
-  expect(keys).toEqual([[TermKeys, 0, 3, 0x6c, 0x73, 0x0a]]);
+  // 1, length 2, "ls" - and then 1, length 1, the carriage return an xterm
+  // sends for Enter (the pty makes it a line break). Written out as the
+  // numbers they are, so the header and the payload are both nailed down by
+  // one comparison: a length that counted characters, or counted the header
+  // in, is a different array.
+  expect(keys).toEqual([[TermKeys, 0, 2, 0x6c, 0x73], [TermKeys, 0, 1, 0x0d]]);
   noBadFrame(await framesOf(shell));
 });
 
@@ -339,21 +345,22 @@ test("a line longer than one frame is split, and every frame keeps the bound", a
   const long = "x".repeat(20000);
   await t.input.fill(long);
   await t.input.press("Enter");
-  // 20001 bytes with the line break: one full frame and the rest. BOTH numbers
-  // stand here - a case that only held the upper bound would stay green for a
-  // sender that cut every frame to one byte.
-  await expect.poll(async () => (await framesOf(shell)).filter((f) => f.kind === "keys").length).toBe(2);
+  // 20000 bytes of a paste: one full frame and the rest, then Enter on its
+  // own. BOTH numbers stand here - a case that only held the upper bound would
+  // stay green for a sender that cut every frame to one byte.
+  await expect.poll(async () => (await framesOf(shell)).filter((f) => f.kind === "keys").length).toBe(3);
   const frames = await framesOf(shell);
   noBadFrame(frames);
   const keys = frames.filter((f) => f.kind === "keys");
-  expect(keys.map((f) => f.len)).toEqual([MAX_KEYS, 20001 - MAX_KEYS]);
+  expect(keys.map((f) => f.len)).toEqual([MAX_KEYS, 20000 - MAX_KEYS, 1]);
   // And an empty frame is not a frame: ParseFrame refuses n == 0 for keys, so a
   // sender that padded or flushed an empty rest would kill the channel.
   expect(keys.filter((f) => f.len === 0)).toEqual([]);
   // Nothing was lost or doubled at the seam between the two frames: the
   // stand-in echoes what it was given, the way a pty does, so the whole line
   // stands back on the screen in ONE unbroken run of 20000 - which is what a
-  // cut at the wrong byte would break. (It stands there twice over: the echo,
+  // cut at the wrong byte would break. The run wraps over full rows, and full
+  // rows follow each other without a gap in the text of the output. (It stands there twice over: the echo,
   // and once more inside the "command not found" line. That is the stand-in's
   // doing, so the run is what is held here, not a count.)
   await expect.poll(() => t.out.evaluate((e, n) => e.textContent.includes("x".repeat(n)), 20000)).toBe(true);
@@ -384,4 +391,116 @@ test("a window wider than the service allows is reported as the limit", async ({
   // that only looked at the columns.
   expect(last.rows).toBeLessThan(MAX_DIM);
   expect(last.rows).toBeGreaterThanOrEqual(1);
+});
+
+// ---------------------------------------------------------------------------
+// RAW KEYS AND THE SCREEN (question 27, decided 24.10.2026: raw keys instead
+// of a line field). What decided it is the first case: a password a program
+// asks for with the echo off stands on no screen.
+
+// keysOf is the text of every keys frame the stand-in read, in order.
+const keysOf = async (shell) => (await framesOf(shell)).filter((f) => f.kind === "keys").map((f) => f.text);
+
+test("a password the shell does not echo stands nowhere on the page", async ({ shell }) => {
+  // The pty with its echo off, as sudo and passwd switch it, and an answer
+  // that does not repeat the line.
+  await shell.evaluate(() => {
+    window.__cdTest.terminalEcho = false;
+    window.__cdTest.terminalOutput = "Passwort angenommen.\n";
+  });
+  const t = await terminal(shell);
+  await ready(t);
+  await shell.keyboard.type("geheim");
+  await shell.keyboard.press("Enter");
+  await expect(t.out).toContainText("Passwort angenommen.");
+  // It went out - key by key, as typed ...
+  expect((await keysOf(shell)).join("")).toBe("geheim\r");
+  // ... and stands nowhere: not in the output, not in the field that took
+  // the keys, not anywhere in the app's document. Under the line field it
+  // stood in that field until Enter.
+  await expect(t.out).not.toContainText("geheim");
+  await expect(t.input).toHaveValue("");
+  expect(await t.frame.locator("body").evaluate((b) => b.innerText.includes("geheim"))).toBe(false);
+});
+
+test("keys that are no character go out as an xterm sends them", async ({ shell }) => {
+  const t = await terminal(shell);
+  await ready(t);
+  for (const k of ["ArrowUp", "ArrowLeft", "Home", "Delete", "PageDown", "F5", "Tab", "Shift+Tab",
+    "Escape", "Backspace", "Control+c", "Control+l"]) {
+    await t.input.press(k);
+  }
+  await expect.poll(async () => (await keysOf(shell)).length).toBe(12);
+  expect(await keysOf(shell)).toEqual([
+    "\x1b[A", "\x1b[D", "\x1b[H", "\x1b[3~", "\x1b[6~", "\x1b[15~", "\t", "\x1b[Z",
+    "\x1b", "\x7f", "\x03", "\x0c",
+  ]);
+  // Tab and Esc are the shell's now: the keyboard stays with the terminal.
+  await expect(t.input).toBeFocused();
+});
+
+test("a program that asks for application cursor keys gets them", async ({ shell }) => {
+  // vi and less switch the cursor keys to ESC O; the app follows what the
+  // program asked for, not a fixed table.
+  await shell.evaluate(() => { window.__cdTest.terminalOutput = "\x1b[?1h"; });
+  const t = await terminal(shell);
+  await ready(t);
+  await t.input.press("Enter");
+  await t.input.press("ArrowUp");
+  await expect.poll(async () => (await keysOf(shell)).at(-1)).toBe("\x1bOA");
+});
+
+test("the screen draws what the shell sends, not what it was sent", async ({ shell }) => {
+  // A carriage return goes back to the start of the row and overwrites; a
+  // backspace goes back one; a colour is a class; an erase takes the rest of
+  // the row away. A screen that appended text would show all of it.
+  await shell.evaluate(() => {
+    window.__cdTest.terminalOutput = "abcdef\r12\nxyz\b\bQ\n\x1b[31mrot\x1b[0m weg\x1b[3D\x1b[K\n";
+  });
+  const t = await terminal(shell);
+  await ready(t);
+  await t.input.press("Enter");
+  await expect(t.out).toContainText("12cdef");
+  await expect(t.out).not.toContainText("abcdef");
+  await expect(t.out).toContainText("xQz");
+  await expect(t.out.locator("span.f1")).toHaveText("rot");
+  await expect(t.out).not.toContainText("weg");
+});
+
+test("a full-screen program leaves the screen as it found it", async ({ shell }) => {
+  // vi switches to the alternate screen and back. What it drew there must not
+  // stay on the screen or in the history above it.
+  await shell.evaluate(() => {
+    window.__cdTest.terminalOutput = "\x1b[?1049h\x1b[2J\x1b[HVI-INHALT\x1b[?1049l";
+  });
+  const t = await terminal(shell);
+  await ready(t);
+  await t.input.fill("vorher");
+  await t.input.press("Enter");
+  await expect(t.out).toContainText("vorher");
+  await expect.poll(async () => (await keysOf(shell)).length).toBe(2);
+  await expect(t.out).not.toContainText("VI-INHALT");
+});
+
+test("the terminal answers where its cursor is", async ({ shell }) => {
+  // Some programs ask (ESC [ 6 n) and wait for the answer; an xterm gives it
+  // as row;column, counted from one.
+  await shell.evaluate(() => { window.__cdTest.terminalOutput = "\x1b[3;7H\x1b[6n"; });
+  const t = await terminal(shell);
+  await ready(t);
+  await t.input.press("Enter");
+  await expect.poll(async () => (await keysOf(shell)).at(-1)).toBe("\x1b[3;7R");
+});
+
+test.describe("in English", () => {
+  // S12: the sentences of this app exist in all five languages, and the app
+  // takes the one the shell chose (cd.lang). The fixture's browser is German;
+  // this one offers English.
+  test.use({ locale: "en-US" });
+
+  test("the terminal speaks the shell's language", async ({ shell }) => {
+    const t = await terminal(shell);
+    await expect(t.frame.locator(".hint")).toHaveText(/^Every key goes straight to the terminal/);
+    await expect(t.frame.getByRole("textbox", { name: "Input" })).toBeEnabled();
+  });
 });
