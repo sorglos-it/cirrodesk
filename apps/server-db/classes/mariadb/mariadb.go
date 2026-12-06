@@ -4,15 +4,19 @@
 package mariadb
 
 import (
+	"context"
 	"database/sql"
 	"database/sql/driver"
 	"errors"
 	"fmt"
+	"log/slog"
 	"net"
 	"time"
 
 	"github.com/go-sql-driver/mysql"
 
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/dbopen"
+	"github.com/sorglos-it/cirrodesk/apps/server-db/classes/migrate"
 	"github.com/sorglos-it/cirrodesk/apps/server-db/classes/sqlstore"
 	"github.com/sorglos-it/cirrodesk/shared/config"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
@@ -228,10 +232,39 @@ func New(db *sql.DB) dbapi.Store { return sqlstore.New(db, sqlstore.MariaDB) }
 
 // Open opens the cluster and returns the store. It runs no migration: that is
 // the job of the cd_migrate account, which the API does not have.
-func Open(cfg config.DB) (dbapi.Store, error) {
+//
+// It does check, under ctx, that every migration built into this program has
+// finished in the ledger, and refuses with a *dbopen.SchemaBehind when one
+// has not: the API would start and then fail every query on what is new.
+// A ledger it cannot read (no cd_schema, no SELECT on it, no node answering
+// within ctx) refuses the start as well, because it says nothing about the
+// schema, and a service that does not start beats one that hangs (Verträge
+// V1.2, point 32). A ledger AHEAD of the program is no fault: that is the way
+// back to an older API. On Galera the read waits for what the cluster already
+// took (wsrep_sync_wait, nodeConfig), so a node behind the others does not
+// answer with an older ledger.
+func Open(ctx context.Context, cfg config.DB) (dbapi.Store, error) {
 	db, err := OpenDB(cfg)
 	if err != nil {
 		return nil, err
+	}
+	return checked(ctx, db)
+}
+
+// checked is the half of Open after the pool stands: the ledger, then the
+// store. It closes db on every refusal.
+func checked(ctx context.Context, db *sql.DB) (dbapi.Store, error) {
+	missing, err := migrate.Missing(ctx, db)
+	if err != nil {
+		_ = db.Close()
+		// The driver's text only in the debug log: it may carry the user name.
+		slog.Debug("mariadb: the ledger read failed", "error", err)
+		slog.Error("db: das Hauptbuch der Migrationen (cd_schema) lässt sich nicht lesen")
+		return nil, errors.New("mariadb: the ledger of the migrations cannot be read")
+	}
+	if len(missing) > 0 {
+		_ = db.Close()
+		return nil, &dbopen.SchemaBehind{Missing: missing}
 	}
 	sqlstore.LogDrift(db, sqlstore.MariaDB)
 	return New(db), nil

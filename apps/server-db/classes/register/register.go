@@ -71,10 +71,10 @@ func probe(ctx context.Context, cfg config.DB) []dbopen.NodeState {
 // production code (Verträge V1.2, Punkt 38), so that would be the whole
 // process.
 //
-// ctx is not passed on, and that is the signature of the two Opens and not an
-// oversight: database/sql opens its connections from a context of its own
-// (see the head of sqlite.OpenDB's connector), so neither Open takes one.
-func open(_ context.Context, cfg config.DB, owner string) (dbapi.Store, error) {
+// ctx goes to mariadb.Open only, for its read of the ledger: database/sql opens
+// its connections from a context of its own (see the head of sqlite.OpenDB's
+// connector), and sqlite.Open migrates under its own lock and deadline.
+func open(ctx context.Context, cfg config.DB, owner string) (dbapi.Store, error) {
 	switch cfg.Driver {
 	case config.DriverSQLite:
 		// now is read here, at the open, because the migration lock this
@@ -85,7 +85,7 @@ func open(_ context.Context, cfg config.DB, owner string) (dbapi.Store, error) {
 		// job and the API does not have it. owner is therefore unused on this
 		// side, and that asymmetry is the contract of the two files, not a
 		// gap here.
-		return mariadb.Open(cfg)
+		return mariadb.Open(ctx, cfg)
 	}
 	return nil, fmt.Errorf("register: the configuration names the database driver %q, and there is none of that name", cfg.Driver)
 }
