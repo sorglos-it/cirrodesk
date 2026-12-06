@@ -37,11 +37,12 @@ import (
 // passed on as it stands, and the node it took out of the task.
 type fakeStore struct {
 	calls []string
-	// act, deact, unin are the requests the three controller actions got,
-	// kept whole so a case can read the task and the node out of them.
+	// act, deact, unin, del are the requests the four controller actions
+	// got, kept whole so a case can read the task and the node out of them.
 	act   *appstore.ActivateRequest
 	deact *appstore.DeactivateRequest
 	unin  *appstore.UninstallRequest
+	del   *appstore.DeleteDataRequest
 	// uploaded is how many bytes the upload handler streamed through, licensed
 	// the app name it read out of the licence envelope.
 	uploaded int64
@@ -154,6 +155,12 @@ func (f *fakeStore) Deactivate(_ context.Context, rq appstore.DeactivateRequest)
 func (f *fakeStore) Uninstall(_ context.Context, rq appstore.UninstallRequest) (wire.Code, error) {
 	f.note(core.ActUninstall)
 	f.unin = &rq
+	return "", nil
+}
+
+func (f *fakeStore) DeleteData(_ context.Context, rq appstore.DeleteDataRequest) (wire.Code, error) {
+	f.note(core.ActDeleteData)
+	f.del = &rq
 	return "", nil
 }
 
@@ -318,11 +325,14 @@ func storeCases() []storeCase {
 			root(0xC2, core.ActDeactivate, `{"app":"`+appY+`"}`, false)},
 		{core.ServiceController, core.ActUninstall, byHandler,
 			root(0xC3, core.ActUninstall, `{"app":"`+appY+`","keepData":true}`, false)},
+		// delete-data is critical, so it carries the re-confirmation. Until
+		// 06.12.2026 it went to the relay, and the row of kept data stood
+		// for good.
+		{core.ServiceController, core.ActDeleteData, byHandler,
+			root(0xC4, core.ActDeleteData, `{"app":"`+appY+`"}`, true)},
 
 		// No handler of this API: the controller carries them out alone, and
-		// the relay is still what takes them. delete-data is critical.
-		{core.ServiceController, core.ActDeleteData, byRelay,
-			root(0xC4, core.ActDeleteData, `{"app":"`+appY+`"}`, true)},
+		// the relay is still what takes them.
 		{core.ServiceController, core.ActInstall, byRelay,
 			root(0xC5, core.ActInstall, `{"target":"`+trust.AutoAPI+`","version":"1.0.0","sha256":"`+
 				b64of(32, 3)+`"}`, false)},
@@ -570,8 +580,8 @@ func TestActivatingAnUploadedAppHandsOverNoFile(t *testing.T) {
 // TestAControllerActionWithoutAHandlerStillGoesToTheRelay is the half that
 // could have broken while the other was mended. Turning the order round in
 // open -- handler first, relay second -- must not keep an action from the
-// relay that only the controller can carry out: delete-data and install have
-// no handler here and no step in appstore at all.
+// relay that only the controller can carry out: install and migrate have no
+// handler here and no step in appstore at all.
 func TestAControllerActionWithoutAHandlerStillGoesToTheRelay(t *testing.T) {
 	for _, c := range storeCases() {
 		if c.want != byRelay {

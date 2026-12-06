@@ -129,7 +129,9 @@ type JoinCodes interface {
 // Deactivate is what sets the row's Active to false and writes the log line,
 // and Uninstall is what removes the ui-tar and the approval of a version that
 // is on no node any more, keeps the bought licence on purpose and empties or
-// deletes the row. All three therefore belong to this API and not to a pipe.
+// deletes the row. Delete-data is what removes the row of kept data once the
+// controller deleted the data; through the relay that row would stand for
+// good. All four therefore belong to this API and not to a pipe.
 type Store interface {
 	Sources(ctx context.Context) ([]core.SourceInfo, error)
 	RefreshNow(ctx context.Context) ([]core.SourceInfo, error)
@@ -141,6 +143,7 @@ type Store interface {
 	Activate(ctx context.Context, rq appstore.ActivateRequest) (wire.Code, error)
 	Deactivate(ctx context.Context, rq appstore.DeactivateRequest) (wire.Code, error)
 	Uninstall(ctx context.Context, rq appstore.UninstallRequest) (wire.Code, error)
+	DeleteData(ctx context.Context, rq appstore.DeleteDataRequest) (wire.Code, error)
 	// UsersAllowed is the seat count of a licence: how many users hold
 	// "<app>/use" and whether the licence allows that many. It is not an
 	// action of a channel -- cd.users/set-rights asks it before it lets a
@@ -411,10 +414,9 @@ func (d *Dispatcher) open(ctx context.Context, s *browser.Session, c *link.Chann
 	// removed).
 	//
 	// Turning it round moves ONLY what this API serves itself. What has no
-	// handler is forwarded exactly as before -- cd.store/controller/
-	// delete-data and .../install are root tasks the controller carries out
-	// alone, and TestAControllerActionWithoutAHandlerStillGoesToTheRelay holds
-	// that half.
+	// handler is forwarded exactly as before -- cd.store/controller/install
+	// and .../migrate are root tasks the controller carries out alone, and
+	// TestAControllerActionWithoutAHandlerStillGoesToTheRelay holds that half.
 	//
 	// What it does not move is who may open any of this. rights.Check ran
 	// above, before this line, for the handler path and the relay path alike:
