@@ -69,8 +69,14 @@ func (f releaseFixture) verifyOK(t testing.TB, env sign.Envelope, lastSeq uint64
 	return r
 }
 
+// testPrograms is the -programs value of these cases, and testProgramsParsed
+// what ParsePrograms makes of it.
+const testPrograms = "cd-web=0.2.1,cd-api=0.2.0,cd-store=0.2.0,cd-db=0.1.0,cd-controller=1.0.0"
+
+var testProgramsParsed = store.Programs{Web: "0.2.1", API: "0.2.0", Store: "0.2.0", DB: "0.1.0", Controller: "1.0.0"}
+
 func releaseOpts(seq uint64, base string) ReleaseOpts {
-	return ReleaseOpts{Version: "1.1.0", Seq: seq, Issued: 1_790_000_000, Notes: "Testlauf", BaseURL: base}
+	return ReleaseOpts{Version: "1.1.0", Programs: testProgramsParsed, Seq: seq, Issued: 1_790_000_000, Notes: "Testlauf", BaseURL: base}
 }
 
 func TestReleaseListsEveryFile(t *testing.T) {
@@ -244,13 +250,13 @@ func TestReleaseTellsNoSecret(t *testing.T) {
 		t.Fatal("the control does not find a leak, so this case measures nothing")
 	}
 	var out, errOut bytes.Buffer
-	code := Run([]string{"release", "-version", "1.1.0", "-seq", "1", f.dir, f.keyFile}, &out, &errOut)
+	code := Run([]string{"release", "-version", "1.1.0", "-programs", testPrograms, "-seq", "1", f.dir, f.keyFile}, &out, &errOut)
 	if code != 0 {
 		t.Fatalf("release: %d, %s", code, errOut.String())
 	}
 	broken := filepath.Join(t.TempDir(), "broken.key")
 	write(t, broken, []byte(enc.B64.EncodeToString(releaseSeed)+"xx\n"))
-	Run([]string{"release", "-version", "1.1.0", "-seq", "2", f.dir, broken}, &out, &errOut)
+	Run([]string{"release", "-version", "1.1.0", "-programs", testPrograms, "-seq", "2", f.dir, broken}, &out, &errOut)
 	Run([]string{"check", f.dir, store.ReleaseWeb, "all"}, &out, &errOut)
 	Run([]string{"check", f.dir, store.ReleaseAPI, "amd64"}, &out, &errOut)
 	for _, text := range []string{out.String(), errOut.String()} {
@@ -278,7 +284,7 @@ func TestReleaseTellsNoSecret(t *testing.T) {
 func TestRunChecksARelease(t *testing.T) {
 	f := newReleaseFixture(t, "cd-web-all")
 	var out, errOut bytes.Buffer
-	if code := Run([]string{"release", "-version", "1.1.0", "-seq", "1", f.dir, f.keyFile}, &out, &errOut); code != 0 {
+	if code := Run([]string{"release", "-version", "1.1.0", "-programs", testPrograms, "-seq", "1", f.dir, f.keyFile}, &out, &errOut); code != 0 {
 		t.Fatalf("release: %d, %s", code, errOut.String())
 	}
 	out.Reset()
@@ -378,7 +384,7 @@ func TestCheckMatchesTheScript(t *testing.T) {
 		Size: 1, SHA256: checksum([]byte("x"))}
 	webAt := func(url string) store.File { f := web; f.URL = url; return f }
 	payload := func(files ...store.File) []byte {
-		b, err := json.Marshal(store.Release{Seq: 3, Issued: 1_790_000_000, Version: "1.1.0", Files: files})
+		b, err := json.Marshal(store.Release{Seq: 3, Issued: 1_790_000_000, Version: "1.1.0", Programs: testProgramsParsed, Files: files})
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -583,5 +589,35 @@ func TestReleaseRefusesAWebFileOfAnotherVersion(t *testing.T) {
 		if _, err := Release(f.dir, f.keyFile, releaseOpts(1, "")); !errors.Is(err, ErrContents) {
 			t.Errorf("ui/VERSION %q: %v, want ErrContents", v, err)
 		}
+	}
+}
+
+// TestParsePrograms holds the one way -programs is read: each of the five
+// names exactly once, each with a version, and nothing else.
+func TestParsePrograms(t *testing.T) {
+	if p, err := ParsePrograms(testPrograms); err != nil || p != testProgramsParsed {
+		t.Fatalf("ParsePrograms(%q) = %+v, %v", testPrograms, p, err)
+	}
+	for _, bad := range []string{
+		"",
+		"cd-web=0.2.1,cd-api=0.2.0,cd-store=0.2.0,cd-db=0.1.0",
+		testPrograms + ",cd-uhr=1.0.1",
+		testPrograms + ",cd-web=0.2.1",
+		"cd-web=0.2.1,cd-api=0.2.0,cd-store=0.2.0,cd-db=0.1.0,cd-controller=1.0",
+		"cd-web=0.2.1,cd-api=0.2.0,cd-store=0.2.0,cd-db=0.1.0,cd-controller",
+		"cd-web=0.2.1, cd-api=0.2.0,cd-store=0.2.0,cd-db=0.1.0,cd-controller=1.0.0",
+		"web=0.2.1,cd-api=0.2.0,cd-store=0.2.0,cd-db=0.1.0,cd-controller=1.0.0",
+		testPrograms + ",",
+	} {
+		if _, err := ParsePrograms(bad); err != ErrPrograms {
+			t.Errorf("ParsePrograms(%q): %v, want ErrPrograms", bad, err)
+		}
+	}
+	// Release refuses options without them before it signs anything.
+	f := newReleaseFixture(t)
+	opts := releaseOpts(1, "")
+	opts.Programs = store.Programs{}
+	if _, err := Release(f.dir, f.keyFile, opts); err != ErrPrograms {
+		t.Errorf("Release without programs: %v, want ErrPrograms", err)
 	}
 }

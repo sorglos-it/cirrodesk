@@ -123,7 +123,10 @@ Sie kommt als Vertragsänderung nach der Freigabe der Verträge und vor den Plä
   Testdaten: `url.json`; die ulh-Skripte prüfen Hosts wie `testdata/ulh/host.sh`.
 - **Signierte Dokumente, die bleiben:** Release, Katalog und Lizenz bekommen ein neues Feld nur mit
   einem neuen Zweck (`release/v2` usw.) an einem eigenen Ort; in der Übergangszeit signiert der
-  Herausgeber beide Fassungen, jeder Leser nimmt die neueste, die er kennt. Ein neues Feld im
+  Herausgeber beide Fassungen, jeder Leser nimmt die neueste, die er kennt. Ausnahme `release/v1`:
+  Bis zum ersten cd-Release wird es an Ort und Stelle geändert, weil cd-v1 nirgends läuft (0.2.x
+  spricht ngc, jede Anlage wird neu aufgesetzt, Protokoll 15./19.11.); so kam `programs` hinein
+  (Frage 31). Danach gilt die Regel mit `release/v2`. Ein neues Feld im
   Manifest braucht `minCd` (im Manifest und im Katalog) mindestens bei der CirroDesk-Version, die es
   liest: Eine Version, deren `minCd` neuer ist als die CirroDesk-Version des Knotens, bietet die API
   nicht an, und der Controller installiert sie nicht (`store.SupportsMinCD`; eine CirroDesk-Version,
@@ -144,9 +147,12 @@ Sie kommt als Vertragsänderung nach der Freigabe der Verträge und vor den Plä
   Update-Ziele ebenso (dazu `system` und Apps); welche Softwareteile ein Server mit seinen Rollen
   braucht, sagt `tunnel.Components`. Ein Release trägt eine eigene Release-Nummer
   (`store.Release.Version`), die über allen Programmen steht, die es ausliefert, und nicht aus
-  der Nummer eines von ihnen kommt (Frage 31 in `docs/thomas-entscheidet.md`). Die fünf
-  Programmnummern daneben (Frage 31) sind noch nicht gebaut; bis dahin stempelt
-  `tools/build-release.sh` die Release-Nummer in jedes Programm.
+  der Nummer eines von ihnen kommt (Frage 31 in `docs/thomas-entscheidet.md`). Daneben
+  nennt `programs` (`store.Release.Programs`) die fünf Programmnummern, genau eine je Programm
+  (`cd-web`, `cd-api`, `cd-store`, `cd-db`, `cd-controller`, je `store.ValidVersion`), jede aus
+  der `VERSION` ihres Teils. Der Update-Weg hängt weiter an der Release-Nummer:
+  `tools/build-release.sh` stempelt sie in jedes Programm, API und Controller vergleichen mit ihr.
+  Einen Teil zu überspringen, dessen Programmnummer gleich blieb, ist nicht gebaut (Frage 31 (c)).
 - **Testdaten**: `shared/testdata/` ist die gemeinsame Wahrheit (Tabelle unten). Go-Tests
   schreiben sie mit dem Schalter `-update`, gezielt mit `-run` auf den Test, der die Datei erzeugt.
   `proof.json` enthält zufällige Schlüssel und entsteht nur bei einer Vertragsänderung neu. Das

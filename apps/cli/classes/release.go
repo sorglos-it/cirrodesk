@@ -50,6 +50,35 @@ var ErrVersion = errors.New("cd-store: the version must be MAJOR.MINOR.PATCH or 
 	"MAJOR.MINOR.PATCH.BUILD, three or four numbers without leading zeros " +
 	"(for example 1.1.0 or 1.1.0.3)")
 
+// ErrPrograms reports a -programs value that does not name each of the five
+// programs of a release exactly once with a version (store.Programs).
+var ErrPrograms = errors.New("cd-store: -programs must name cd-web, cd-api, cd-store, cd-db and " +
+	"cd-controller once each, as name=version separated by commas (for example " +
+	"cd-web=0.2.1,cd-api=0.2.0,cd-store=0.2.0,cd-db=0.1.0,cd-controller=1.0.0)")
+
+// ParsePrograms reads the value of -programs: name=version, separated by
+// commas, each of the five names exactly once. Whether each version is one is
+// asked here as well, so a mistake names this flag and not "invalid release".
+func ParsePrograms(s string) (store.Programs, error) {
+	var p store.Programs
+	slots := map[string]*string{
+		store.ReleaseWeb: &p.Web, store.ReleaseAPI: &p.API, "cd-store": &p.Store,
+		"cd-db": &p.DB, store.ReleaseController: &p.Controller,
+	}
+	for _, pair := range strings.Split(s, ",") {
+		name, version, ok := strings.Cut(pair, "=")
+		slot, known := slots[name]
+		if !ok || !known || *slot != "" || !store.ValidVersion(version) {
+			return store.Programs{}, ErrPrograms
+		}
+		*slot = version
+	}
+	if !p.Valid() {
+		return store.Programs{}, ErrPrograms
+	}
+	return p, nil
+}
+
 // releaseExt is the extension of a release file. verify.sh checks a file by
 // the name the signed release gives it, so the extension matters only here,
 // where Release decides which files of a directory it lists.
@@ -70,11 +99,12 @@ var releaseParts = []struct{ part, arch string }{
 
 // ReleaseOpts describe the release to sign.
 type ReleaseOpts struct {
-	Version string // store.ValidVersion
-	Seq     uint64 // higher than the last one in the directory, else ErrSeq
-	Issued  int64  // Unix seconds, must be > 0
-	Notes   string // what changed, shown to admins; may be empty
-	BaseURL string // where the files lie; empty writes names beside release.json
+	Version  string         // store.ValidVersion: the release number
+	Programs store.Programs // the five program numbers beside it (ParsePrograms)
+	Seq      uint64         // higher than the last one in the directory, else ErrSeq
+	Issued   int64          // Unix seconds, must be > 0
+	Notes    string         // what changed, shown to admins; may be empty
+	BaseURL  string         // where the files lie; empty writes names beside release.json
 }
 
 // Release reads the files of dir, names each one its part and architecture
@@ -123,6 +153,9 @@ func Release(dir, keyFile string, opts ReleaseOpts) (sign.Envelope, error) {
 	if !store.ValidVersion(opts.Version) {
 		return sign.Envelope{}, fmt.Errorf("%w: %q", ErrVersion, opts.Version)
 	}
+	if !opts.Programs.Valid() {
+		return sign.Envelope{}, ErrPrograms
+	}
 	last, err := lastReleaseSeq(dir, pub)
 	if err != nil {
 		return sign.Envelope{}, err
@@ -165,7 +198,7 @@ func Release(dir, keyFile string, opts ReleaseOpts) (sign.Envelope, error) {
 	if len(files) == 0 {
 		return sign.Envelope{}, ErrNoReleaseFile
 	}
-	r := store.Release{Seq: opts.Seq, Issued: opts.Issued, Version: opts.Version, Notes: opts.Notes, Files: files}
+	r := store.Release{Seq: opts.Seq, Issued: opts.Issued, Version: opts.Version, Programs: opts.Programs, Notes: opts.Notes, Files: files}
 	if err := r.Validate(); err != nil {
 		return sign.Envelope{}, err
 	}

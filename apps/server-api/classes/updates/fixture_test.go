@@ -32,6 +32,10 @@ import (
 	"github.com/sorglos-it/cirrodesk/shared/wire"
 )
 
+// testPrograms are the five program numbers every release of these cases
+// names beside its own number (store.Programs, question 31).
+var testPrograms = store.Programs{Web: "0.2.1", API: "0.2.0", Store: "0.2.0", DB: "0.1.0", Controller: "1.0.0"}
+
 var ctx = context.Background()
 
 // testNow is 14:13:20 UTC on 17.10.2026. The hour matters: the window cases run
@@ -414,7 +418,7 @@ func (fx fixture) approve(t *testing.T, targets ...string) {
 func (fx fixture) serveRelease(t *testing.T, priv ed25519.PrivateKey, seq uint64, version string,
 	bodies map[string][]byte) *store.Release {
 	t.Helper()
-	rel := store.Release{Seq: seq, Issued: testNow, Version: version}
+	rel := store.Release{Seq: seq, Issued: testNow, Version: version, Programs: testPrograms}
 	for name, body := range bodies {
 		sum := sha256.Sum256(body)
 		part, arch := partOf(t, name)
