@@ -122,14 +122,13 @@ func scanUser(scan func(...any) error) (dbapi.User, error) {
 // Asked, and not counted. How many rows an UPDATE affected is not one number
 // everywhere: it is the rows it matched, or only the rows it really changed,
 // depending on the driver - on MariaDB that is the ClientFoundRows flag of the
-// DSN, and nothing in this repository opens a MariaDB connection yet, so
-// nobody sets it today. put rests on that flag and says so, LockTake beside it
-// names who will have to set it, and put has no key of its own to ask the
-// database with; here the key is at hand. Read off the count, the answer of
-// this method would hang on that flag: the same user written again unchanged
-// leaves a driver that counts changed rows nothing to count, the INSERT behind
-// it then breaks on the primary key, and a valid repeated write would come
-// back as ErrInvalid. TestUserPutAnswersTheSameHoweverRowsAreCounted makes
+// DSN, which nodeConfig in classes/mariadb sets today. put rests on that flag
+// and says so, LockTake beside it as well, and put has no key of its own to
+// ask the database with; here the key is at hand. Read off the count, the
+// answer of this method would hang on that one flag: the same user written
+// again unchanged leaves a driver that counts changed rows nothing to count,
+// the INSERT behind it then breaks on the primary key, and a valid repeated
+// write would come back as ErrInvalid. TestUserPutAnswersTheSameHoweverRowsAreCounted makes
 // SQLite count the other way and puts both sets of answers side by side.
 //
 // That second round is the correction of a sentence that stood here and was
