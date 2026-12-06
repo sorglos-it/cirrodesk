@@ -64,6 +64,7 @@ const A = {
   activate: core.lookup(core.APP_STORE, core.SERVICE_CONTROLLER, core.ACT_ACTIVATE),
   uninstall: core.lookup(core.APP_STORE, core.SERVICE_CONTROLLER, core.ACT_UNINSTALL),
   install: core.lookup(core.APP_STORE, core.SERVICE_CONTROLLER, core.ACT_INSTALL),
+  migrate: core.lookup(core.APP_STORE, core.SERVICE_CONTROLLER, core.ACT_MIGRATE),
 };
 
 // The five tabs, in the order the brief names them. t("store.tab.apps") is the one the
@@ -101,6 +102,7 @@ const STATE_TEXT = {
   [catalog.UPDATE_FAILED]: "store.upd.failed",
   [catalog.UPDATE_REJECTED]: "store.upd.rejected",
   [catalog.UPDATE_NEEDSGRANTS]: "store.upd.needsgrants",
+  [core.UPDATE_NEEDSMIGRATION]: "store.upd.needsmigration",
 };
 
 const APP_STATE_TEXT = {
@@ -137,6 +139,9 @@ class Store {
     this.turn = 0;
     this.at = TAB_APPS;
     this.source = "";
+    // The cd-api version whose migrations ran by click in this window
+    // (migrateFirst).
+    this.migrated = "";
     // What the window takes down with it. A listener that outlived its window
     // would draw into a body nobody can see, and a store opened and closed ten
     // times would leave ten of them behind.
@@ -649,7 +654,10 @@ class Store {
 
   // ---- Updates ------------------------------------------------------------
   async drawUpdates() {
-    const rows = await this.need("updates", A.updates);
+    // The row of the migration node is no update of its own: it is what an
+    // update of cd-api by click signs into its migrate task first
+    // (migrateFirst), so it stands on the page only through that button.
+    const rows = (await this.need("updates", A.updates)).filter((u) => u.migrate !== true);
     const out = [head(t("store.tab.updates")), el("p", "muted", t("store.upd.lead"))];
     const box = el("div", "rows");
     for (const u of rows) {
@@ -702,6 +710,7 @@ class Store {
     const params = u.target === trust.AUTO_SYSTEM
       ? { target: u.target, version: "", sha256: EMPTY }
       : { target: u.target, version: u.available, sha256: u.sha256 };
+    if (u.target === trust.AUTO_API && !(await this.migrateFirst(u))) return;
     const ok = await this.rootTask(A.install, params, u.node,
       t("store.upd.started"));
     if (ok) {
@@ -709,6 +718,38 @@ class Store {
       this.ctx.changed?.tell(APPS);
       this.render();
     }
+  }
+
+  // migrateFirst plays the migrations of a new cd-api in before it is
+  // installed (P7 (a)): a new API must not meet an old schema. On MariaDB the
+  // API names the controller that does it by a row of its own (core:
+  // migrate), and the task to it carries that row's version and checksum -
+  // the file lying ready THERE, of that server's architecture. Without such a
+  // row there is nothing to do: on SQLite the new API migrates its file when
+  // it opens it, and on MariaDB without a migration node the API marks the
+  // cd-api rows needsmigration, which have no button. A row that is there but
+  // not ready for this very version stops the install, and so does a migrate
+  // that did not end ok. Once a version is migrated, a second API of the same
+  // version is not asked to confirm it again.
+  async migrateFirst(u) {
+    if (this.migrated === u.available) return true;
+    let rows;
+    try {
+      rows = await this.need("updates", A.updates);
+    } catch {
+      this.say("error", t("store.failed.again"));
+      return false;
+    }
+    const m = rows.find((r) => r.migrate === true && r.target === trust.AUTO_API);
+    if (m === undefined) return true;
+    if (m.state !== catalog.UPDATE_DOWNLOADED || m.available !== u.available) {
+      this.say("warn", t("store.upd.nomigrate"));
+      return false;
+    }
+    const ok = await this.rootTask(A.migrate, { target: m.target, version: m.available, sha256: m.sha256 },
+      m.node, t("store.upd.migrated"));
+    if (ok) this.migrated = u.available;
+    return ok;
   }
 
   // regrant offers the activation of the new version. Its checksums come out
