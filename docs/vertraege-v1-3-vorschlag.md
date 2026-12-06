@@ -1074,3 +1074,40 @@ Ansage.
 
 **Ohne die Änderung:** es bleibt bei „jede App ihr eigenes Protokoll". Bei zwei Apps ist das
 nichts; bei zehn ist es zehn Stellen, an denen eine Längenprüfung fehlen kann.
+
+---
+
+## Nachtrag 06.12.2026: A8a – `core.NodeInfo` bekommt `kind` und `since` (umgesetzt, Zweig `web-fehlteil`)
+
+**Freigegeben vom Koordinator am 06.12.2026, an Ort und Stelle in Fassung 1** (`shared/README.md`,
+„Vertragsfassungen“: Fassung 1 ist noch nicht veröffentlicht).
+
+**Die Änderung:** `cd.users/nodes` nennt jetzt jeden Teil der Anlage, nicht nur die Controller.
+`core.NodeInfo` bekommt zwei Felder:
+
+- `kind`: `controller`, `api` oder `db` (`core.PartDB`). Für `db` gibt es noch keine Zeilen; die
+  Probe der Datenbankknoten baut `cd-db` in einem Folge-PR.
+- `since` (Unix-Sekunden, `omitzero`): nur gesetzt, solange ein Teil zwei Minutenrunden in Folge
+  fehlt. Der Wert ist der letzte Zeitpunkt, an dem die antwortende API ihn gesehen hat, in ihrer
+  eigenen Uhrzeit. Für einen Teil, den sie seit ihrem Start nie gesehen hat, ist es die erste
+  Runde, die nach ihm geschaut hat, also eine Untergrenze.
+
+`online` bei einer API heißt: Ihr Herzschlag (`dbapi.BlobSetting` `seen.<node>`) hat sich in den
+letzten drei Minuten geändert, gemessen auf der monotonen Uhr der lesenden API. Der Zeitstempel
+des Schreibers wird nie mit der eigenen Uhr verglichen (Uhrversatz, #249).
+
+**Gemischte Fassungen während eines Updates:**
+
+- Neue Shell, alte API: `kind` fehlt, die Shell liest die Zeile als `controller`. Ein fehlendes
+  `since` ist 0, also „fehlt nicht“.
+- Alte Shell, neue API: Der strenge Leser lehnt `kind` ab. Betroffen ist nur, was
+  `cd.users/nodes` ruft: der Tab „Server“ in „Benutzer & Rechte“ und die Rechnerwahl beim
+  Aktivieren im App-Store (`apps/users.js` `fillNodes`, `apps/store.js` `need("nodes")` – die
+  einzigen Aufrufer). Anmeldung, Desktop, Apps und Terminal rufen die Aktion nicht. Beide
+  Stellen fangen den Fehler ab und schreiben einen Satz in ihr Fenster: „Server“ den Satz zur
+  unlesbaren Antwort, der Store „store.act.nodesfailed“. Nach der Reihenfolge der
+  Updates (Datenbank → API → Controller → Webinterface) dauert das nur bis zum Update des
+  Webinterfaces.
+
+**Rechte:** `cd.users/nodes` gilt nur für Verwalter (`core.Action.Admin`, durchgesetzt in
+`rights/check.go`, gemessen in `TestOnlyAdminsGetThese`).
