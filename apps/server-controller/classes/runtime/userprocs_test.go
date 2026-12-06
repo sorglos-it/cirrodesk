@@ -197,6 +197,85 @@ func TestDropUserEndsTheProcessesOfItsUserFirst(t *testing.T) {
 // The wall: a user of uid 0, or one whose home is not this app's data
 // directory - which is what a user of another app, or of nobody's app, looks
 // like - is refused, no signal is sent, and userdel does not run.
+// failingUserdel puts a userdel in place that writes said to stderr and ends
+// with code. paths comes back with the cleanup of fakeUseradd.
+func failingUserdel(t *testing.T, said string, code int) {
+	t.Helper()
+	dir := t.TempDir()
+	out := filepath.Join(dir, "said")
+	if err := os.WriteFile(out, []byte(said), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	script := "#!/bin/sh\ncat '" + out + "' >&2\nexit " + strconv.Itoa(code) + "\n"
+	paths.userdel = filepath.Join(dir, "userdel")
+	if err := os.WriteFile(paths.userdel, []byte(script), 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A userdel that fails is named as such, with its status and what it said -
+// not as ErrUser, which says there is no user, while the user is there. Only
+// its status for a user that still runs a process brings ErrUserBusy, the
+// state install.reasonFor has a reason for.
+func TestDropUserNamesAUserdelThatFailed(t *testing.T) {
+	app := "org.example.a"
+	for _, c := range []struct {
+		name string
+		code int
+		said string
+		busy bool
+	}{
+		{"the user still runs a process", userdelBusy,
+			"userdel: user " + UserName(app) + " is currently used by process 4242", true},
+		{"another refusal", 1, "userdel: cannot lock /etc/passwd; try again later.", false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			dropUserStand(t, app, "1234", DataDirOf)
+			aUserProc(t, map[int]string{601: "Uid:\t999\t999\t999\t999"})
+			failingUserdel(t, c.said+"\n", c.code)
+			err := DropUser(context.Background(), app)
+			if !errors.Is(err, ErrUserDel) {
+				t.Fatalf("%v, want ErrUserDel", err)
+			}
+			if errors.Is(err, ErrUser) {
+				t.Errorf("%v says there is no user, while userdel refused one that is there", err)
+			}
+			if got := errors.Is(err, ErrUserBusy); got != c.busy {
+				t.Errorf("ErrUserBusy %v for exit status %d, want %v", got, c.code, c.busy)
+			}
+			for _, want := range []string{"exit status " + strconv.Itoa(c.code), c.said} {
+				if !strings.Contains(err.Error(), want) {
+					t.Errorf("%q does not say %q", err, want)
+				}
+			}
+		})
+	}
+}
+
+// What userdel said reaches the journal, so it is bounded and holds no control
+// or format character: an escape sequence, a carriage return, a reversal of
+// the writing direction and a flood behind them.
+func TestDropUserCutsWhatUserdelSaid(t *testing.T) {
+	app := "org.example.a"
+	dropUserStand(t, app, "1234", DataDirOf)
+	aUserProc(t, map[int]string{601: "Uid:\t999\t999\t999\t999"})
+	failingUserdel(t, "\x1b[31mred\x1b[0m\r‮turned\n"+strings.Repeat("x", 4*maxSaid), 1)
+	err := DropUser(context.Background(), app)
+	if !errors.Is(err, ErrUserDel) {
+		t.Fatalf("%v, want ErrUserDel", err)
+	}
+	msg := err.Error()
+	if len(msg) > 1024 {
+		t.Errorf("the error is %d bytes long, want it cut", len(msg))
+	}
+	if strings.ContainsAny(msg, "\x1b\r‮") {
+		t.Errorf("%q carries a control or format character of userdel", msg)
+	}
+	if !strings.Contains(msg, "red") || !strings.Contains(msg, "turned") {
+		t.Errorf("%q lost the readable part of what userdel said", msg)
+	}
+}
+
 func TestDropUserSendsNothingForUid0OrAForeignUser(t *testing.T) {
 	for _, c := range []struct {
 		what, uid string
