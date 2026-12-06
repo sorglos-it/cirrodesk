@@ -145,12 +145,27 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends podman
+      # TestAttackContainerEscape runs a real container and never pulls its
+      # image itself, so without this it skips. The image is fetched by DIGEST,
+      # never by tag: a tag moves, and what an escape test runs in must not.
+      # The digest is the index of docker.io/library/busybox:latest, read from
+      # the registry's Docker-Content-Digest header on 06.12.2026 (one digest
+      # for all architectures, podman picks the runner's). The test asks for
+      # the name below, so the name is set on the pinned image locally.
+      # Updating it is a deliberate act: read the digest again, change it here.
+      - name: busybox
+        run: |
+          sudo podman pull docker.io/library/busybox@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+          sudo podman tag docker.io/library/busybox@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4 docker.io/library/busybox:latest
       - name: als root
         run: |
           sudo -E env "PATH=$PATH" "GOFLAGS=$GOFLAGS" \
             go test -count=1 -json ./apps/server-controller/... > "${{ runner.temp }}/root.json" || true
+      # CD_MUST_RUN: the cases in tools/ci-must-run-root.txt must pass here; a
+      # skip of one of them is red. The other skips are printed with their
+      # reason in this step's log.
       - name: zaehlen
-        run: CD_COUNT_FLOOR=50 bash tools/ci-count.sh "${{ runner.temp }}/root.json" "Linux als root (controller)"
+        run: CD_MUST_RUN=tools/ci-must-run-root.txt CD_COUNT_FLOOR=50 bash tools/ci-count.sh "${{ runner.temp }}/root.json" "Linux als root (controller)"
 
   # ---------------------------------------------------------------- race
   # The race detector needs cgo and a C compiler. On the Windows machine that
