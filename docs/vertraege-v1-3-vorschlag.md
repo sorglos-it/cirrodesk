@@ -597,6 +597,48 @@ die Zugangsdaten der Datenbank.
 **Empfehlung: JA, über `LoadMigrate`** — die sicherere Variante, weil sie die strenge
 Prüfung für jeden, der bedient, unangetastet lässt.
 
+### Umgesetzt als U4 (Zweig `api-migrate`, 06.12.2026) — Vertragsänderung
+
+Entschieden am 24.10.2026 als P7 (a). Gebaut wurde es so, und wo es vom Änderungssatz oben
+abweicht, steht der Grund dabei:
+
+- **Keine Datei, keine `LoadMigrate(path)`.** Statt dessen `config.ParseMigrate(b)` und
+  `config.MarshalMigrate(d)`: genau ein `DB`-Objekt, in der Form des Felds `migrate` aus
+  `controller.json`, streng mit Budget, mit Fuzz-Ziel und Rundlauf-Fall. Grund: der Zugang zum
+  Schema geht nur über die Standardeingabe, nie in argv, Umgebung, Datei oder Log. Eine
+  Datei für `LoadMigrate` wäre eine zweite Stelle, an der das Passwort liegt.
+- **Aufruf:** `cd-api migrate -node <Knoten-ID>`, der Zugang auf der Standardeingabe
+  (höchstens `config.MaxConfig` Byte). `-config` mit `migrate` und `-node` ohne `migrate`
+  lehnt das Programm mit Code 2 ab, statt sie still zu übergehen. Die Knoten-ID kommt als
+  Argument, weil sie nur den Eigentümer der Migrationssperre benennt und nichts Geheimes ist.
+- **Neue Kern-Aktion `cd.store/controller/migrate`** (`core.ActMigrate`): Aufruf (`FlowCall`),
+  Parameter `core.InstallParams`, leeres Ergebnis, Root-Aufgabe wie `install`, in
+  `core.WithoutUser`. Der Spiegel `apps/web/public/assets/js/contracts/core.js` ist
+  mitgezogen. Ein Controller ohne diese Aktion antwortet mit einem Fehler, und der Durchgang
+  bricht ab — das ist gewollt, denn ohne Migration darf keine neue API laufen.
+- **Controller** (`update.Migrate`): nur mit `migrate` in `controller.json` (Rolle `db`); Ziel
+  nur cd-api; die bereitgelegte Zeile muss `downloaded` sein, Version und SHA-256 der Parameter
+  genau die der Zeile; ohne Benutzer die Dauerfreigabe für cd-api mit dem Schlüssel, der die
+  Datei unterschrieben hat. Dann eine Kopie in `BinDir`, beim Schreiben gehasht und gegen die
+  Zeile geprüft, `0700`, gestartet ohne Shell mit Argumentliste und leerer Umgebung, höchstens
+  20 Minuten, danach gelöscht. Höchstens 4 KiB der Ausgabe gehen ins Journal. Es gibt **keine**
+  Prüfung „neuer als eingebaut": auf einem reinen db-Knoten ist cd-api nicht eingebaut, und
+  Migrationen fügen nur hinzu.
+- **API** (`updates.Rollout`): nur bei MariaDB und nur, wenn in diesem Durchgang ein Einbau von
+  cd-api fällig ist. Dann auf dem db-Knoten mit der kleinsten Node-ID bereitlegen und
+  migrieren, **vor** jeder API. Ist kein db-Knoten verbunden, bricht der Durchgang ab
+  (`ErrNoMigrationNode`); scheitert die Migration, ebenso (`ErrMigration`). In beiden Fällen
+  wird keine API angefasst, und das Protokoll sagt warum. **SQLite bleibt wie bisher.**
+
+**Noch offen:**
+
+- Updates per Klick (Modus `semi`, die Shell schickt `install` für cd-api) migrieren nicht. Dafür
+  müsste die Shell vorher `migrate` mit Aufgabe schicken; das ist Arbeit am Webinterface.
+- Scheitert der erste db-Knoten, nimmt die API nicht den nächsten
+  (`apps/server-controller/CLAUDE.md` beschreibt das so). Der Durchgang bricht ab, der nächste
+  Durchgang versucht es wieder.
+- Die Erstinstallation auf MariaDB durch ulh (`cd-api.sh`) ruft `cd-api migrate` noch nicht auf.
+
 ---
 
 ## P8 — Die Leerlaufgrenze des Terminals ist von einem Absturz nicht zu unterscheiden
