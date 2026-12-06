@@ -202,6 +202,24 @@ test("the same sentence twice is said once", async ({ shell }) => {
   await expect(t.frame.getByRole("alert")).toHaveText("Die Verbindung wurde abgeschnitten.");
 });
 
+test("a terminal that ended for being idle says so, and raises no alarm", async ({ shell }) => {
+  // E_IDLE: the service ended the shell after a long quiet (P8). Nothing was
+  // cut, so the app says what happened and how to go on - and not "Die
+  // Verbindung wurde abgeschnitten.", which is what it said before the code
+  // reached it. The shell's sentence is the one wire gives for E_IDLE.
+  await shell.evaluate(() => {
+    window.__cdTest.terminalCut = true;
+    window.__cdTest.terminalSaid = "Nach langer Untätigkeit beendet.";
+    window.__cdTest.terminalCode = "E_IDLE";
+  });
+  const t = await terminal(shell);
+  await expect(t.frame.locator(".hint"))
+    .toHaveText("Nach langer Untätigkeit beendet. Zum Weiterarbeiten das Fenster schließen und neu öffnen.");
+  await expect(t.frame.getByRole("alert")).toHaveCount(0);
+  await expect(t.frame.locator("body")).not.toContainText("abgeschnitten");
+  await expect(t.input).toBeDisabled();
+});
+
 test("a stream that ends with ok is not an error", async ({ shell }) => {
   // The other half of the case above, and the one that makes it able to fail:
   // the app must not cry "cut" at every ending. Strg+D on an empty line goes

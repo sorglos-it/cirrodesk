@@ -345,13 +345,12 @@ function terminalStream(h) {
     },
   };
   // A controller that fell over: the channel ends without an "ok". The text is
-  // the one wire.message gives for E_UNREACHABLE; the real close carries the
-  // code as well, and nothing on the app's side reads either.
+  // the one wire.message gives for E_UNREACHABLE; the code is terminalCode.
   // An ending with no sentence at all is sent with no second argument, and
   // not with "": that is what the real bridge does for a close that carries
   // none (public/assets/cd.js hands m.message on as it is).
   if (h.cut) {
-    setTimeout(() => (h.said === "" ? s.onClose?.("error") : s.onClose?.("error", h.said)), 0);
+    setTimeout(() => (h.said === "" ? s.onClose?.("error") : s.onClose?.("error", h.said, h.code)), 0);
   }
   return s;
 }
@@ -468,6 +467,9 @@ async function world(knobs) {
 //            shell sends one since 23.10.2026 (shell/appframe.js,
 //            whyOpenFailed); "" is the ending that carries none, which is
 //            what the app has to stay readable for.
+//   terminalCode   - the code of the contract that ending carries (E_IDLE,
+//            E_UNREACHABLE ...), handed on as the real channel does
+//            (net/world.js, appStream). "" is an ending with no code.
 //
 // The proof is always signed over the archive the hooks produced, except for
 // swapUI: otherwise a case meant for the entry rule would die at the checksum
@@ -482,6 +484,7 @@ function hooks() {
     echo: t.terminalEcho !== false,
     cut: t.terminalCut === true,
     said: typeof t.terminalSaid === "string" ? t.terminalSaid : "Dienst nicht erreichbar.",
+    code: typeof t.terminalCode === "string" ? t.terminalCode : "",
     openFails: typeof t.openFails === "string" ? t.openFails : "",
     openFailsCode: typeof t.openFailsCode === "string" ? t.openFailsCode : "",
   };

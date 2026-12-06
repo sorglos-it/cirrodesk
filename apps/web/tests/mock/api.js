@@ -305,6 +305,10 @@ const HUGE = 9 << 20;
 // OPEN, and what the one that speaks first says. The text is the service's own
 // and means nothing to CirroDesk - a prompt is whatever the program there prints.
 const ACT_GREET = "greet", ACT_OVER = "over";
+// And one that ends itself at once the way an idle terminal does: the
+// controller's end with E_IDLE (service.ExitIdle, shared/README.md "Ende eines
+// Dienstes"), so a case can see that code reach the app.
+const ACT_IDLE = "idle";
 const GREETING = "willkommen$ ";
 // And one that is refused before it starts, with the code the real controller
 // answers when the user's policy wants this step confirmed: access.Check asks
@@ -327,6 +331,7 @@ const START = {
   [ACT_GREET]: (conn, ch) => conn.innerData(ch, utf8(GREETING)),
   [ACT_TASK]: (conn, ch) => conn.innerData(ch, utf8(GREETING)),
   [ACT_OVER]: (conn, ch) => conn.innerEnd(ch),
+  [ACT_IDLE]: (conn, ch) => conn.innerEnd(ch, wire.errorClose("E_IDLE")),
 };
 
 // ------------------------------------------------------------------ helpers
@@ -755,7 +760,7 @@ class Conn {
         if (begin !== undefined) {
           ch.kick(() => begin(this, ch));
           // A service that is over before it starts says nothing else.
-          if (ch.open.action === ACT_OVER) return;
+          if (ch.open.action === ACT_OVER || ch.open.action === ACT_IDLE) return;
         }
       }
       // Whatever the service was given in the clear is from now on a byte
@@ -783,8 +788,8 @@ class Conn {
     await ch.data(await ch.transport.seal(answer));
   }
 
-  async innerEnd(ch) {
-    const body = wire.encodeClose({ status: "ok", code: "", message: "", exitCode: null });
+  async innerEnd(ch, close = { status: "ok", code: "", message: "", exitCode: null }) {
+    const body = wire.encodeClose(close);
     await ch.data(await ch.transport.seal(wire.e2e(wire.E2E_END, body)));
     await ch.eof();
     await ch.ok();
