@@ -822,8 +822,9 @@ class Conn {
 
   // totp answers "who am I" and the three TOTP actions with the API's rules
   // (coreapp/desktop.go): begin refuses while the factor is on, confirm spends
-  // the begun key right or wrong, off counts wrong codes like a login - two
-  // are free, from the third on even TOTP_CODE is E_LOCKED. THE FACTOR LIVES
+  // the begun key right or wrong, off counts wrong codes like a login - three
+  // wrong codes are answered as wrong, and from the fourth try on even
+  // TOTP_CODE is E_LOCKED (lock: two free, the third counts). THE FACTOR LIVES
   // ON THE SESSION and never in w.logins: one server answers the whole run,
   // and a factor switched on here would ask the next case's login for a code.
   // Answers true where it answered.
