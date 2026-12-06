@@ -80,11 +80,19 @@ func (s *State) Refresh(ctx context.Context) (trust.Version, error) {
 // refreshLocked is Refresh with s.mu already held, so that AddVersion can
 // refresh without giving the cache up in the middle of its own step.
 func (s *State) refreshLocked(ctx context.Context) (trust.Version, error) {
-	cur := s.cur
 	// The anchor is read once per refresh, before the first row: it decides
 	// where the chain is read FROM, so reading it after the rows would let
 	// the rows decide where to look for the thing that is meant to judge them.
 	anchor, pinned := s.anchorFor()
+	return s.refreshFrom(ctx, anchor, pinned)
+}
+
+// refreshFrom is refreshLocked under the pin the caller hands in: pinned, the
+// version anchor names is the only root; unpinned, version 1 roots itself.
+// ResetAnchor is the one caller that does not take the file's word, because
+// the file is what it is there to mend.
+func (s *State) refreshFrom(ctx context.Context, anchor trust.Anchor, pinned bool) (trust.Version, error) {
+	cur := s.cur
 	from := uint64(1)
 	switch {
 	case cur.List != nil:
@@ -304,6 +312,45 @@ func (s *State) ResealAnchor(v trust.Version) error {
 		return nil
 	}
 	return config.SaveAnchor(path, trust.Anchor{Seq: v.List.Seq, Hash: v.Hash})
+}
+
+// ResetAnchor puts the pin in trust-anchor.json onto the newest version of the
+// trust list the database holds and returns the pin it wrote. It is the way
+// back of A29 (E), and cd-api anchor is its only caller: a step for root, by
+// hand, after a backup of the database was put back.
+//
+// WHY IT IS NEEDED. A pin outside the database is meant to stand above the
+// rows: a writer of the database who drops the newest versions puts an older
+// list back in force, and the pin is what refuses that (it names a version the
+// rows no longer carry, so the refresh ends in ErrNoTrust and a login in
+// E_NOT_SET_UP). A backup that is put back IS such a database. Without this
+// step that refusal is a wall with no door: the setup opens, and its version 1
+// fails on the row that is still there (AddVersion, ErrOldVersion).
+//
+// WHAT IT TAKES. Not the pin -- the pin is what is wrong here -- but the whole
+// chain from version 1 on, exactly as an API without the file reads it:
+// every row through trust.ParseSigned, version 1 rooted in the installation
+// ID the setup stored, every later one through trust.Advance, no hole
+// (refreshFrom). A list that does not verify that way is refused and the file
+// stays as it is; so is a database with no list at all, which has nothing to
+// pin. Where the file is missing it is made: the step is root's explicit
+// decision, and an API server without the file gets its pin this way.
+//
+// WHY IT IS NOT A HOLE. It hands nobody a new power. Whoever can run it is
+// root on this server and can delete the file with one unlink, which anchorFor
+// reads as "no pin" (it says so of itself). What the step adds is that the
+// pin comes back at once, at a version the chain verified, and that the
+// change is said in the journal (cd-api anchor).
+func (s *State) ResetAnchor(ctx context.Context) (trust.Anchor, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.cur = trust.Version{}
+	v, err := s.refreshFrom(ctx, trust.Anchor{}, false)
+	if err != nil {
+		return trust.Anchor{}, err
+	}
+	a := trust.Anchor{Seq: v.List.Seq, Hash: v.Hash}
+	return a, config.SaveAnchor(s.anchorPath(), a)
 }
 
 // ownRows is what a fault of trust.Open or trust.Advance means inside a

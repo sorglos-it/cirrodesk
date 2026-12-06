@@ -297,3 +297,17 @@ Paket 4 vor 5 (Slot B braucht Stick-Keys). Paket 8 vor 9 (nur fertige Images hä
 - Datenformate, Policy-Aufbau, Quorum und Krypto-Verfahren nur nach ausdrücklicher Freigabe ändern.
 - Test-Schlüssel, Test-PINs und SoftHSM2-Tokens dürfen im Repo liegen, klar als TEST gekennzeichnet. Produktivschlüssel nie.
 - Jede Abweichung von dieser Datei wird als offener Punkt in CHANGELOG.md unter „Offen" eingetragen.
+
+---
+
+## 14. Vertrauensanker nach einer Rücksicherung (A29, Entwurf, Protokoll vom 20.11.2026)
+
+Neben der Datenbank liegt auf einem Server der Anker der Vertrauensliste: `/etc/cd/trust-anchor.json` (`config.AnchorFile`, Fassung und Hash). Liegt die Datei da, öffnet die API nur eine Kette, die bei dieser Fassung beginnt. Wer nur die Datenbank schreiben kann, dreht die Liste damit nicht unbemerkt auf eine ältere Fassung zurück.
+
+Eine Rücksicherung einer älteren Datenbank sieht für die API genauso aus: Der Anker nennt eine Fassung, die die Datenbank nicht mehr hat, und jede Anmeldung antwortet `E_NOT_SET_UP`. Die Einrichtung, auf die das verweist, scheitert an der Fassung 1, die noch in der Datenbank steht. Der Rückweg ist ein eigener Schritt nur für root, nach jeder Rücksicherung der Datenbank einmal auf jedem API-Server:
+
+```
+cd-api anchor
+```
+
+Er prüft die Vertrauensliste der Datenbank von Fassung 1 an, wie eine API ohne Anker sie liest (jede Unterschrift, die Kette ohne Lücke, die Anlagenkennung), und setzt den Anker atomar auf ihre neueste Fassung; fehlt die Datei, legt er sie an. Was vorher und nachher galt, steht im Journal (`journalctl -t cd-api`). Hält die Liste der Prüfung nicht stand oder steht keine in der Datenbank, bleibt der Anker, wie er war.
