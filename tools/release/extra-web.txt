@@ -73,6 +73,11 @@ public/assets/lang/en-store2.json
 public/assets/lang/es-store2.json
 public/assets/lang/fr-store2.json
 public/assets/lang/it-store2.json
+public/assets/lang/de-store3.json
+public/assets/lang/en-store3.json
+public/assets/lang/es-store3.json
+public/assets/lang/fr-store3.json
+public/assets/lang/it-store3.json
 public/assets/lang/de-users.json
 public/assets/lang/en-users.json
 public/assets/lang/es-users.json

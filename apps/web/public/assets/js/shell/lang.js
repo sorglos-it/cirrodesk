@@ -665,7 +665,7 @@ export function pick(offers) {
 // and the first run; each area that is translated brings its own file
 // (S12). A part that is missing is no error - its keys fall back per key like
 // any other.
-export const PARTS = Object.freeze(["", "desk", "store", "store2", "users", "users2", "users3", "users4", "shell", "net", "setup"]);
+export const PARTS = Object.freeze(["", "desk", "store", "store2", "store3", "users", "users2", "users3", "users4", "shell", "net", "setup"]);
 
 async function fetchLang(name) {
   const out = { __proto__: null };
