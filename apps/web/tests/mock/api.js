@@ -1749,9 +1749,21 @@ export async function startMockAPI({ world, port, phpPort }) {
       headers: { ...req.headers, host: `127.0.0.1:${phpPort}` },
     }, (answer) => {
       res.writeHead(answer.statusCode, withAssetWalls(req.url, answer.headers));
+      // An answer cut short (fewer bytes than announced, or a reset) is dropped
+      // by Node without a word while nobody listens for "error", and pipe()
+      // then never ends res: the browser waits for the rest until its own
+      // timeout, without even the head if no byte had come yet. Breaking the
+      // browser's answer off says what happened at once (mock/proxy.spec.js).
+      answer.on("error", () => res.destroy());
       answer.pipe(res);
     });
-    out.on("error", () => { res.writeHead(502, { "Content-Type": "text/plain" }); res.end("no php"); });
+    out.on("error", () => {
+      // Once the head is out a 502 cannot be said any more: writeHead would
+      // throw here and take the whole mock - and every later case - down.
+      if (res.headersSent) { res.destroy(); return; }
+      res.writeHead(502, { "Content-Type": "text/plain" });
+      res.end("no php");
+    });
     req.pipe(out);
   }
 

@@ -1,0 +1,103 @@
+import { spawn } from "node:child_process";
+import { request } from "node:http";
+import { createServer } from "node:net";
+import { fileURLToPath } from "node:url";
+import { test, expect } from "@playwright/test";
+
+// proxy() in mock/api.js hands everything that is not /api/ to php -S and the
+// answer back to the browser. Held here without a browser, against a stand-in
+// for php -S that answers one way per path and then breaks off the way a
+// server can:
+//
+//   /short   announces 500 bytes, sends a few, then FIN
+//   /nobody  announces 500 bytes, sends none, then FIN
+//   /reset   sends the head and a few bytes, then RST
+//   /ok      a whole answer
+//
+// MEASURED before the fix: /short and /nobody left the browser's answer open
+// for good (pipe() never ends it once Node has dropped the cut answer without
+// an "error" listener), and with /nobody not even the head had gone out - a
+// page.goto waits its 30 s on that. /reset took the whole mock down: the
+// request's "error" came after the head and writeHead(502) threw.
+//
+// This does NOT explain the WebKit goto timeout of run 47700200556: php -S
+// sends "/" without a length, so only a reset could cut it, and the mock lived
+// on there. It is what the proxy does with a broken answer, and nothing more.
+
+const MOCK = fileURLToPath(new URL("./api.js", import.meta.url));
+const HEAD = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/html\r\n";
+
+function standIn() {
+  const server = createServer((s) => {
+    s.on("error", () => {});
+    s.once("data", (chunk) => {
+      const path = chunk.toString("latin1").split(" ")[1];
+      if (path === "/ok") { s.end(HEAD + "Content-Length: 2\r\n\r\nok"); return; }
+      s.write(HEAD + "Content-Length: 500\r\n\r\n" + (path === "/nobody" ? "" : "<!doctype html>"));
+      setTimeout(() => (path === "/reset" ? s.resetAndDestroy() : s.end()), 50);
+    });
+  });
+  return new Promise((ok) => server.listen(0, "127.0.0.1", () => ok(server)));
+}
+
+async function freePort() {
+  const s = await standIn();
+  const { port } = s.address();
+  await new Promise((ok) => s.close(ok));
+  return port;
+}
+
+// get answers "hang" if nothing ended within the bound, "error" if the answer
+// broke off, else the status and body.
+function get(port, path) {
+  return new Promise((done) => {
+    const t = setTimeout(() => { r.destroy(); done("hang"); }, 3000);
+    const end = (v) => { clearTimeout(t); done(v); };
+    const r = request({ host: "127.0.0.1", port, path }, (res) => {
+      let body = "";
+      res.on("data", (c) => { body += c; });
+      res.on("end", () => end(res.complete ? `${res.statusCode} ${body}` : "error"));
+      res.on("error", () => end("error"));
+    });
+    r.on("error", () => end("error"));
+    r.end();
+  });
+}
+
+async function startMock(phpPort) {
+  const port = await freePort();
+  const child = spawn(process.execPath, [MOCK], {
+    env: { ...process.env, CD_MOCK_PORT: String(port), CD_PHP_PORT: String(phpPort) },
+    stdio: ["ignore", "pipe", "pipe"],
+  });
+  child.stderr.resume();
+  await new Promise((ok, fail) => {
+    child.stdout.on("data", (c) => { if (String(c).includes("mock api on")) ok(); });
+    child.once("exit", () => fail(new Error("the mock did not start")));
+  });
+  return { port, child };
+}
+
+let php, mock;
+test.beforeAll(async () => {
+  php = await standIn();
+  mock = await startMock(php.address().port);
+});
+test.afterAll(async () => {
+  mock?.child.kill();
+  await new Promise((ok) => php.close(ok));
+});
+
+for (const path of ["/short", "/nobody"]) {
+  test(`an answer cut short (${path}) breaks off at once instead of hanging`, async () => {
+    const t0 = Date.now();
+    expect(await get(mock.port, path)).toBe("error");
+    expect(Date.now() - t0, "well before any test timeout").toBeLessThan(2000);
+  });
+}
+
+test("a reset after the head leaves the mock standing for the next request", async () => {
+  expect(await get(mock.port, "/reset")).toBe("error");
+  expect(mock.child.exitCode, "the mock is still running").toBe(null);
+  expect(await get(mock.port, "/ok")).toBe("200 ok");
+});
