@@ -667,6 +667,15 @@ func TestCheckDataSubRefusesWhatIsNoDataFolder(t *testing.T) {
 	if err := os.Symlink(good, link); err != nil {
 		t.Fatal(err)
 	}
+	// The file and the link belong to the app's user too, so that only what
+	// they are refuses them: as root they would be root's, and the owner check
+	// alone would answer for the kind check.
+	if err := os.Chown(file, int(u.UID), int(u.GID)); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Lchown(link, int(u.UID), int(u.GID)); err != nil {
+		t.Fatal(err)
+	}
 	for _, c := range []struct {
 		what, dir string
 		uid, gid  uint32
