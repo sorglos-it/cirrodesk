@@ -684,13 +684,30 @@ test("the screen survives whatever the service writes", async ({ shell }) => {
         + "\x1b[99999999T\x1b[99999999;99999999H\x1b[99999999;99999999r\x1b[99999999A\x1b[Hgeschafft"
         + "\x1b[1;".repeat(40)
       : Array.from({ length: Math.floor(rand() * 300) }, () => ALPHABET[Math.floor(rand() * ALPHABET.length)]).join("");
+    // Every tenth round the window changes size (review of #296, B1: a saved
+    // cursor outlived a smaller screen, and a fuzz that never resizes cannot
+    // find that). Two font sizes in turn, so every change is a new grid; the
+    // round goes on once the service was told.
+    if (round > 0 && round % 10 === 0) {
+      const before = (await framesOf(shell)).filter((f) => f.kind === "resize").length;
+      await t.out.evaluate((out, px) => {
+        out.style.fontSize = `${px}px`;
+        window.dispatchEvent(new Event("resize"));
+      }, (round / 10) % 2 ? 22 : 10);
+      await expect.poll(async () => (await framesOf(shell)).filter((f) => f.kind === "resize").length)
+        .toBeGreaterThan(before);
+    }
     await shell.evaluate((s) => { window.__cdTest.terminalOutput = s; }, text);
+    const start = Date.now();
     await t.input.press("Enter");
     // Bounded in TIME, not only in memory: a parameter is cut to 65535 and
-    // every count again to the screen. Two fences, so one alone going missing
-    // stays green here (mutant, 06.12.2026: CSI L without the cut to the
-    // screen, 1 of 1 green); both gone, this round never ends (1 of 1 red).
-    if (round === 0) await expect(t.out).toContainText("geschafft", { timeout: 2000 });
+    // every count again to the screen. One sequence of each kind costs little
+    // even with only the first fence; the case above, with three hundred of
+    // each, is the one that needs the second. Timed by the clock (see there).
+    if (round === 0) {
+      await expect(t.out).toContainText("geschafft");
+      expect(Date.now() - start).toBeLessThan(3000);
+    }
   }
   // Whatever state the last answer left: end any string, reset, then a line
   // a shell would write. It has to be on the screen.
@@ -699,18 +716,93 @@ test("the screen survives whatever the service writes", async ({ shell }) => {
   await expect(t.out).toContainText("noch da");
   expect(await t.out.evaluate(() => window.__errs)).toEqual([]);
   const size = (await framesOf(shell)).filter((f) => f.kind === "resize").at(-1);
-  const shape = await t.out.evaluate((out) => ({
+  const shape = await t.out.evaluate((out, n) => ({
     rows: out.children.length,
-    widths: [...new Set([...out.children].map((d) => d.textContent.length))],
-  }));
-  // Every row as wide as the service was told, and the history within its
-  // bound of 1000 lines above the screen.
+    widths: [...new Set([...out.children].slice(-n).map((d) => d.textContent.length))],
+  }), size.rows);
+  // Every row of the screen as wide as the service was told (the history
+  // keeps the widths it had: no reflow), and the history within its bound of
+  // 1000 lines above the screen.
   expect(shape.widths).toEqual([size.cols]);
   expect(shape.rows).toBeLessThanOrEqual(size.rows + 1000);
   expect(shape.rows).toBeGreaterThanOrEqual(size.rows);
   // And the service read every Enter: no frame the controller would refuse
   // went out on the way, answers included.
   noBadFrame(await framesOf(shell));
+});
+
+test("every count the service gives is cut to the screen", async ({ shell }) => {
+  // The cut to 65535 alone still lets one sequence ask for 65535 rows of
+  // work; three hundred of them in one answer are twenty million. Cut to the
+  // screen, the same answer is a few thousand. The marker after them has to
+  // stand there in a time no uncut count could meet.
+  const many = ["L", "M", "S", "T", "@", "P"].map((f) => `\x1b[65535${f}`.repeat(300)).join("");
+  await shell.evaluate((s) => { window.__cdTest.terminalOutput = `\x1b[2;1H${s}\x1b[Hgeschafft`; }, many);
+  const t = await terminal(shell);
+  await ready(t);
+  // Measured by the clock and not by the timeout of expect: a frame whose
+  // script is busy answers the first poll only when it is done, and that
+  // late answer counts as in time (mutants, 06.12.2026: 50 s and green).
+  const start = Date.now();
+  await t.input.press("Enter");
+  await expect(t.out).toContainText("geschafft");
+  expect(Date.now() - start).toBeLessThan(3000);
+  // And a cut count still leaves every row as wide as the screen: a deletion
+  // or insertion of more cells than the row has would make it wider.
+  const cols = (await framesOf(shell)).filter((f) => f.kind === "resize").at(-1).cols;
+  expect(await t.out.evaluate((out) => [...new Set([...out.children].map((d) => d.textContent.length))]))
+    .toEqual([cols]);
+});
+
+test("a count past the screen adds no more rows than the screen has", async ({ shell }) => {
+  // The clock above catches an uncut count only when it is slow; this counts
+  // the work itself (review of #296, B2). Scrolling by 65535 adds at most one
+  // screen of history, and four such counts at most a few screens: an uncut
+  // count would add 65535 rows each.
+  await shell.evaluate(() => {
+    window.__cdTest.terminalOutput = "\x1b[H\x1b[65535L\x1b[65535M\x1b[65535S\x1b[65535Tfertig";
+  });
+  const t = await terminal(shell);
+  await ready(t);
+  await t.out.evaluate((out) => {
+    window.__added = 0;
+    new MutationObserver((list) => {
+      for (const m of list) window.__added += m.addedNodes.length;
+    }).observe(out, { childList: true });
+  });
+  await t.input.press("Enter");
+  await expect(t.out).toContainText("fertig");
+  const rows = (await framesOf(shell)).filter((f) => f.kind === "resize").at(-1).rows;
+  expect(await t.out.evaluate(() => window.__added)).toBeLessThanOrEqual(8 * rows);
+});
+
+test("a cursor saved on a larger screen comes back onto the smaller one", async ({ shell }) => {
+  // Saved on the last row, then the window shrinks, then restored: without a
+  // clamp the cursor stands below the screen and nothing more is drawn
+  // (review of #296, B1). All three ways a program saves a cursor.
+  const t = await terminal(shell);
+  await ready(t);
+  const ways = [["\x1b7", "\x1b8"], ["\x1b[s", "\x1b[u"], ["\x1b[?1049h", "\x1b[?1049l"]];
+  for (const [i, [save, restore]] of ways.entries()) {
+    await t.out.evaluate((out) => {
+      out.style.fontSize = "";
+      window.dispatchEvent(new Event("resize"));
+    });
+    await expect.poll(async () => (await framesOf(shell)).filter((f) => f.kind === "resize").at(-1).rows)
+      .toBeGreaterThan(12);
+    await shell.evaluate((s) => { window.__cdTest.terminalOutput = s; }, `\x1b[999;1H${save}`);
+    await t.input.press("Enter");
+    const big = (await framesOf(shell)).filter((f) => f.kind === "resize").at(-1).rows;
+    await t.out.evaluate((out) => {
+      out.style.fontSize = "26px";
+      window.dispatchEvent(new Event("resize"));
+    });
+    await expect.poll(async () => (await framesOf(shell)).filter((f) => f.kind === "resize").at(-1).rows)
+      .toBeLessThan(big);
+    await shell.evaluate((s) => { window.__cdTest.terminalOutput = s; }, `${restore}noch da ${i}`);
+    await t.input.press("Enter");
+    await expect(t.out).toContainText(`noch da ${i}`);
+  }
 });
 
 test.describe("in English", () => {

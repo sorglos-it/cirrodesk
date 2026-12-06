@@ -600,6 +600,11 @@
       alt.cy = Math.min(alt.cy, r - 1);
       alt.cx = Math.min(alt.cx, c - 1);
     }
+    // The saved cursor too (ESC 7, CSI s, ?1049): restored into a screen that
+    // has fewer rows, it would point past the last one, and from then on
+    // nothing would be drawn (review of #296, B1).
+    saved.cy = Math.min(saved.cy, r - 1);
+    saved.cx = Math.min(saved.cx, c - 1);
     rows = r;
     top = 0;
     bot = r - 1;
