@@ -624,9 +624,10 @@ abweicht, steht der Grund dabei:
   20 Minuten, danach gelöscht. Höchstens 4 KiB der Ausgabe gehen ins Journal. Es gibt **keine**
   Prüfung „neuer als eingebaut": auf einem reinen db-Knoten ist cd-api nicht eingebaut, und
   Migrationen fügen nur hinzu.
-- **API** (`updates.Rollout`): nur bei MariaDB und nur, wenn in diesem Durchgang ein Einbau von
-  cd-api fällig ist. Dann auf dem db-Knoten mit der kleinsten Node-ID bereitlegen und
-  migrieren, **vor** jeder API. Ist kein db-Knoten verbunden, bricht der Durchgang ab
+- **API** (`updates.Rollout`): nur bei MariaDB, und zwar unmittelbar vor dem ersten Einbau von
+  cd-api in diesem Durchgang, an derselben Stelle, an der Modus, Fenster und Freigabe für diesen
+  Einbau entschieden werden (eine Entscheidung, nicht zwei). Dann auf dem db-Knoten mit der
+  kleinsten Node-ID bereitlegen und migrieren, **vor** jedem Einbau einer API. Ist kein db-Knoten verbunden, bricht der Durchgang ab
   (`ErrNoMigrationNode`); scheitert die Migration, ebenso (`ErrMigration`). In beiden Fällen
   wird keine API angefasst, und das Protokoll sagt warum. **SQLite bleibt wie bisher.**
 

@@ -9,6 +9,7 @@ import (
 	"os"
 	"slices"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -975,7 +976,9 @@ func updateNotes(fx fixture, t *testing.T) []string {
 }
 
 // On MariaDB the db server plays the migrations in BEFORE any API gets the new
-// cd-api (P7 (a)): stage there, migrate there, and only then the APIs.
+// cd-api installed (P7 (a)). The file is laid ready on the first API before
+// that -- laying ready changes no running program -- and then, right before
+// its install: stage on the db server, migrate there, install.
 func TestMariaDBMigratesBeforeTheAPIs(t *testing.T) {
 	fx := readyToRoll(t)
 	fx.S.Cfg.DB.Driver = config.DriverMariaDB
@@ -984,9 +987,9 @@ func TestMariaDBMigratesBeforeTheAPIs(t *testing.T) {
 	}
 	got := steps(fx, t)
 	want := []string{
+		"stage " + trust.AutoAPI + " " + ctlNode,
 		"stage " + trust.AutoAPI + " " + dbNode,
 		"migrate " + trust.AutoAPI + " " + dbNode,
-		"stage " + trust.AutoAPI + " " + ctlNode,
 		"install " + trust.AutoAPI + " " + ctlNode,
 	}
 	if len(got) < len(want) || !slices.Equal(got[:len(want)], want) {
@@ -995,7 +998,7 @@ func TestMariaDBMigratesBeforeTheAPIs(t *testing.T) {
 	m := fx.Send.only(core.ActMigrate)
 	p := installParams(t, m[0])
 	// The checksum is that of the very file staged on the db server.
-	staged := sha256.Sum256(fx.Send.only(core.ActStage)[0].file)
+	staged := sha256.Sum256(fx.Send.only(core.ActStage)[1].file)
 	if p.Version != "1.1.0" || !bytes.Equal(p.SHA256, staged[:]) || m[0].hadUser {
 		t.Fatalf("migrate params %+v, with a user: %v", p, m[0].hadUser)
 	}
@@ -1012,6 +1015,7 @@ func TestAFailedMigrationTouchesNoAPI(t *testing.T) {
 		t.Fatalf("Rollout: %v, want ErrAborted and ErrMigration", err)
 	}
 	want := []string{
+		"stage " + trust.AutoAPI + " " + ctlNode,
 		"stage " + trust.AutoAPI + " " + dbNode,
 		"migrate " + trust.AutoAPI + " " + dbNode,
 	}
@@ -1024,7 +1028,8 @@ func TestAFailedMigrationTouchesNoAPI(t *testing.T) {
 	}
 }
 
-// Auflage 4: on MariaDB without a connected db server nothing is sent at all.
+// Auflage 4: on MariaDB without a connected db server no API is installed; the
+// file lies ready on the first one and the round stops before its install.
 func TestMariaDBWithoutADBNodeTouchesNoAPI(t *testing.T) {
 	fx := readyToRoll(t)
 	fx.S.Cfg.DB.Driver = config.DriverMariaDB
@@ -1033,8 +1038,9 @@ func TestMariaDBWithoutADBNodeTouchesNoAPI(t *testing.T) {
 	if !errors.Is(err, ErrAborted) || !errors.Is(err, ErrNoMigrationNode) {
 		t.Fatalf("Rollout: %v, want ErrAborted and ErrNoMigrationNode", err)
 	}
-	if got := steps(fx, t); len(got) != 0 {
-		t.Fatalf("sent without a db node: %v", got)
+	want := []string{"stage " + trust.AutoAPI + " " + ctlNode}
+	if got := steps(fx, t); !slices.Equal(got, want) {
+		t.Fatalf("sent without a db node: %v, want %v", got, want)
 	}
 	if notes := updateNotes(fx, t); len(notes) != 1 || !strings.Contains(notes[0], "no db node") {
 		t.Fatalf("journal: %q", notes)
@@ -1070,5 +1076,41 @@ func TestNoMigrateWithoutAnAPIInstall(t *testing.T) {
 	}
 	if n := len(fx.Send.only(core.ActMigrate)); n != 0 {
 		t.Fatalf("%d migrates without an API install: %v", n, steps(fx, t))
+	}
+}
+
+// The window opens while the round runs: at its start (14:13:20) cd-api is
+// outside "14:14-15:00", by the install of the first API it is inside. The
+// decision to install and the decision to migrate are one decision, so the
+// install that comes is still preceded by the migration. With the two asked
+// apart -- once at the start of the round, once per node -- cd-api went in on
+// a schema nobody had migrated (finding of the review of #280).
+func TestAWindowThatOpensMidRoundStillMigratesFirst(t *testing.T) {
+	fx := readyToRoll(t)
+	fx.S.Cfg.DB.Driver = config.DriverMariaDB
+	if err := fx.U.SetSetting(ctx, core.UpdateSetting{Target: trust.AutoAPI,
+		Mode: store.ModeAuto, Window: "14:14-15:00"}); err != nil {
+		t.Fatalf("SetSetting: %v", err)
+	}
+	var clock atomic.Int64
+	clock.Store(testNow)
+	fx.S.Now = clock.Load
+	report := reportsLikeAController(&fx, func(string, string) string { return "" })
+	fx.Send.onSend = func(s sent) {
+		report(s)
+		// The first file laid ready takes its minute.
+		clock.CompareAndSwap(testNow, testNow+60)
+	}
+	if err := fx.U.Rollout(ctx); err != nil {
+		t.Fatalf("Rollout: %v", err)
+	}
+	got := steps(fx, t)
+	install := slices.Index(got, "install "+trust.AutoAPI+" "+ctlNode)
+	migrate := slices.Index(got, "migrate "+trust.AutoAPI+" "+dbNode)
+	if install < 0 {
+		t.Fatalf("the window never opened for the install: %v", got)
+	}
+	if migrate < 0 || migrate > install {
+		t.Fatalf("cd-api installed without the migration before it: %v", got)
 	}
 }
