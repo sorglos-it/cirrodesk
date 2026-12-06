@@ -511,6 +511,11 @@ const INSTALLED = [
     state: "ok", license: "none", keptData: 0 },
   { id: "de.example.fotos", version: "2.1.0", store: "local", node: "pi-2", active: false,
     state: "unreachable", license: "none", keptData: 0 },
+  // What an uninstall with keepData leaves: no version, so no app, only data.
+  // keptData is 0 because nobody measures it (the knob keptData sets it for a
+  // case that wants a size).
+  { id: "de.example.alt", version: "", store: "local", node: "pi-2", active: false,
+    state: "unreachable", license: "none", keptData: 0 },
 ];
 const NODES = [
   { node: "pi-1", kind: "controller", online: true, roles: ["services"], version: "1.0.0", arch: "arm64" },
@@ -669,6 +674,35 @@ export async function fakeWorld() {
     }
   };
 
+  // The installed rows of this world, as a COPY: deactivate and delete-data
+  // change them, and a case that reads them again afterwards has to see what
+  // the controller would have left.
+  const installed = or("installed", INSTALLED).map((row) => ({
+    ...row,
+    keptData: row.version === "" && Number.isInteger(knobs.keptData) ? knobs.keptData : row.keptData,
+  }));
+
+  // The app a ROOT TASK is about. With a signed task the OPEN carries no
+  // params of its own and only the ones inside the task count, as at the real
+  // controller - so they are read there, and a call without a task has none.
+  const taskApp = (taskBytes) => {
+    if (!(taskBytes instanceof Uint8Array) || taskBytes.length === 0) return "";
+    try {
+      return JSON.parse(fromUtf8(parseTask(parseEnvelope(taskBytes, MAX_TASK).payload).params)).app ?? "";
+    } catch {
+      return "";
+    }
+  };
+
+  // knob refuseRoot: the code (E_FORBIDDEN, E_INTERNAL ...) deactivate and
+  // delete-data are refused with, as a controller does that cannot carry the
+  // task out. The ChannelError is the link's own, like refuseActivate's.
+  const refuseRoot = () => {
+    if (typeof knobs.refuseRoot === "string" && knobs.refuseRoot !== "") {
+      throw new ChannelError(knobs.refuseRoot, "");
+    }
+  };
+
   // The admin's second factor (knob totpOn: switched on from the start).
   // A TEST HOOK as well: a case switches the factor on behind the window's
   // back, which is what another session of the same person does.
@@ -756,7 +790,7 @@ export async function fakeWorld() {
       if (knobs.noCatalog === true) throw new ChannelError(CODES.NOTFOUND, "");
       return await catalogFor(uiHashes());
     },
-    "cd.store/installed": async () => enc.encode(JSON.stringify(or("installed", INSTALLED))),
+    "cd.store/installed": async () => enc.encode(JSON.stringify(installed)),
     "cd.store/updates": async () => enc.encode(JSON.stringify(or("updates", UPDATES))),
     "cd.store/install-key": async () => enc.encode(JSON.stringify(installKey)),
     "cd.store/license": async () => enc.encode(JSON.stringify({ app: TERMINAL, state: "valid" })),
@@ -784,9 +818,29 @@ export async function fakeWorld() {
       if (said !== "") throw new ChannelError(code, said);
       return enc.encode("{}");
     },
-    "cd.store/deactivate": async () => enc.encode("{}"),
+    // What the controller does, by the rules it was given (A-Knöpfe): the
+    // app stays, switched off, and so does its data. An app it does not know
+    // is E_NOTFOUND, as at the API.
+    "cd.store/deactivate": async (_body, _params, taskBytes) => {
+      refuseRoot();
+      const row = installed.find((r) => r.id === taskApp(taskBytes));
+      if (row === undefined) throw new ChannelError(CODES.NOTFOUND, "");
+      row.active = false;
+      return enc.encode("{}");
+    },
     "cd.store/uninstall": async () => enc.encode("{}"),
-    "cd.store/delete-data": async () => enc.encode("{}"),
+    // Only what an uninstall with keepData left is deleted - a row with no
+    // version. An app that is installed answers E_FORBIDDEN, so a data
+    // directory in use can never be pulled out from under it. Asked twice,
+    // the second answer is {} again: the data is gone either way.
+    "cd.store/delete-data": async (_body, _params, taskBytes) => {
+      refuseRoot();
+      const at = installed.findIndex((r) => r.id === taskApp(taskBytes));
+      if (at < 0) return enc.encode("{}");
+      if (installed[at].version !== "") throw new ChannelError(CODES.FORBIDDEN, "");
+      installed.splice(at, 1);
+      return enc.encode("{}");
+    },
     "cd.store/install": async () => enc.encode("{}"),
     // The upload is the one answer this stand-in WORKS OUT instead of making
     // up: it reads the package the shell streamed with the same
