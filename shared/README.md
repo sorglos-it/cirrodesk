@@ -144,9 +144,9 @@ Sie kommt als Vertragsänderung nach der Freigabe der Verträge und vor den Plä
   Update-Ziele ebenso (dazu `system` und Apps); welche Softwareteile ein Server mit seinen Rollen
   braucht, sagt `tunnel.Components`. Ein Release trägt eine eigene Release-Nummer
   (`store.Release.Version`), die über allen Programmen steht, die es ausliefert, und nicht aus
-  der Nummer eines von ihnen kommt (Frage 31 in `docs/thomas-entscheidet.md`). Heute stempelt
-  `tools/build-release.sh` genau diese Nummer in jedes Programm des Releases; eigene
-  Programmnummern daneben trägt ein Release nicht.
+  der Nummer eines von ihnen kommt (Frage 31 in `docs/thomas-entscheidet.md`). Die fünf
+  Programmnummern daneben (Frage 31) sind noch nicht gebaut; bis dahin stempelt
+  `tools/build-release.sh` die Release-Nummer in jedes Programm.
 - **Testdaten**: `shared/testdata/` ist die gemeinsame Wahrheit (Tabelle unten). Go-Tests
   schreiben sie mit dem Schalter `-update`, gezielt mit `-run` auf den Test, der die Datei erzeugt.
   `proof.json` enthält zufällige Schlüssel und entsteht nur bei einer Vertragsänderung neu. Das
