@@ -435,9 +435,12 @@ Einmal-Code eintippen, `Weiter`.
   ist schon gelaufen. Wer dann einen Code eintippt, bekommt: „Diese Anlage ist noch nicht
   fertig eingerichtet. Bitte den Controller des Webservers koppeln." (Punkt 60)
 
-**Ein Passschlüssel ist nicht nötig.** Der erste Verwalter arbeitet mit **Passwort**
-(`proveWithPassword`, `KIND_PASSWORD`, `ALG_EDDSA`, frischer Salt — Punkt 58). Passkeys sind
-die Kür — und sie brauchen den Namen aus Schritt 0.
+**Zum Einrichten reicht das Passwort, für Admins wird ein Passkey empfohlen.** Der erste
+Verwalter arbeitet mit **Passwort** (`proveWithPassword`, `KIND_PASSWORD`, `ALG_EDDSA`, frischer
+Salt — Punkt 58). Ein Admin mit Passwort ist aber nur so sicher wie sein Passwort: Wer es errät
+und die API übernimmt, unterschreibt damit Root-Aufgaben und neue Fassungen der Vertrauensliste.
+TOTP hilft dagegen nicht, denn die Controller sehen es nie (Entwurf 4.5). Deshalb das Admin-Konto
+auf einen **Passkey** umstellen, sobald es geht — Passkeys brauchen den Namen aus Schritt 0.
 
 ### Schritt 7 — Kopplungscode holen (nur hier, nirgends sonst)
 
