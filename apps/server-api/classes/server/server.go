@@ -669,6 +669,12 @@ func (s *Server) minute(ctx context.Context) {
 				return ok
 			}))
 	}
+	// The database nodes under a round of their own: the probe gives each
+	// node the pool's connect deadline, and the heartbeat round above may
+	// have spent its own.
+	probe, cancelProbe := dbwait.Round(ctx)
+	defer cancelProbe()
+	s.missing.checkDB(dbopen.ProbeNodes(probe, s.Cfg.DB), time.Now().Unix())
 	guard.Report()
 	httpapi.Report()
 }
