@@ -101,9 +101,16 @@ func (p *picker) works(i int) {
 // (docs/ausfall-nachtrag.md): SELECT 1 answers, a SELECT from a table and an
 // INSERT get 1047. Without the probe that node got its share of the new
 // connections and failed each one at its first real statement. DO touches no
-// table and needs no right, and the same check refuses it (read, not
-// measured); it would pass with wsrep_dirty_reads on, which
-// templates/galera.cnf keeps off.
+// table and needs no right, and the same check refuses it: SQLCOM_DO is none
+// of the exempt commands, and with no table wsrep_tables_accessible_when_
+// detached is false (branch 11.8, read on 06.12.2026; not measured on a
+// cluster). The MariaDB documentation says the same more coarsely: "By
+// default, when not synchronized with the group (wsrep_ready = OFF), a node
+// rejects all queries other than SET and SHOW" (Galera Cluster System
+// Variables, wsrep_dirty_reads). A ping would not do: COM_PING carries
+// CF_SKIP_WSREP_CHECK and passes on such a node. DO would pass with
+// wsrep_dirty_reads on, because it does not carry CF_CHANGES_DATA, and
+// templates/galera.cnf keeps that off.
 const probe = "DO 1"
 
 // ready runs the probe on a new connection. A node that refuses it is treated
