@@ -385,13 +385,14 @@ func TestEveryReasonIsFromTheClosedList(t *testing.T) {
 	// the code and not to the list falls here; the cases above are what says
 	// that the right one of them reaches the journal.
 	for _, r := range []string{ReasonPlan, ReasonRunDir, ReasonContainer, ReasonTooLarge,
-		ReasonCut, ReasonService, ReasonInternal, ReasonLicense, ReasonLicenseIO, ReasonRestoring} {
+		ReasonCut, ReasonService, ReasonInternal, ReasonLicense, ReasonLicenseIO, ReasonRestoring,
+		ReasonGone} {
 		if !slices.Contains(reasons, r) {
 			t.Errorf("the reason %q is used but not in the list", r)
 		}
 	}
-	if len(reasons) != 10 {
-		t.Errorf("the list holds %d reasons, want the 10 this case names", len(reasons))
+	if len(reasons) != 11 {
+		t.Errorf("the list holds %d reasons, want the 11 this case names", len(reasons))
 	}
 }
 
