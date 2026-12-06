@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/audit"
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/once"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/reason"
 	"github.com/sorglos-it/cirrodesk/shared/core"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
@@ -117,30 +118,72 @@ func TestPairNeedsTheHashOfASecret(t *testing.T) {
 	}
 }
 
-// TestPairSpendsTheSecretBeforeTheMAC holds the order of the handler, which is
-// a decision and not an accident: a wrong MAC costs the attempt, so whoever
-// holds the hash of a code can burn it but cannot guess at the MAC for as long
-// as the code is good.
-func TestPairSpendsTheSecretBeforeTheMAC(t *testing.T) {
+// TestPairChecksTheMACBeforeItSpendsTheSecret holds the order of the handler
+// as Frage 23 decided it on 24.10.2026: whoever holds the hash of a code but
+// not its secret can no longer burn it with a wrong MAC. It replaces
+// TestPairSpendsTheSecretBeforeTheMAC, which held the old order on purpose;
+// what that order guarded against, guessing at the MAC while the code is
+// good, is held by TestThreeWrongMACsLockAPairingCode now.
+func TestPairChecksTheMACBeforeItSpendsTheSecret(t *testing.T) {
 	srv, _ := newServer(t)
 	code, _, err := srv.NewPairCode(ctx)
 	if err != nil {
 		t.Fatalf("code: %v", err)
 	}
 	ctrl, _ := trusttest.NodeKeys(20)
-	w := httptest.NewRecorder()
-	srv.Pair(w, post(pairPath(code), pairBody(t, code, ctrl.Public, []byte("wrong secret!!!!"))))
-	if w.Code != 403 {
-		t.Fatalf("the wrong MAC answered %d", w.Code)
+	for i := 1; i < once.Limit; i++ {
+		w := httptest.NewRecorder()
+		srv.Pair(w, post(pairPath(code), pairBody(t, code, ctrl.Public, []byte("wrong secret!!!!"))))
+		if w.Code != 403 {
+			t.Fatalf("wrong MAC %d answered %d", i, w.Code)
+		}
 	}
-	// The right request now finds nothing left to spend.
+	// The controller that holds the secret still gets in, exactly once.
+	w := httptest.NewRecorder()
+	srv.Pair(w, post(pairPath(code), pairBody(t, code, ctrl.Public, code.Secret)))
+	if w.Code != 204 {
+		t.Fatalf("the right request after wrong ones: %d %s", w.Code, w.Body)
+	}
 	w = httptest.NewRecorder()
 	srv.Pair(w, post(pairPath(code), pairBody(t, code, ctrl.Public, code.Secret)))
 	if w.Code != 403 {
-		t.Fatalf("the secret survived a wrong MAC: %d", w.Code)
+		t.Fatalf("the secret held twice: %d", w.Code)
+	}
+	if list, _ := srv.S.DB.PendingList(ctx); len(list) != 1 {
+		t.Fatalf("pending %v", list)
+	}
+}
+
+// TestThreeWrongMACsLockAPairingCode is the other half of Frage 23: after
+// once.Limit wrong MACs the code is spent, and the right request finds
+// nothing. Without it the new order would let anybody with the hash guess at
+// the MAC for as long as the code lives.
+func TestThreeWrongMACsLockAPairingCode(t *testing.T) {
+	srv, _ := newServer(t)
+	code, _, err := srv.NewPairCode(ctx)
+	if err != nil {
+		t.Fatalf("code: %v", err)
+	}
+	ctrl, _ := trusttest.NodeKeys(20)
+	for i := 1; i <= once.Limit; i++ {
+		w := httptest.NewRecorder()
+		srv.Pair(w, post(pairPath(code), pairBody(t, code, ctrl.Public, []byte("wrong secret!!!!"))))
+		if w.Code != 403 {
+			t.Fatalf("wrong MAC %d answered %d", i, w.Code)
+		}
+	}
+	w := httptest.NewRecorder()
+	srv.Pair(w, post(pairPath(code), pairBody(t, code, ctrl.Public, code.Secret)))
+	if w.Code != 403 {
+		t.Fatalf("the right request after %d wrong MACs answered %d", once.Limit, w.Code)
 	}
 	if list, _ := srv.S.DB.PendingList(ctx); len(list) != 0 {
 		t.Fatalf("pending %v", list)
+	}
+	// Each wrong MAC left its line, and the request after the lock none: it
+	// finds no code, like a hash nobody ever made.
+	if got := pairLog(t, srv); len(got) != once.Limit {
+		t.Fatalf("%d lines, want %d: %+v", len(got), once.Limit, got)
 	}
 }
 

@@ -35,6 +35,7 @@ import (
 	"io"
 	"log/slog"
 	"os"
+	"sync"
 	"time"
 
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/guard"
@@ -205,9 +206,12 @@ func RunService(ctx context.Context, in CallInput) wire.Close {
 	}
 
 	errs := &ring{max: service.MaxStderr}
+	// What the engine says about itself is not the app's (point 78 of the
+	// book): it is kept apart, and runtime bounds it at its source.
+	var said bytes.Buffer
 	code, execErr := in.Engine.Exec(ctx, runtime.Exec{
 		Name: in.Container, Command: in.Command, EnvFile: file,
-		Stdin: stdin, Stdout: in.Out, Stderr: errs,
+		Stdin: stdin, Stdout: in.Out, Stderr: errs, Said: &said,
 	})
 	if pr != nil {
 		// The program is over, so nothing reads the pipe any more: closing
@@ -216,11 +220,15 @@ func RunService(ctx context.Context, in CallInput) wire.Close {
 		pr.Close()
 		<-fed
 	}
-	// One line, after the run, and never a second: how often a service writes
-	// to stderr is the app's to choose and how often this controller writes
-	// must not be.
+	// One line of the app's, after the run, and never a second: how often a
+	// service writes to stderr is the app's to choose and how often this
+	// controller writes must not be. The engine's own line comes once per
+	// text and process (logSaid), whatever the app does.
 	if b := errs.bytes(); len(b) > 0 {
 		logStderr(in.logger(), keysOf(in.Call), b, in.LogStderr)
+	}
+	if said.Len() > 0 {
+		logSaid(in.logger(), keysOf(in.Call), said.String())
 	}
 
 	switch {
@@ -396,6 +404,35 @@ func logStderr(log *slog.Logger, k logKeys, b []byte, full bool) {
 	}
 	log.Info("a service wrote to stderr", "app", k.app, "service", k.service,
 		"action", k.action, "bytes", len(b))
+}
+
+// heard is every text the engine has said about itself in this process.
+// Rootless podman says the same sentences at every call, and a line per call
+// would be a line per channel (TestACallThatWroteNoStderrWritesNoLine), so the
+// journal gets each text once. The uid in podman's sentences makes one text
+// per app; maxHeard bounds what a command repeating them could add.
+var heard = struct {
+	sync.Mutex
+	texts map[string]bool
+}{texts: map[string]bool{}}
+
+const maxHeard = 64
+
+// logSaid writes what the engine said about itself on a call, the first time
+// this process hears that text. It goes in as it is, switch or no switch:
+// runtime.Exec.Said carries nothing but sentences out of a closed list whose
+// only free part is a uid, so nothing the user typed gets here by accident.
+func logSaid(log *slog.Logger, k logKeys, s string) {
+	heard.Lock()
+	fresh := !heard.texts[s] && len(heard.texts) < maxHeard
+	if fresh {
+		heard.texts[s] = true
+	}
+	heard.Unlock()
+	if fresh {
+		log.Info("podman said about itself", "app", k.app, "service", k.service,
+			"action", k.action, "said", s)
+	}
 }
 
 // logger is where this call writes.

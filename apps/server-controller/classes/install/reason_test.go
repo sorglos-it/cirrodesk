@@ -9,6 +9,7 @@ import (
 	"syscall"
 	"testing"
 
+	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/runtime"
 	"github.com/sorglos-it/cirrodesk/shared/store"
 )
 
@@ -254,5 +255,31 @@ func TestTheJournalSaysWhyAnActivationWasRefused(t *testing.T) {
 	}
 	if len(k.lines) != 0 {
 		t.Errorf("a good activation wrote %v", k.lines)
+	}
+}
+
+// A11: what podman said on a create it refused reaches the journal, under the
+// key that names its writer and as printable ASCII. Until 06.12.2026 the line
+// said "something else" and podman's reason was gone (runtime.Said).
+func TestTheJournalSaysWhatPodmanSaidOnAFailedCreate(t *testing.T) {
+	for _, call := range []string{"Create", "Start"} {
+		t.Run(call, func(t *testing.T) {
+			s := newStand(t)
+			j := withJournal(s)
+			s.eng.fail = call
+			s.eng.failWith = errors.Join(errors.New("exit status 125"), &runtime.Said{
+				Text: "podman said: Error: name is in use\n\x1b[31mred\x1b[0m"})
+			if _, err := s.activate(); err == nil {
+				t.Fatal("the activation came off")
+			}
+			line := j.only(t)
+			want := "podman said: Error: name is in use|?[31mred?[0m"
+			if line["podman"] != want {
+				t.Fatalf("podman=%q, want %q", line["podman"], want)
+			}
+			if line["step"] != "container" || line["reason"] != reasonOther {
+				t.Errorf("step=%q reason=%q, want container and the kind", line["step"], line["reason"])
+			}
+		})
 	}
 }

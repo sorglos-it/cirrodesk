@@ -152,6 +152,7 @@ const (
 	MaxClosePayload    = 4 << 10
 	MaxParams          = 8 << 10
 	MaxMessageText     = 256
+	MaxCode            = 32              // a Code in a CLOSE, known to this build or not
 	HandshakeSize      = 48              // Noise_KK message 1 or 2 with an empty payload: 32-byte key, 16-byte tag
 	MaxE2EPlaintext    = MaxPayload - 16 // 65498: plaintext of one end-to-end Noise message in a DATA frame
 	MaxCallResult      = 8 << 20         // result of a call-style channel (core.Flow)
@@ -444,8 +445,17 @@ const (
 	StatusError Status = "error"
 )
 
-// Code names an error.
+// Code names an error. Every code has the form of codePattern, at most
+// MaxCode bytes. A reader takes a code of that form that it does not know and
+// treats it as an unknown error instead of a broken frame: the list grows
+// with later versions, and API, controller and web interface are updated one
+// by one, so such a code comes from a newer peer. Its Message is "", and a
+// relay passes it on unchanged.
 type Code string
+
+// codePattern is the form of a code: "E_" and groups of capitals and digits
+// joined by single underscores.
+var codePattern = regexp.MustCompile(`^E_[A-Z0-9]+(?:_[A-Z0-9]+)*$`)
 
 const (
 	CodeForbidden   Code = "E_FORBIDDEN"
@@ -491,7 +501,8 @@ var messages = map[Code]string{
 	CodeNotSetUp:    "CirroDesk ist noch nicht eingerichtet.",
 }
 
-// Message returns the German text shown to users.
+// Message returns the German text shown to users, and "" for a code this
+// build does not know.
 func (c Code) Message() string { return messages[c] }
 
 // Close is the payload of a CLOSE frame.
@@ -530,7 +541,8 @@ func (c Close) Validate() error {
 			return ErrClose
 		}
 	case StatusError:
-		if _, ok := messages[c.Code]; !ok {
+		// The form and not the list: see Code.
+		if len(c.Code) > MaxCode || !codePattern.MatchString(string(c.Code)) {
 			return ErrClose
 		}
 	default:
