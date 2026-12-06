@@ -1027,3 +1027,188 @@ test("\"Jetzt nachsehen\" asks the API to fetch the stores, and then draws again
   expect(seq.slice(at)).toContain("cd.store/sources");
   await expect(page.locator(".approw")).toHaveCount(3);
 });
+
+// ------------------------------------------- switching off and deleting data
+//
+// Two buttons on the "Installiert" tab, both ROOT TASKS the shell signs like
+// the uninstall. What the stand-in answers (shell/fake-link.js) follows the
+// rules the controller is given: deactivate keeps the row and its data and
+// only turns it off, delete-data takes away a row that has no version - what
+// an uninstall with keepData left - and refuses an installed app.
+
+// The row the stand-in has by default carries no size (nobody measures it); the
+// knob gives one to the cases that want a size in the question.
+const SIZED = { keptData: 3 * 1024 * 1024 };
+const installedTab = async (page, world = {}) => {
+  await store(page, world);
+  await tab(page, "Installiert").click();
+  await expect(page.locator(".instrow").first()).toBeVisible();
+};
+const rowOf = (page, id) => page.locator(".instrow", { hasText: id });
+
+test("an active app can be switched off, and its row stays with its data", async ({ page }) => {
+  await installedTab(page);
+  const row = rowOf(page, "org.sorglos.terminal");
+  // Only an app that is on has the button; the one that is off has none.
+  await expect(rowOf(page, "de.example.fotos").getByRole("button", { name: /deaktivieren/ })).toHaveCount(0);
+  await row.getByRole("button", { name: "org.sorglos.terminal deaktivieren" }).click();
+  await expect.poll(() => names(page)).toContain("cd.store/deactivate");
+  const t = await sentTask(page, "deactivate");
+  expect(t.app).toBe("cd.store");
+  expect(t.service).toBe("controller");
+  expect(t.action).toBe("deactivate");
+  expect(t.node).toBe("pi-1");
+  expect(t.hasSignature).toBe(true);
+  expect(t.params).toEqual({ app: "org.sorglos.terminal" });
+  await expect(page.getByRole("alert")).toContainText("Die App ist deaktiviert. Ihre Daten bleiben erhalten.");
+  // Drawn again from what the controller left: still there, now off, no button.
+  await expect(row).toContainText("Ausgeschaltet");
+  await expect(row.getByRole("button", { name: /deaktivieren/ })).toHaveCount(0);
+  await expect(row.getByRole("button", { name: /entfernen|Entfernen|Remove/ })).toHaveCount(1);
+});
+
+test("a refused deactivation says why and leaves the app on", async ({ page }) => {
+  await installedTab(page, { refuseRoot: "E_FORBIDDEN" });
+  const row = rowOf(page, "org.sorglos.terminal");
+  await row.getByRole("button", { name: "org.sorglos.terminal deaktivieren" }).click();
+  await expect(page.getByRole("alert")).toContainText("Systemrechte");
+  await expect(row).not.toContainText("Ausgeschaltet");
+  await expect(row.getByRole("button", { name: /deaktivieren/ })).toHaveCount(1);
+});
+
+test("kept data is a row of its own with one button, and the question names the size", async ({ page }) => {
+  await installedTab(page, SIZED);
+  const row = rowOf(page, "de.example.alt");
+  await expect(row).toContainText("Nur noch aufgehobene Daten (3 MiB)");
+  // Nothing else can be done with a row that is no app any more.
+  await expect(row.getByRole("button")).toHaveCount(1);
+  await row.getByRole("button", { name: "Aufgehobene Daten von de.example.alt löschen" }).click();
+  await expect(row.getByRole("alert")).toContainText("(3 MiB)");
+  await expect(row.getByRole("alert")).toContainText("endgültig gelöscht");
+  // Asking sends nothing, and the question is no dialog of the browser.
+  expect(await names(page)).not.toContain("cd.store/delete-data");
+});
+
+test("a question that is answered with no sends nothing and the row is as it was", async ({ page }) => {
+  await installedTab(page, SIZED);
+  const row = rowOf(page, "de.example.alt");
+  await row.getByRole("button", { name: "Aufgehobene Daten von de.example.alt löschen" }).click();
+  await row.getByRole("button", { name: "Abbrechen", exact: true }).click();
+  await expect(row.getByRole("alert")).toHaveCount(0);
+  await expect(row.getByRole("button", { name: "Aufgehobene Daten von de.example.alt löschen" })).toBeVisible();
+  expect(await names(page)).not.toContain("cd.store/delete-data");
+});
+
+test("kept data is deleted for good after the question, with a signed root task", async ({ page }) => {
+  await installedTab(page, SIZED);
+  const row = rowOf(page, "de.example.alt");
+  await row.getByRole("button", { name: "Aufgehobene Daten von de.example.alt löschen" }).click();
+  await row.getByRole("button", { name: "Aufgehobene Daten von de.example.alt endgültig löschen" }).click();
+  // Critical, so the trust list may ask once more - only when it does.
+  const box = page.getByRole("dialog", { name: "Bitte bestätigen" });
+  if (await box.isVisible().catch(() => false)) await answerConfirm(page);
+  await expect.poll(() => names(page)).toContain("cd.store/delete-data");
+  const t = await sentTask(page, "delete-data");
+  expect(t.app).toBe("cd.store");
+  expect(t.service).toBe("controller");
+  expect(t.action).toBe("delete-data");
+  expect(t.node).toBe("pi-2");
+  expect(t.hasSignature).toBe(true);
+  expect(t.params).toEqual({ app: "de.example.alt" });
+  await expect(page.getByRole("alert")).toContainText("Die aufgehobenen Daten sind gelöscht.");
+  // The controller took the row away, and the list is read again.
+  await expect(rowOf(page, "de.example.alt")).toHaveCount(0);
+});
+
+test("a refused deletion leaves the data in place and says why", async ({ page }) => {
+  await installedTab(page, { keptData: 0, refuseRoot: "E_FORBIDDEN" });
+  const row = rowOf(page, "de.example.alt");
+  await row.getByRole("button", { name: "Aufgehobene Daten von de.example.alt löschen" }).click();
+  await row.getByRole("button", { name: "Aufgehobene Daten von de.example.alt endgültig löschen" }).click();
+  const box = page.getByRole("dialog", { name: "Bitte bestätigen" });
+  if (await box.isVisible().catch(() => false)) await answerConfirm(page);
+  await expect(page.getByRole("alert")).toContainText("Systemrechte");
+  // The row is still there, the question is gone, and a second press is a new question.
+  await expect(row).toBeVisible();
+  await expect(row.getByRole("alert")).toHaveCount(0);
+  await expect(row.getByRole("button", { name: "Aufgehobene Daten von de.example.alt löschen" })).toBeVisible();
+});
+
+test("a size nobody measured gives a sentence with no size, and an installed app has no delete button", async ({ page }) => {
+  await installedTab(page);
+  const row = rowOf(page, "de.example.alt");
+  await expect(row).toContainText("Nur noch aufgehobene Daten · pi-2");
+  await row.getByRole("button", { name: "Aufgehobene Daten von de.example.alt löschen" }).click();
+  await expect(row.getByRole("alert")).toHaveText(
+    "Die aufgehobenen Daten von de.example.alt werden endgültig gelöscht. Das lässt sich nicht rückgängig machen.");
+  await expect(row.getByRole("alert")).not.toContainText("MiB");
+  await expect(rowOf(page, "org.sorglos.terminal").getByRole("button", { name: /Aufgehobene Daten/ })).toHaveCount(0);
+});
+
+// The button belongs to a row with no version, not to a row with kept bytes: an
+// installed app that has bytes counted is still an app and gets the app buttons.
+test("an installed app with kept bytes counted is no kept-data row", async ({ page }) => {
+  await installedTab(page, { installed: [
+    { id: "org.sorglos.terminal", version: "1.0.0", store: "local", node: "pi-1", active: true,
+      state: "ok", license: "none", keptData: 5 * 1024 * 1024 },
+  ] });
+  const row = rowOf(page, "org.sorglos.terminal");
+  await expect(row.getByRole("button", { name: /Aufgehobene Daten/ })).toHaveCount(0);
+  await expect(row).not.toContainText("Nur noch aufgehobene Daten");
+  await expect(row.getByRole("button", { name: /deaktivieren/ })).toHaveCount(1);
+  await expect(row.getByRole("button", { name: /entfernen|Entfernen|Remove/ })).toHaveCount(1);
+});
+
+// The panel is drawn anew after every press, so the pressed button is gone and
+// the keyboard would start at the top again. These walk the same paths with the
+// keys only, and say where the focus is after each step.
+const WIPE = "Aufgehobene Daten von de.example.alt löschen";
+const WIPE_YES = "Aufgehobene Daten von de.example.alt endgültig löschen";
+
+test("the keyboard lands on Cancel when the question opens, and back on the button after it", async ({ page }) => {
+  await installedTab(page, SIZED);
+  const row = rowOf(page, "de.example.alt");
+  await row.getByRole("button", { name: WIPE }).focus();
+  await page.keyboard.press("Enter");
+  // Cancel, not the deletion: a second Enter must never be the one that deletes.
+  await expect(row.getByRole("button", { name: "Abbrechen", exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
+  expect(await names(page)).not.toContain("cd.store/delete-data");
+  await expect(row.getByRole("button", { name: WIPE })).toBeFocused();
+});
+
+test("after the data is deleted the keyboard is on the list again, not on the page", async ({ page }) => {
+  await installedTab(page, SIZED);
+  const row = rowOf(page, "de.example.alt");
+  await row.getByRole("button", { name: WIPE }).focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Shift+Tab");
+  await expect(row.getByRole("button", { name: WIPE_YES })).toBeFocused();
+  await page.keyboard.press("Enter");
+  const box = page.getByRole("dialog", { name: "Bitte bestätigen" });
+  if (await box.isVisible().catch(() => false)) await answerConfirm(page);
+  await expect(rowOf(page, "de.example.alt")).toHaveCount(0);
+  await expect(page.locator(".rows button").first()).toBeFocused();
+});
+
+test("a refused deletion leaves the keyboard on the row's button", async ({ page }) => {
+  await installedTab(page, { keptData: 0, refuseRoot: "E_FORBIDDEN" });
+  const row = rowOf(page, "de.example.alt");
+  await row.getByRole("button", { name: WIPE }).focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Enter");
+  const box = page.getByRole("dialog", { name: "Bitte bestätigen" });
+  if (await box.isVisible().catch(() => false)) await answerConfirm(page);
+  await expect(page.getByRole("alert")).toContainText("Systemrechte");
+  await expect(row.getByRole("button", { name: WIPE })).toBeFocused();
+});
+
+test("after switching an app off the keyboard stays in its row", async ({ page }) => {
+  await installedTab(page);
+  const row = rowOf(page, "org.sorglos.terminal");
+  await row.getByRole("button", { name: "org.sorglos.terminal deaktivieren" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(row).toContainText("Ausgeschaltet");
+  await expect(row.getByRole("button", { name: /entfernen|Entfernen|Remove/ })).toBeFocused();
+});

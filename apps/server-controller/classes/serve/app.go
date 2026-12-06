@@ -33,6 +33,7 @@ import (
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/e2e"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/link"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/runtime"
+	"github.com/sorglos-it/cirrodesk/shared/dbapi"
 	"github.com/sorglos-it/cirrodesk/shared/noisep"
 	"github.com/sorglos-it/cirrodesk/shared/service"
 	"github.com/sorglos-it/cirrodesk/shared/store"
@@ -209,6 +210,33 @@ func (s *Server) ensure(ctx context.Context, app, name string, l runtime.Limits)
 	// user then says "lstat /run/cd/cd-terminal-439982dd: no such file or
 	// directory" and ends with a status of its own, which is Running below
 	// answering an error, which was E_UNREACHABLE with no line anywhere.
+	//
+	// Held from the question to the start: a restore that takes the app in
+	// between would otherwise find its container started again on the data
+	// it is swapping, and a removal would find it started again after its
+	// stop. Taken before the runtime directory, so that a channel of an app
+	// that is gone makes none either.
+	if s.d.Guard != nil {
+		release, ok := s.d.Guard(app)
+		if !ok {
+			return refuse(wire.CodeUnreachable), ReasonRestoring
+		}
+		defer release()
+	}
+	// The row again, under the guard. access read it when the channel came
+	// in, and a removal may have written "inactive" since: it ends the
+	// channels it finds (Server.hangup), and this read is what catches the
+	// one that entered the list after that - without it the start below
+	// would bring back a container the removal had just stopped.
+	if s.d.State != nil {
+		row, err := s.d.State.App(ctx, app)
+		if errors.Is(err, dbapi.ErrNotFound) || (err == nil && !row.Active) {
+			return refuse(wire.CodeNotFound), ReasonGone
+		}
+		if err != nil {
+			return refuse(wire.CodeInternal), ReasonInternal
+		}
+	}
 	if s.d.Prepare != nil {
 		if err := s.d.Prepare(ctx, app); err != nil {
 			return refuse(wire.CodeUnreachable), ReasonRunDir
@@ -234,6 +262,10 @@ func (s *Server) ensure(ctx context.Context, app, name string, l runtime.Limits)
 // runApp runs the service of the app behind a handshake that stands.
 func (s *Server) runApp(ctx context.Context, ch *link.Channel, sess *e2e.Session,
 	d access.Decision, first wire.E2EMessage) error {
+	// In the list a removal ends (remove.go), before the container is asked
+	// about: a removal that writes the row after this line finds the channel
+	// here, and one that wrote it before is caught by the read in ensure.
+	defer s.open.join(d.App.ID, ch)()
 	// The one line this channel may leave, whichever station writes it
 	// (reason.go, once).
 	o := &once{}

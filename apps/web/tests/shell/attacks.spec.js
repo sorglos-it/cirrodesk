@@ -352,13 +352,12 @@ test("the shell bounds an end-to-end answer, and it is the only side that can", 
   // the task report rather than fixed in tests/mock/ - that folder belongs to
   // another task that is running right now.
   //
-  //  1. ONE END-TO-END CHANNEL PER LINK. When a controller's inner END arrives,
-  //     the mock deletes its channel at once (innerEnd), and the CLOSE the
-  //     shell sends back then lands on a channel the mock no longer knows -
-  //     which it answers by tearing the whole socket down. Measured: a second
-  //     openE2E on the same link answers E_UNREACHABLE. shell/channels.spec.js
-  //     never sees it because its case closes the link straight after. So the
-  //     control and the attempt get a session each.
+  //  1. (Gone since the mock keeps a channel until the client's CLOSE: it used
+  //     to forget the channel the moment its inner END was out, took the
+  //     frames still under way for a protocol error and shut the socket, so a
+  //     second openE2E on the same link could answer E_UNREACHABLE and this
+  //     case needed a link for each channel. shell/channels.spec.js holds the
+  //     case that keeps it gone.)
   //  2. EIGHT BYTES AND NOT MORE. Whatever the controller side has seen in the
   //     clear goes into world.secrets for the rest of the mock's life, and
   //     every frame of every later session is then scanned for it with
@@ -382,14 +381,11 @@ test("the shell bounds an end-to-end answer, and it is the only side that can", 
     await okCh.write(bytes);
     await okCh.end();
     const whole = (await okCh.result(1 << 16)).length;
-    first.close();
-
 
     // THE ATTEMPT. A bound smaller than what comes back. These bytes are
     // inside the Noise session to the controller, so the API cannot even see
     // them - if the shell does not stop here, nothing does.
-    const second = await connectForTest();
-    const bigCh = await second.openE2E(where.app, where.service, where.action, params);
+    const bigCh = await first.openE2E(where.app, where.service, where.action, params);
     await bigCh.write(bytes);
     await bigCh.end();
     let code = "none";
@@ -399,7 +395,7 @@ test("the shell bounds an end-to-end answer, and it is the only side that can", 
     } catch (e) {
       code = e.code ?? String(e);
     }
-    second.close();
+    first.close();
     return { whole, code };
   });
   expect(out.whole, "the control really carried the whole answer").toBe(8);

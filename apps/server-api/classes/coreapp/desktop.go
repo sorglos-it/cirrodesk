@@ -151,13 +151,14 @@ func (d *Dispatcher) apps(ctx context.Context, rq *Call) ([]byte, error) {
 	if err != nil {
 		return nil, failWhy(wire.CodeUnreachable, reason.DB)
 	}
-	out := make([]core.DesktopApp, 0, len(list)+2)
-	// The two core apps are always there and only for admins; their UI is part
-	// of the shell, so they carry no entry and no node.
+	out := make([]core.DesktopApp, 0, len(list)+3)
+	// The core apps are always there and only for admins; their UI is part of
+	// the shell, so they carry no entry and no node.
 	if rq.Admin {
 		out = append(out,
 			core.DesktopApp{ID: core.AppStore, Name: "App-Store", State: core.AppOK, Core: true},
-			core.DesktopApp{ID: core.AppUsers, Name: "Benutzer & Rechte", State: core.AppOK, Core: true})
+			core.DesktopApp{ID: core.AppUsers, Name: "Benutzer & Rechte", State: core.AppOK, Core: true},
+			core.DesktopApp{ID: core.AppBackup, Name: "Sicherung", State: core.AppOK, Core: true})
 	}
 	for _, a := range list {
 		if !a.Active || a.Version == "" || !rq.Rights[a.ID+"/"+core.RightUse] {
@@ -366,11 +367,21 @@ func (d *Dispatcher) totpConfirm(ctx context.Context, rq *Call) ([]byte, error) 
 		// was switched on since. After take, so the secret is spent here too.
 		return nil, failWhy(wire.CodeForbidden, reason.FactorOn)
 	}
-	if !d.Login.CheckTOTP(dbapi.User{TOTP: sealed}, p.Code, rq.S.Now()) {
+	ok, err = d.Login.CheckTOTP(ctx, id, sealed, p.Code, rq.S.Now())
+	if err != nil {
+		return nil, failWhy(wire.CodeUnreachable, reason.DB)
+	}
+	if !ok {
 		return nil, failWhy(wire.CodeForbidden, reason.Factor)
 	}
-	row.TOTP = sealed
-	if err := rq.S.DB.UserPut(ctx, row); err != nil {
+	// Only from off: switched on by another session since the row was read,
+	// that one stands and this secret does not land over it.
+	switch err := rq.S.DB.UserSetTOTP(ctx, id, nil, sealed); {
+	case errors.Is(err, dbapi.ErrUsed):
+		return nil, failWhy(wire.CodeForbidden, reason.FactorOn)
+	case errors.Is(err, dbapi.ErrNotFound):
+		return nil, failWhy(wire.CodeNotFound, reason.UserUnknown)
+	case err != nil:
 		return nil, failWhy(wire.CodeUnreachable, reason.DB)
 	}
 	return result(struct{}{})
@@ -402,14 +413,25 @@ func (d *Dispatcher) totpOff(ctx context.Context, rq *Call) ([]byte, error) {
 	if wait > 0 {
 		return nil, failWhy(wire.CodeLocked, reason.FactorLocked)
 	}
-	if !d.Login.CheckTOTP(row, p.Code, now) {
+	ok, err = d.Login.CheckTOTP(ctx, id, row.TOTP, p.Code, now)
+	if err != nil {
+		return nil, failWhy(wire.CodeUnreachable, reason.DB)
+	}
+	if !ok {
 		// A count that cannot be written still refuses the code; the refusal
-		// is what protects the factor, the count only slows the next try.
+		// is what protects the factor, the count only slows the next try. A
+		// code used before counts here like a wrong one (checkTOTP).
 		_ = lock.Fail(ctx, rq.S.DB, row.Name, now)
 		return nil, failWhy(wire.CodeForbidden, reason.Factor)
 	}
-	row.TOTP = nil
-	if err := rq.S.DB.UserPut(ctx, row); err != nil {
+	// Only from the secret the code was checked against: changed by another
+	// session since, the code says nothing about what is there now.
+	switch err := rq.S.DB.UserSetTOTP(ctx, id, row.TOTP, nil); {
+	case errors.Is(err, dbapi.ErrUsed):
+		return nil, failWhy(wire.CodeForbidden, reason.FactorMoved)
+	case errors.Is(err, dbapi.ErrNotFound):
+		return nil, failWhy(wire.CodeNotFound, reason.UserUnknown)
+	case err != nil:
 		return nil, failWhy(wire.CodeUnreachable, reason.DB)
 	}
 	return result(struct{}{})

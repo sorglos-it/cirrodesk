@@ -135,13 +135,15 @@ type PendingAPI struct {
 // NodeInfo is a row of cd.users/nodes: a part of the installation as the API
 // that answers sees it, so that the admin can pick the node of an activate
 // task and see whether a part is missing (A8a). Controllers and API servers
-// are the nodes of the trust list; Kind PartDB is reserved for the database
-// nodes and has no rows yet. Roles, Version and Arch are what a controller
+// are the nodes of the trust list, Node their ID (wire.ValidName). Kind
+// PartDB is a MariaDB node of the API's db.nodes, Node its host:port
+// (trust.ValidHostPort); it is online while the last minute round found it
+// synced in the Galera cluster, and SQLite has no such rows. Roles, Version and Arch are what a controller
 // said in its last hello to this API (tunnel.Hello) and are empty for every
 // other kind; nothing here is signed, and a controller refuses a task it
 // cannot carry out.
 type NodeInfo struct {
-	Node   string `json:"node"`   // node ID in the trust list
+	Node   string `json:"node"`   // node ID in the trust list; host:port for PartDB
 	Kind   string `json:"kind"`   // trust.NodeController, trust.NodeAPI or PartDB
 	Online bool   `json:"online"` // a controller: it has a tunnel to this API now; an API: its heartbeat changed in the last three minutes
 	// Since is set only while the part counts as missing, two minute rounds
@@ -224,6 +226,30 @@ type UploadResult struct {
 type LicenseResult struct {
 	App   string `json:"app"`
 	State string `json:"state"`
+}
+
+// MaxLicenseResult bounds a LicenseResult while it is decoded: an app ID of
+// wire.ValidAppID written out in \u escapes still fits.
+const MaxLicenseResult = 1024
+
+// ErrLicenseResult reports a malformed LicenseResult.
+var ErrLicenseResult = errors.New("core: malformed licence result")
+
+// ParseLicenseResult checks the answer of cd.store/controller/license: at
+// most MaxLicenseResult bytes of strict JSON (enc.Budget), App a valid
+// non-core app ID, State one of LicenseNone, LicenseValid, LicenseGrace and
+// LicenseExpired - what the web mirror (contracts/core.js) takes as well.
+// Every failure is ErrLicenseResult.
+func ParseLicenseResult(b []byte) (LicenseResult, error) {
+	var r LicenseResult
+	if (enc.Budget{Size: MaxLicenseResult}).Decode(b, &r) != nil || !validApp(r.App) {
+		return LicenseResult{}, ErrLicenseResult
+	}
+	switch r.State {
+	case LicenseNone, LicenseValid, LicenseGrace, LicenseExpired:
+		return r, nil
+	}
+	return LicenseResult{}, ErrLicenseResult
 }
 
 // InstallKey answers cd.store/install-key; the admin gives it to the shop when buying.

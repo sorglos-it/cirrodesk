@@ -51,5 +51,18 @@
   "store.confirm.short": "La conferma non è bastata. Riprova.",
   "store.node.refused": "La macchina non l'ha accettato. Riprova.",
   "store.node.says": "La macchina dice: {text}",
-  "store.node.noroot": "Su questo server mancano i diritti di sistema per farlo. Si assegnano in «Utenti e diritti», scheda «Server», con «Modifica diritti di sistema»."
+  "store.node.noroot": "Su questo server mancano i diritti di sistema per farlo. Si assegnano in «Utenti e diritti», scheda «Server», con «Modifica diritti di sistema».",
+  "store.inst.deactivate": "Disattiva",
+  "store.inst.deactivate.for": "Disattiva {name}",
+  "store.inst.deactivated": "L'app è disattivata. I suoi dati vengono conservati.",
+  "store.inst.dataonly": "Restano solo dati conservati ({size})",
+  "store.inst.wipe": "Elimina i dati conservati",
+  "store.inst.wipe.for": "Elimina i dati conservati di {name}",
+  "store.inst.wipe.ask": "I dati conservati di {name} ({size}) verranno eliminati definitivamente. L'operazione non si può annullare.",
+  "store.inst.wipe.yes": "Elimina definitivamente",
+  "store.inst.wipe.yes.for": "Elimina definitivamente i dati conservati di {name}",
+  "store.inst.wipe.no": "Annulla",
+  "store.inst.wiped": "I dati conservati sono stati eliminati.",
+  "store.inst.dataonly.nosize": "Restano solo dati conservati",
+  "store.inst.wipe.ask.nosize": "I dati conservati di {name} verranno eliminati definitivamente. L'operazione non si può annullare."
 }

@@ -2,6 +2,15 @@ package mariadb_test
 
 import (
 	"context"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"encoding/pem"
+	"fmt"
+	"math/big"
+	"net"
 	"os"
 	"os/exec"
 	"strconv"
@@ -63,7 +72,7 @@ func fresh(t *testing.T) dbapi.Store {
 			t.Fatalf("%s leeren: %v", table, err)
 		}
 	}
-	s, err := mariadb.Open(clusterConfig(t, false))
+	s, err := mariadb.Open(context.Background(), clusterConfig(t, false))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,4 +155,118 @@ func TestFailover(t *testing.T) {
 	if err := write(999); err != nil {
 		t.Errorf("nachdem der Knoten zurück ist: %v", err)
 	}
+}
+
+// TestTheClusterRefusesAStrangeCAOrName holds against the real cluster what
+// cluster_test.go holds against fake nodes: a node is reached only with the CA
+// of the installation and under a name its certificate carries. Each node is
+// asked on its own, and each case is a difference: the same node, the same
+// account, once as configured (it has to answer, or a dead cluster would pass
+// here) and once with only the CA or only the name changed (it must not).
+// The pool reports a failed node as "no database node can be reached" and
+// keeps the TLS error out of that (measured 06.12.2026 against the fake
+// nodes), so the difference is what this case reads, not an x509 error type.
+//
+// The other name is the same server reached another way: the IP of a DNS
+// name, the reverse name of an IP. If the certificate carries that name as
+// well, the case cannot measure anything and fails with that reason instead
+// of passing; the MariaDB job of the CI runs with no skip at all.
+func TestTheClusterRefusesAStrangeCAOrName(t *testing.T) {
+	cfg := clusterConfig(t, false)
+	foreign := foreignCA(t)
+	for _, node := range cfg.Nodes {
+		one := cfg
+		one.Nodes = []string{node}
+		if err := ping(t, one); err != nil {
+			t.Fatalf("%s does not answer as configured, so nothing here would be measured: %v", node, err)
+		}
+		t.Run(node+" with a foreign CA", func(t *testing.T) {
+			strange := one
+			strange.CA = foreign
+			if err := ping(t, strange); err == nil {
+				t.Fatalf("%s was reached with a CA that is not the installation's", node)
+			}
+		})
+		t.Run(node+" under another name", func(t *testing.T) {
+			other, err := otherName(node)
+			if err != nil {
+				t.Fatalf("%s: no other name of the same server to try (%v); "+
+					"the CI has to give the node one its certificate does not carry", node, err)
+			}
+			strange := one
+			strange.Nodes = []string{other}
+			if err := ping(t, strange); err == nil {
+				t.Fatalf("%s was reached as %s: either the name is not checked, or the certificate "+
+					"carries %s as well and this case measures nothing - fix the certificate of the CI then",
+					node, other, other)
+			}
+		})
+	}
+}
+
+// ping opens a pool for cfg and asks it once, under a deadline of its own.
+// Only the answer of the ping counts as a refusal: a pool that cannot even be
+// opened is a broken configuration, and taking it for a refusal would let a
+// case pass without a single handshake.
+func ping(t *testing.T, cfg config.DB) error {
+	t.Helper()
+	db, err := mariadb.OpenDB(cfg)
+	if err != nil {
+		t.Fatalf("the pool for %v cannot be opened, so no handshake was tried: %v", cfg.Nodes, err)
+	}
+	defer db.Close()
+	c, cancel := context.WithTimeout(ctx, 30*time.Second)
+	defer cancel()
+	return db.PingContext(c)
+}
+
+// otherName is host:port of the same server under another host: the IPv4
+// address of a DNS name, or the first reverse name of an IP.
+func otherName(node string) (string, error) {
+	host, port, err := net.SplitHostPort(node)
+	if err != nil {
+		return "", err
+	}
+	if net.ParseIP(host) != nil {
+		names, err := net.LookupAddr(host)
+		if err != nil {
+			return "", err
+		}
+		for _, n := range names {
+			if n = strings.TrimSuffix(n, "."); n != "" && !strings.EqualFold(n, host) {
+				return net.JoinHostPort(strings.ToLower(n), port), nil
+			}
+		}
+		return "", fmt.Errorf("%s has no reverse name", host)
+	}
+	addrs, err := net.LookupHost(host)
+	if err != nil {
+		return "", err
+	}
+	for _, a := range addrs {
+		if ip := net.ParseIP(a); ip != nil && ip.To4() != nil {
+			return net.JoinHostPort(a, port), nil
+		}
+	}
+	return "", fmt.Errorf("%s has no IPv4 address", host)
+}
+
+// foreignCA is the PEM of a CA made for this case alone: valid, and not the
+// installation's.
+func foreignCA(t *testing.T) string {
+	t.Helper()
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tmpl := &x509.Certificate{
+		SerialNumber: big.NewInt(1), Subject: pkix.Name{CommonName: "cd-foreign-ca"},
+		NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour),
+		IsCA: true, BasicConstraintsValid: true, KeyUsage: x509.KeyUsageCertSign,
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tmpl, tmpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}))
 }

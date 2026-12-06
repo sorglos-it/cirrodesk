@@ -67,6 +67,11 @@ type RestoreConfig struct {
 	// to happen after every restart of the machine and before the container
 	// starts, because the keys live in the kernel and not on the disk.
 	Unlock func(ctx context.Context, app string) error
+	// Recover finishes or takes back a restore of the app's data that
+	// stopped with this controller (classes/backup.Node.RecoverApp). It runs
+	// right after Unlock, before the container: a container must never start
+	// on half swapped data. nil: nothing to recover.
+	Recover func(ctx context.Context, app string) error
 	// Licensed says whether an app may run at all (license.Allowed). Its error
 	// is "nobody could say", which is not the same as "no": an app it cannot
 	// answer for stays off and is logged, and the Reporter leaves it out of
@@ -175,6 +180,13 @@ func (c RestoreConfig) one(ctx context.Context, log *slog.Logger, a dbapi.App) {
 	if err := c.Unlock(ctx, a.ID); err != nil {
 		log.Warn("the data of an app stayed locked, it stays off", "app", a.ID, "err", err)
 		return
+	}
+	if c.Recover != nil {
+		if err := c.Recover(ctx, a.ID); err != nil {
+			log.Warn("a restore of the data of an app could not be finished or taken back, it stays off",
+				"app", a.ID, "err", err)
+			return
+		}
 	}
 	name := runtime.UserName(a.ID)
 	// BEFORE the engine is asked anything, and that order is the whole of this

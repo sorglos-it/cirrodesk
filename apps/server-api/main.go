@@ -32,12 +32,14 @@ import (
 	"time"
 
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/apitls"
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/backup"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/dbopen"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/dbwait"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/join"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/journal"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/server"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/state"
+	sbackup "github.com/sorglos-it/cirrodesk/shared/backup"
 	"github.com/sorglos-it/cirrodesk/shared/config"
 
 	// The database part of this installation. Blank, because nothing of this
@@ -112,6 +114,10 @@ func run(args []string) int {
 		return migrate(ctx, *node, os.Stdin)
 	case cmd == "backup":
 		return backupRun(ctx, *path, arg)
+	case cmd == "sicherung":
+		return sicherungRun(ctx, *path)
+	case cmd == "restore":
+		return restoreRun(*path, arg)
 	case cmd == "anchor":
 		return anchorRun(ctx, *path)
 	case cmd == "join":
@@ -156,12 +162,12 @@ func subcommand(args []string) (rest []string, cmd, arg string, ok bool) {
 		// would go to the journal of the ulh run.
 		switch {
 		case cmd == "":
-			if a != "migrate" && a != "backup" && a != "anchor" && a != "join" {
+			if a != "migrate" && a != "backup" && a != "anchor" && a != "join" && a != "sicherung" && a != "restore" {
 				fmt.Fprintln(os.Stderr, "cd-api: unbekannter Befehl. "+msgUsage)
 				return nil, "", "", false
 			}
 			cmd = a
-		case cmd == "backup" && arg == "":
+		case (cmd == "backup" || cmd == "restore") && arg == "":
 			arg = a
 		default:
 			fmt.Fprintf(os.Stderr, "cd-api: zu viele Angaben hinter %s. %s\n", cmd, msgUsage)
@@ -175,7 +181,56 @@ func subcommand(args []string) (rest []string, cmd, arg string, ok bool) {
 		fmt.Fprintln(os.Stderr, "cd-api: backup braucht den Namen der Datei, die geschrieben werden soll: cd-api backup /pfad/sicherung.db")
 		return nil, "", "", false
 	}
+	// restore takes the name of a run and nothing else: never a path.
+	if cmd == "restore" && !sbackup.ValidRun(arg) {
+		fmt.Fprintln(os.Stderr, "cd-api: restore braucht den Namen einer Sicherung in "+backup.Dir+", etwa 2026-12-06T121000Z")
+		return nil, "", "", false
+	}
 	return rest, cmd, arg, true
+}
+
+// sicherungRun is cd-api sicherung: one run of this API's own SQLite into
+// backup.Dir, for the nightly timer; the API may keep running.
+func sicherungRun(ctx context.Context, path string) int {
+	cfg, ok := load(path)
+	if !ok {
+		return 1
+	}
+	n, err := backup.Of(cfg, Version)
+	if errors.Is(err, backup.ErrNotSQLite) {
+		fmt.Println("Diese API hat keine eigene Datenbank (MariaDB): gesichert wird sie auf den Datenbankservern mit cd-controller sicherung.")
+		return 0
+	}
+	if err != nil {
+		slog.Error("die Sicherung kann nicht beginnen", "dir", backup.Dir, "error", err)
+		return 1
+	}
+	run, msg, err := n.Run(ctx)
+	if err != nil {
+		slog.Error("die Sicherung ist fehlgeschlagen", "error", sbackup.Say(err))
+		return 1
+	}
+	fmt.Printf("Sicherung %s geschrieben: %s.\n", run, msg)
+	return 0
+}
+
+// restoreRun is cd-api restore <run>: the database of a run goes where none is.
+// The API is stopped - a database file in place is never overwritten.
+func restoreRun(path, run string) int {
+	cfg, ok := load(path)
+	if !ok {
+		return 1
+	}
+	n, err := backup.Of(cfg, Version)
+	if err != nil {
+		slog.Error("das Zurückspielen kann nicht beginnen", "dir", backup.Dir, "error", err)
+		return 1
+	}
+	if err := n.Restore(run, os.Stdout); err != nil {
+		slog.Error("das Zurückspielen ist fehlgeschlagen", "error", err)
+		return 1
+	}
+	return 0
 }
 
 // load reads api.json and says so in German when it cannot.
@@ -352,7 +407,7 @@ func joinFlag(args []string) bool {
 // these lines are what is left to say.
 const (
 	msgJoinFlag      = "Der Beitrittscode wird nicht mehr in der Kommandozeile übergeben. Bitte cd-api join aufrufen und den Code über die Standardeingabe geben, zum Beispiel aus ulh."
-	msgUsage         = "Aufruf: cd-api [-config <Datei>] [join | backup <Datei> | anchor], cd-api migrate -node <Knoten-ID> oder cd-api -version."
+	msgUsage         = "Aufruf: cd-api [-config <Datei>] [join | backup <Datei> | anchor | sicherung | restore <Lauf>], cd-api migrate -node <Knoten-ID> oder cd-api -version."
 	msgJoinFailed    = "Der Beitritt ist gescheitert. Bitte einen neuen Beitrittscode in CirroDesk erzeugen und es noch einmal versuchen."
 	msgJoinNothing   = "Der Beitritt wurde nicht abgeschickt: dieser Server passt mit seinen eigenen Angaben nicht zu einem Beitritt. Bitte die Einrichtung dieses Servers mit ulh wiederholen. Der Beitrittscode ist noch gültig."
 	msgJoinBadCode   = "Kein gültiger Beitrittscode. Bitte den Code aus CirroDesk vollständig einfügen und es noch einmal versuchen."

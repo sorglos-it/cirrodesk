@@ -52,6 +52,9 @@ var (
 	// action this CirroDesk does not know. None of it can be brought about by a
 	// peer, and a caller maps it to wire.CodeInternal (E_INTERNAL).
 	ErrInternal = errors.New("install: the installer is not wired up")
+	// ErrBusy says a restore holds the data of this app (Deps.Guard). A caller
+	// maps it to wire.CodeLimit (E_LIMIT): it is over when the restore is.
+	ErrBusy = errors.New("install: a restore holds the data of this app")
 )
 
 // Apps is the part of this controller's local store an activation touches
@@ -61,6 +64,9 @@ type Apps interface {
 	PutApp(ctx context.Context, a dbapi.App) error
 	License(ctx context.Context, app string) (sign.Envelope, int64, error)
 	PutLicense(ctx context.Context, app string, env sign.Envelope, issued int64) error
+	// DeleteApp takes the row away; only a removal calls it (remove.go). A
+	// row that is not there is dbapi.ErrNotFound.
+	DeleteApp(ctx context.Context, id string) error
 }
 
 // System is everything of an activation that changes this machine: the system
@@ -76,6 +82,11 @@ type System interface {
 	DropData(ctx context.Context, app string) error
 	EnsureRun(ctx context.Context, u runtime.User) (string, error)
 	DropRun(name string) error
+	// DataSize and EndCgroup are a removal's (remove.go): what an uninstall
+	// that keeps the data writes into the row, and the end of everything of
+	// an app that still runs in its cgroup.
+	DataSize(app string) (int64, error)
+	EndCgroup(name string) error
 }
 
 // Host is the System of operation: it is package runtime, with the key of this
@@ -94,7 +105,19 @@ func (h Host) DropData(ctx context.Context, app string) error { return runtime.D
 func (h Host) EnsureRun(ctx context.Context, u runtime.User) (string, error) {
 	return runtime.EnsureRun(ctx, u)
 }
-func (h Host) DropRun(name string) error { return runtime.DropRun(name) }
+func (h Host) DropRun(name string) error          { return runtime.DropRun(name) }
+func (h Host) DataSize(app string) (int64, error) { return runtime.DataSize(app) }
+
+// EndCgroup kills what is left in the cgroup of the app and takes the cgroup
+// away. KillCgroup writes into cgroup.kill, which a cgroup that is not there -
+// after a boot, or for an app without services - does not have, so an empty
+// one is only dropped.
+func (h Host) EndCgroup(name string) error {
+	if !runtime.HasCgroup(name) {
+		return runtime.DropCgroup(name)
+	}
+	return runtime.KillCgroup(name)
+}
 
 // Deps are what a Manager needs. What is nil or empty of it AND read by the
 // guard of Activate is this program wired wrong and ends every activation
@@ -158,6 +181,14 @@ type Deps struct {
 	// program wired wrong as well: a licence checked against the zero time
 	// never runs out.
 	Now func() int64
+	// Guard takes the app for the whole setup (classes/backup.Locks.Try): a
+	// restore of its data holds it while it runs, and an activation or update
+	// then ends ErrBusy before it changes anything. nil: nothing is held.
+	Guard func(app string) (release func(), ok bool)
+	// Hangup ends every channel still open to an app (serve), and a removal
+	// calls it after the row says the app is inactive (remove.go). nil:
+	// nothing is ended, which is for a case only.
+	Hangup func(app string)
 }
 
 // Manager carries out the actions that install and remove apps.
@@ -339,6 +370,13 @@ type undo struct {
 // later one fails.
 func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 	old dbapi.App, installed bool, env *sign.Envelope, lic *store.License) error {
+	if m.d.Guard != nil {
+		release, held := m.d.Guard(p.app)
+		if !held {
+			return ErrBusy
+		}
+		defer release()
+	}
 	var undos []undo
 	ok := false
 	defer func() {
@@ -361,7 +399,15 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 		// the user of the app away on a failure: the data directory belongs to
 		// it, and a directory whose owner is gone belongs to a number that the
 		// next user to get it would inherit (runtime.DropUser).
-		undos = append(undos, undo{"user", func() { _ = m.d.Sys.DropUser(ctx, p.app) }})
+		undos = append(undos, undo{"user", func() {
+			// The one take-back that is said when it fails: a user left behind
+			// holds a uid and a range of sub ids, and nothing else would ever
+			// name it (runtime.DropUser, ErrUserBusy).
+			if err := m.d.Sys.DropUser(ctx, p.app); err != nil {
+				m.log().Warn("the user of an app whose first activation failed is still there",
+					"app", p.app, "reason", reasonFor(err))
+			}
+		}})
 	}
 	dataDir, err := m.d.Sys.EnsureData(ctx, p.app, u)
 	if err != nil {
@@ -390,20 +436,11 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 		}
 		_ = m.d.Engine.Remove(ctx, u.Name)
 		_ = m.d.Sys.DropRun(u.Name)
-		// The image of the version before stays where it is, and that is
-		// named rather than fixed: the reference an image has in the store of
-		// the app is read out of the tar of the package it came with
-		// (runtime.ImageTag), and this activation has no such tar - the new
-		// package carries none. Nothing of this installation writes that
-		// reference down either (dbapi.App has no field for it), so there is
-		// no name to hand Engine.RemoveImage. Removing "whatever is in there"
-		// is not on offer: the engine takes a reference, and reading a list
-		// out of its output is exactly what this package does not do
-		// (runtime.Engine.LoadImage). So the image of such an app is left
-		// behind, it costs the disk of its own user, and whoever uninstalls
-		// the app takes it with the user. A reference in the row would fix it
-		// and is a change to shared/dbapi - reported, not built.
-		if err := m.putRow(ctx, p, mf, old); err != nil {
+		// The image of the version before goes once this row stands (dropOld):
+		// the new package carries no tar to read a reference out of, so the
+		// one the old row wrote down (dbapi.App.Image) is the only name there
+		// is for it. This row has none.
+		if err := m.putRow(ctx, p, mf, old, ""); err != nil {
 			return m.why(p.app, stepRow, err)
 		}
 		if err := m.keepLicence(ctx, p.app, env, lic); err != nil {
@@ -413,6 +450,7 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 			return m.why(p.app, stepSeq, err)
 		}
 		ok = true
+		m.dropOld(ctx, p.app, u.Name, old, "")
 		return nil
 	}
 	if _, err := m.d.Sys.EnsureRun(ctx, u); err != nil {
@@ -483,6 +521,11 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 	undos = append(undos, undo{"container", func() {
 		_ = m.d.Engine.Stop(ctx, u.Name)
 		_ = m.d.Engine.Remove(ctx, u.Name)
+		// The processes under the sub ids end with the cgroup, as in halt. A
+		// failure is borne like the two above: runtime.DropUser refuses the
+		// user while the cgroup still holds a process, and the take-back of
+		// the user says so in the journal.
+		_ = m.d.Sys.EndCgroup(u.Name)
 	}})
 	// The same two numbers Create was given, said again: the ceiling of an app
 	// is written into its cgroup at every start, because a cgroup does not
@@ -492,7 +535,7 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 		return m.why(p.app, stepContainer, err)
 	}
 
-	if err := m.putRow(ctx, p, mf, old); err != nil {
+	if err := m.putRow(ctx, p, mf, old, ref); err != nil {
 		return m.why(p.app, stepRow, err)
 	}
 	if err := m.keepLicence(ctx, p.app, env, lic); err != nil {
@@ -502,7 +545,26 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 		return m.why(p.app, stepSeq, err)
 	}
 	ok = true
+	m.dropOld(ctx, p.app, u.Name, old, ref)
 	return nil
+}
+
+// dropOld takes the image of the version before out of the store of the app,
+// once the activation stands whole: before that a failure would take the new
+// one back (the undos) and the old one has to be there for it. Nothing to do
+// for a row from before P5 (no image written down) or for the same image.
+//
+// A failure here does not fail the activation - the app runs, its row names
+// the new image - but it is not swallowed either: the old image stays in the
+// data directory of the app and takes its room, and the journal says which.
+func (m *Manager) dropOld(ctx context.Context, app, user string, old dbapi.App, image string) {
+	if old.Image == "" || old.Image == image {
+		return
+	}
+	if err := m.d.Engine.RemoveImage(ctx, user, old.Image); err != nil {
+		m.log().Warn("the image of the version before could not be removed and stays in the store of the app",
+			"app", app, "image", old.Image, "reason", reasonFor(err))
+	}
 }
 
 // keepSeq raises the floor of the store this package came out of, so the next
@@ -531,14 +593,14 @@ func (m *Manager) keepSeq(ctx context.Context, p appSetup) error {
 // store signed are not here any more. This is a re-encoding of exactly what
 // was checked, which store.ParseManifest reads back; the checksum of the
 // package file (p.SHA256) is what binds the row to the delivered bytes.
-func (m *Manager) putRow(ctx context.Context, p appSetup, mf *store.Manifest, old dbapi.App) error {
+func (m *Manager) putRow(ctx context.Context, p appSetup, mf *store.Manifest, old dbapi.App, image string) error {
 	raw, err := json.Marshal(mf)
 	if err != nil {
 		return err
 	}
 	return m.d.State.PutApp(ctx, dbapi.App{
 		ID: p.app, Version: p.version, Store: p.store, Node: m.d.Node, Active: true,
-		Manifest: raw, SHA256: p.sha256, Grants: slices.Clone(p.grants),
+		Manifest: raw, SHA256: p.sha256, Image: image, Grants: slices.Clone(p.grants),
 		// What the app kept from before stays its own number; this activation
 		// did not change it.
 		KeptData: old.KeptData, Updated: m.d.Now(),

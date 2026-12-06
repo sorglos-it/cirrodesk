@@ -56,6 +56,7 @@ import (
 	// be the tail wagging the dog.
 	catch "github.com/sorglos-it/cirrodesk/apps/server-api/classes/guard"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/apache"
+	cbackup "github.com/sorglos-it/cirrodesk/apps/server-controller/classes/backup"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/chain"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/install"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/license"
@@ -673,6 +674,26 @@ func wireUp(version string, cfg *config.Controller, key noise.DHKey, st *state.S
 	// released it. It is never closed - the writer is the goroutine of a
 	// channel, and closing it would be a send on a closed channel for the rest
 	// of the program.
+	// One RestoreConfig for the boot and for an app a restore of its data
+	// starts again (classes/backup.Node.Start): both start an app the same
+	// way, licence and limits included.
+	rc := RestoreConfig{
+		State: st, Engine: engine, Licensed: licensed,
+		Unlock: func(ctx context.Context, app string) error {
+			return ctrlrt.UnlockData(ctx, app, cfg.DBKey.Bytes())
+		},
+	}
+	bk := backupNode(version, cfg, st, engine, nodeID, func(ctx context.Context, a dbapi.App) {
+		rc.one(ctx, slog.Default(), a)
+	})
+	var backuper serve.Backuper
+	guard := appGuard(bk)
+	if bk != nil {
+		// Assigned only when there: a nil *Node in the interface would be
+		// a Backuper that is not nil.
+		backuper = bk
+		rc.Recover = func(_ context.Context, app string) error { return bk.RecoverApp(app) }
+	}
 	listed := make(chan struct{}, 1)
 	srv := serve.New(serve.Deps{
 		// The one thing this does is release watchWeb, and it does it without
@@ -723,8 +744,14 @@ func wireUp(version string, cfg *config.Controller, key noise.DHKey, st *state.S
 		// version instead of on whatever the keeper holds in the instant the
 		// installer reaches for it.
 		Installer: installer{cfg: cfg, version: version, state: st, engine: engine,
-			node: nodeID},
+			node: nodeID, guard: guard},
+		// The same installer carries out the removals (install/remove.go),
+		// built per channel for the same reason.
+		Remover: installer{cfg: cfg, version: version, state: st, engine: engine,
+			node: nodeID, guard: guard},
 		Licensed: licensed,
+		Backup:   backuper,
+		Guard:    guard,
 	})
 	c := RunConfig{State: st, Chain: keeper, Report: rep, Listed: listed}
 	for _, a := range cfg.APIs {
@@ -736,14 +763,7 @@ func wireUp(version string, cfg *config.Controller, key noise.DHKey, st *state.S
 	// Restore gets serve.RunService as its default (RestoreConfig.Run stays
 	// nil), and that is what makes the default run for the first time: every
 	// case of task 18 puts its own in.
-	c.Restore = func(ctx context.Context) error {
-		return Restore(ctx, RestoreConfig{
-			State: st, Engine: engine, Licensed: licensed,
-			Unlock: func(ctx context.Context, app string) error {
-				return ctrlrt.UnlockData(ctx, app, cfg.DBKey.Bytes())
-			},
-		})
-	}
+	c.Restore = func(ctx context.Context) error { return Restore(ctx, rc) }
 	if slices.Contains(cfg.Roles, tunnel.RoleWeb) {
 		w := apache.New(apache.Options{
 			WebConfig: cfg.WebConfig, TrustFile: config.APITrustFile, BalancerFile: config.BalancerFile,
@@ -807,6 +827,19 @@ func webCompare(w *apache.Writer, k *chain.Keeper) func(ctx context.Context) err
 	}
 }
 
+// appGuard is the one lock per app of this controller: the restore's where
+// cd.backup is served, and one of the same kind where it is not.
+// Activations, updates, removals and the start of a container by an app
+// channel are held against each other by it (install.Deps.Guard), and a
+// controller that serves no cd.backup still runs those four - without it a
+// removal would race an activation of the same app.
+func appGuard(bk *cbackup.Node) func(string) (func(), bool) {
+	if bk != nil {
+		return bk.Locks.Try
+	}
+	return new(cbackup.Locks).Try
+}
+
 // installer builds the install.Manager of one activate channel. It holds only
 // what cannot change while this controller runs; the trust list comes with the
 // call, because that is the one thing that does change under it (see
@@ -816,6 +849,9 @@ type installer struct {
 	version string
 	state   *state.Store
 	engine  ctrlrt.Engine
+	// guard is the lock a restore of an app's data holds (install.Deps.Guard);
+	// nil where this controller serves no cd.backup.
+	guard func(app string) (func(), bool)
 	// node is the ID of THIS server, asked afresh for every activation
 	// (wireUp.nodeID): out of the verified list by this server's own Noise
 	// key, and only then out of the configuration.
@@ -918,6 +954,7 @@ func (i installer) deps(ctx context.Context, list *trust.List) install.Deps {
 		LastSeq: i.lastSeq(ctx),
 		KeepSeq: i.keepSeq,
 		Now:     func() int64 { return time.Now().Unix() },
+		Guard:   i.guard,
 	}
 }
 
@@ -925,6 +962,31 @@ func (i installer) deps(ctx context.Context, list *trust.List) install.Deps {
 func (i installer) Activate(ctx context.Context, list *trust.List, d access.Decision,
 	r io.Reader) ([]byte, error) {
 	return install.New(i.deps(ctx, list)).Activate(ctx, d, r)
+}
+
+// Deactivate, Uninstall and DeleteData carry out one removal each, on the
+// trust list of their channel, and end the channels of the app with hangup
+// (serve.Remover).
+func (i installer) Deactivate(ctx context.Context, list *trust.List, d access.Decision,
+	hangup func(string)) ([]byte, error) {
+	return install.New(i.removing(ctx, list, hangup)).Deactivate(ctx, d)
+}
+
+func (i installer) Uninstall(ctx context.Context, list *trust.List, d access.Decision,
+	hangup func(string)) ([]byte, error) {
+	return install.New(i.removing(ctx, list, hangup)).Uninstall(ctx, d)
+}
+
+func (i installer) DeleteData(ctx context.Context, list *trust.List, d access.Decision,
+	hangup func(string)) ([]byte, error) {
+	return install.New(i.removing(ctx, list, hangup)).DeleteData(ctx, d)
+}
+
+// removing is deps with the hangup of the channel's server.
+func (i installer) removing(ctx context.Context, list *trust.List, hangup func(string)) install.Deps {
+	d := i.deps(ctx, list)
+	d.Hangup = hangup
+	return d
 }
 
 // updater carries out the update channels of this server: laying a file of a

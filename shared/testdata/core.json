@@ -186,6 +186,11 @@
       "kind": "api",
       "online": false,
       "since": 1790000000
+    },
+    {
+      "node": "db-1.cd.test:3306",
+      "kind": "db",
+      "online": true
     }
   ],
   "cd.users/pair-code": {

@@ -9,7 +9,9 @@ import (
 	"strings"
 	"testing"
 
+	ctrlrt "github.com/sorglos-it/cirrodesk/apps/server-controller/classes/runtime"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/state"
+	sbackup "github.com/sorglos-it/cirrodesk/shared/backup"
 	"github.com/sorglos-it/cirrodesk/shared/config"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
 )
@@ -158,5 +160,45 @@ func TestTheUsageNamesTheBackup(t *testing.T) {
 		if !strings.Contains(out.String(), want) {
 			t.Errorf("the list of commands is missing %q:\n%s", want, out.String())
 		}
+	}
+}
+
+// The two commands of A22 take exactly what they say, and a run is only ever
+// the name of a run, never a path.
+func TestSicherungAndRestoreTakeNoOtherArguments(t *testing.T) {
+	for _, args := range [][]string{
+		{"sicherung", "/tmp/x"},
+		{"restore"},
+		{"restore", "../2026-12-06T121000Z"},
+		{"restore", "/var/backups/cd/controller/2026-12-06T121000Z"},
+		{"restore", "2026-12-06T121000Z", "noch"},
+	} {
+		var out, errOut bytes.Buffer
+		if code := Main("1.2.3", append([]string{"-config", filepath.Join(t.TempDir(), "fehlt.json")}, args...),
+			noInput(), &out, &errOut); code != 2 {
+			t.Errorf("%v: code %d, %s", args, code, errOut.String())
+		}
+	}
+}
+
+// A backup packs and a restore swaps the folder the container gets as /data,
+// never the whole home of the app's user: that holds podman's store and its
+// libpod database, and a restore of an old one breaks the app (#302).
+// The case looks at the controller as it is wired, not at the package backup
+// with a folder of its own.
+func TestBackupTakesOnlyTheDataFolder(t *testing.T) {
+	k, err := sbackup.Derive(bytes.Repeat([]byte{7}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := sbackup.OpenStore(t.TempDir(), k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	n := wireBackup(s, "1.0.0", &config.Controller{}, nil, nil, func() string { return "" }, nil)
+	got, home := n.DataDir("notes"), ctrlrt.DataDirOf("notes")
+	if got != home+"/"+ctrlrt.DataSub {
+		t.Fatalf("the backup of an app takes %s, want %s/%s", got, home, ctrlrt.DataSub)
 	}
 }

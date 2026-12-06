@@ -421,19 +421,24 @@ function appStream(ch) {
     // Once: the frame forgets the number on this call, so a second one would
     // reach nobody anyway.
     over = true;
-    s.onClose?.(ending.status, ending.message);
+    s.onClose?.(ending.status, ending.message, ending.code);
   };
+  // The code of an ending goes on too, already checked by wire.decodeClose:
+  // a sentence cannot be branched on, and an app has to tell E_IDLE (the
+  // service ended itself after a long quiet, shared/README.md "Ende eines
+  // Dienstes") from a channel that was cut.
+  const codeOf = (c) => (typeof c === "string" ? c : "");
   ch.done().then(
     (st) => {
       // The status and the message are the channel's own and go on untouched:
       // what a service's ending means is the app's contract with it.
-      ending = { status: st.status, message: typeof st.message === "string" ? st.message : "" };
+      ending = { status: st.status, message: typeof st.message === "string" ? st.message : "", code: codeOf(st.code) };
       finish();
     },
     (e) => {
       // A channel that broke. The frame branches on "ok" and on nothing else,
       // and the text is the one net/channel.js got from wire for that code.
-      ending = { status: "error", message: typeof e?.message === "string" ? e.message : "" };
+      ending = { status: "error", message: typeof e?.message === "string" ? e.message : "", code: codeOf(e?.code) };
       finish();
     },
   );

@@ -51,5 +51,18 @@
   "store.confirm.short": "La confirmation n'a pas suffi. Veuillez réessayer.",
   "store.node.refused": "La machine ne l'a pas accepté. Veuillez réessayer.",
   "store.node.says": "La machine dit : {text}",
-  "store.node.noroot": "Les droits système manquent pour cela sur ce serveur. Ils s'attribuent dans « Utilisateurs et droits », onglet « Serveurs », avec « Modifier les droits système »."
+  "store.node.noroot": "Les droits système manquent pour cela sur ce serveur. Ils s'attribuent dans « Utilisateurs et droits », onglet « Serveurs », avec « Modifier les droits système ».",
+  "store.inst.deactivate": "Désactiver",
+  "store.inst.deactivate.for": "Désactiver {name}",
+  "store.inst.deactivated": "L'app est désactivée. Ses données sont conservées.",
+  "store.inst.dataonly": "Il ne reste que des données conservées ({size})",
+  "store.inst.wipe": "Supprimer les données conservées",
+  "store.inst.wipe.for": "Supprimer les données conservées de {name}",
+  "store.inst.wipe.ask": "Les données conservées de {name} ({size}) seront supprimées définitivement. Cette action est irréversible.",
+  "store.inst.wipe.yes": "Supprimer définitivement",
+  "store.inst.wipe.yes.for": "Supprimer définitivement les données conservées de {name}",
+  "store.inst.wipe.no": "Annuler",
+  "store.inst.wiped": "Les données conservées ont été supprimées.",
+  "store.inst.dataonly.nosize": "Il ne reste que des données conservées",
+  "store.inst.wipe.ask.nosize": "Les données conservées de {name} seront supprimées définitivement. Cette action est irréversible."
 }
