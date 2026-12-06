@@ -72,7 +72,7 @@ func fresh(t *testing.T) dbapi.Store {
 			t.Fatalf("%s leeren: %v", table, err)
 		}
 	}
-	s, err := mariadb.Open(clusterConfig(t, false))
+	s, err := mariadb.Open(context.Background(), clusterConfig(t, false))
 	if err != nil {
 		t.Fatal(err)
 	}
