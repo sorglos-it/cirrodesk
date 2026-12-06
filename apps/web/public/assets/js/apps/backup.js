@@ -51,6 +51,10 @@ class Backup {
     // and every timer with it.
     this.abort = new AbortController();
     this.timers = new Set();
+    // The timer of the next ask, one per machine: a second refresh while one
+    // is waiting (a restore answered during a running job) must not start a
+    // second chain of asking.
+    this.polls = new Map();
     // One machine per section: "" is the API this session talks to, every
     // other key a controller's node.
     this.state = new Map();
@@ -119,6 +123,10 @@ class Backup {
     const m = this.state.get(node);
     if (m === undefined || this.abort.signal.aborted) return;
     m.busy = true;
+    const waiting = this.polls.get(node);
+    clearTimeout(waiting);
+    this.timers.delete(waiting);
+    this.polls.delete(node);
     try {
       m.list = node === "" ? await this.ask(A.apiList, null) : await this.askRoot(A.list, null, node);
       m.fault = "";
@@ -133,9 +141,11 @@ class Backup {
     if (m.list?.job?.state === core.JOB_RUNNING && (node === "" || !this.confirmsList(node))) {
       const id = setTimeout(() => {
         this.timers.delete(id);
+        this.polls.delete(node);
         this.refresh(node);
       }, POLL_MS);
       this.timers.add(id);
+      this.polls.set(node, id);
     }
   }
 

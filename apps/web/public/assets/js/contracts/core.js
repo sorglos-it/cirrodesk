@@ -754,7 +754,11 @@ export function validRun(s) {
   const m = typeof s === "string" ? RUN.exec(s) : null;
   if (m === null) return false;
   const [y, mo, d, h, mi, se] = m.slice(1).map(Number);
-  const t = new Date(Date.UTC(y, mo - 1, d, h, mi, se));
+  // setUTCFullYear and not Date.UTC: that one reads the years 0 to 99 as 1900
+  // to 1999, and Go's ValidRun takes them.
+  const t = new Date(0);
+  t.setUTCFullYear(y, mo - 1, d);
+  t.setUTCHours(h, mi, se, 0);
   return t.getUTCFullYear() === y && t.getUTCMonth() === mo - 1 && t.getUTCDate() === d
     && t.getUTCHours() === h && t.getUTCMinutes() === mi && t.getUTCSeconds() === se;
 }

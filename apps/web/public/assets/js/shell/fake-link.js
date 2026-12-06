@@ -557,6 +557,8 @@ const RUN = "2026-12-06T121000Z";
 const backupList = (program, parts) => ({
   keyId: "b23e9df0d7bf7b72", free: 21474836480, runs: [{ run: RUN, program, parts }],
 });
+// knob backupProgram: the program name of every run, a text the machine writes.
+const programOf = (knobs, name) => typeof knobs.backupProgram === "string" ? knobs.backupProgram : name;
 const UPDATES = [
   { target: "cd-web", node: "web-1", installed: "1.0.0", available: "1.1.0",
     sha256: b64encode(new Uint8Array(32).fill(6)), key: "", mode: "semi", window: "", state: "downloaded" },
@@ -761,7 +763,9 @@ export async function fakeWorld() {
   // cd.backup. knob backupRefuse: the code backup and restore-app of a
   // controller are refused with, knob listRefuse the code of its list, knob
   // backupSaid the sentence under either (only a general code lets it
-  // through, as at the real channel); knob backupRunning keeps a job running
+  // through, as at the real channel); knobs backupMessage and backupProgram
+  // are the message of a listed job and the program of every run, texts the
+  // machine writes; knob backupRunning keeps a job running
   // for the next n lists; knob apiBackupNone is an API on MariaDB, which has
   // nothing of its own to back up. window.__cdBackup holds the job and every
   // list asked for (node and time), so a case can see what was asked and when.
@@ -784,18 +788,19 @@ export async function fakeWorld() {
     __proto__: null,
     "cd.backup/api/list": async () => {
       if (knobs.apiBackupNone === true) throw new ChannelError(CODES.NOTFOUND, "");
-      return enc.encode(JSON.stringify(backupList("cd-api 1.0.0", [{ part: "api", size: 8192 }])));
+      return enc.encode(JSON.stringify(backupList(programOf(knobs, "cd-api 1.0.0"), [{ part: "api", size: 8192 }])));
     },
     "cd.backup/api/backup": async () => enc.encode(JSON.stringify({ run: RUN })),
     "cd.backup/controller/list": async (_body, _params, taskBytes) => {
       backup.lists.push({ node: parseTask(parseEnvelope(taskBytes, MAX_TASK).payload).node, at: Date.now() });
       refuseBackup(knobs.listRefuse);
-      const l = backupList("cd-controller 1.0.0", [{ part: "state", size: 4096 },
+      const l = backupList(programOf(knobs, "cd-controller 1.0.0"), [{ part: "state", size: 4096 },
         { part: "app:" + TERMINAL, size: 1048576, appVersion: VERSION }]);
       if (backup.job !== null) {
         if (backup.running > 0) backup.running--;
         else backup.job.state = "ok";
         l.job = { ...backup.job };
+        if (typeof knobs.backupMessage === "string") l.job.message = knobs.backupMessage;
       }
       return enc.encode(JSON.stringify(l));
     },

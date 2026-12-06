@@ -181,3 +181,37 @@ test("where every root task is confirmed, a controller's list waits for the butt
   await answerConfirm(page);
   await expect(pi).toContainText(RUN);
 });
+
+// What a machine writes is text: a program name and the message of a job are
+// printable text to the contract, and "<" is printable.
+test("a job's message and a run's program are shown as text, never as markup", async ({ page }) => {
+  const evil = "<img src=x onerror=window.__pwned=1>";
+  await backup(page, { backupMessage: evil, backupProgram: "cd-controller " + evil });
+  const pi = machine(page, "pi-1");
+  await expect(pi.locator(".bkrun")).toContainText("cd-controller " + evil);
+  await pi.getByRole("button", { name: "pi-1 jetzt sichern", exact: true }).click();
+  await expect(pi.locator(".bkjob")).toContainText(evil);
+  await expect(page.locator(".backup img")).toHaveCount(0);
+  expect(await page.evaluate(() => window.__pwned)).toBeUndefined();
+});
+
+// A restore answered while a job runs refreshes the machine again; the asking
+// that was already waiting must not turn into a second chain, or a machine is
+// asked twice as often as the pause says for as long as the job runs.
+test("a refresh during a running job keeps one chain of asking, not two", async ({ page }) => {
+  await backup(page, { backupRunning: 1000 });
+  const pi = machine(page, "pi-1");
+  await pi.getByRole("button", { name: "pi-1 jetzt sichern", exact: true }).click();
+  await expect(pi.locator(".bkjob")).toContainText("läuft");
+  await restoreButton(pi).click();
+  await pi.getByRole("button", { name: `Ja, Daten von ${APP} aus ${RUN} zurücklegen`, exact: true }).click();
+  await answerConfirm(page);
+  await expect(notice(page, `Die Daten von ${APP} werden zurückgelegt.`)).toBeVisible();
+  const from = await page.evaluate(() => Date.now());
+  await page.waitForTimeout(5000);
+  // One chain asks at most three times in five seconds at a pause of two; two
+  // chains ask at least four times.
+  const n = (await lists(page, "pi-1")).filter((l) => l.at > from).length;
+  expect(n).toBeGreaterThanOrEqual(2);
+  expect(n).toBeLessThanOrEqual(3);
+});

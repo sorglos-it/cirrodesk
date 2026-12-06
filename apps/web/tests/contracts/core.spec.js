@@ -724,3 +724,39 @@ test("validateParams holds the rules of Go's Validate methods", async ({ shell }
     "parameters that are no object": false,
   });
 });
+
+// A run is named by the second it started, UTC, and validRun is the mirror of
+// Go's backup.ValidRun. The answers below are Go's own, measured by calling
+// backup.ValidRun on each string. The years 0 to 99 are the trap: Date.UTC
+// reads them as 1900 to 1999, and a mirror built on it refuses what Go takes.
+const RUNS = [
+  ["2026-12-06T121000Z", true],
+  ["0000-01-01T000000Z", true],
+  ["0099-12-31T235959Z", true],
+  ["0100-01-01T000000Z", true],
+  ["0001-01-01T000000Z", true],
+  ["9999-12-31T235959Z", true],
+  // Leap days: year 0 and 400 have one, 99 and 100 do not.
+  ["0000-02-29T000000Z", true],
+  ["0400-02-29T235959Z", true],
+  ["0100-02-29T000000Z", false],
+  ["0099-02-29T000000Z", false],
+  ["2024-02-29T000000Z", true],
+  ["2026-02-29T000000Z", false],
+  // A second that does not exist, a spelling that is not the layout.
+  ["2026-12-06T240000Z", false],
+  ["2026-12-06T120060Z", false],
+  ["2026-12-06T121000z", false],
+  ["2026-12-06T121000Z\n", false],
+  ["+2026-12-06T121000Z", false],
+  ["../2026-12-06T121000Z", false],
+];
+
+test("validRun answers as Go's backup.ValidRun, the years 0 to 99 included", async ({ shell }) => {
+  const got = await shell.evaluate(async (runs) => {
+    const c = await import("/assets/js/contracts/core.js");
+    return { runs: runs.map(([s]) => c.validRun(s)), notString: [c.validRun(5), c.validRun(null), c.validRun(undefined)] };
+  }, RUNS);
+  expect(got.runs).toEqual(RUNS.map(([, ok]) => ok));
+  expect(got.notString).toEqual([false, false, false]);
+});
