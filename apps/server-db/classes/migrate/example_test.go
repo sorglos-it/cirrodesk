@@ -1,9 +1,10 @@
 package migrate
 
-// config/migrate.json.example is what the controller with role db writes to
-// /run/cd/ with mode 0600 before an update, hands to cd-api migrate and
-// deletes afterwards. The file is documentation, and documentation that
-// nothing reads goes stale: this case reads it.
+// config/migrate.json.example shows the migrate block of a controller with
+// role db: the access to the schema (account cd_migrate) that cd-api migrate
+// is given. No file of that name is written anywhere at run time; this one is
+// documentation, and documentation that nothing reads goes stale: this case
+// reads it.
 
 import (
 	"os"

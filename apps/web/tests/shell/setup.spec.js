@@ -364,3 +364,26 @@ for (const [locale, sentence, codeLabel] of [
     });
   });
 }
+
+// U19: the first admin's password is held to the rule of auth/password.js
+// before anything is derived or sent - and the code stays good, since nothing
+// was asked of the API.
+test("the first admin's password needs twelve characters and is not the name", async ({ shell }) => {
+  await skipWithoutSetup(shell);
+  await fresh(shell);
+  await shell.getByLabel("Einmal-Code").fill(CODE);
+  await shell.getByRole("button", { name: "Weiter" }).click();
+  await shell.getByLabel("Benutzername").fill("thomas-weirich");
+  const posted = [];
+  shell.on("request", (r) => { if (r.method() === "POST") posted.push(r.url()); });
+  for (const [pw, said] of [
+    ["elf-Zeichen", "Das Passwort braucht mindestens 12 Zeichen."],
+    ["Thomas-Weirich", "Das Passwort darf nicht der Benutzername sein."],
+  ]) {
+    await shell.getByLabel("Passwort", { exact: true }).fill(pw);
+    await shell.getByLabel("Passwort wiederholen").fill(pw);
+    await shell.getByRole("button", { name: "Einrichten" }).click();
+    await expect(shell.getByRole("alert")).toHaveText(said);
+  }
+  expect(posted, "nothing was sent").toEqual([]);
+});

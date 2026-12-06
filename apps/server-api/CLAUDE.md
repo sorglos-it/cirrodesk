@@ -115,10 +115,15 @@ Der Vermittler und die Firewall zwischen Oberfläche und Servern. Führt nie App
   den rechnet die Shell). Neue Fassungen der Vertrauensliste an Controller über den Kanal
   `cd.users/controller/trust`, an Browser per `GET /api/v1/trust` (`session.TrustChain`,
   seitenweise) und Hinweis `trust`. Ohne Benutzer öffnest du nur, was `core.WithoutUser` nennt.
-- `cd.users/nodes` (`core.NodeInfo`): eine Zeile je Controller deiner Vertrauensliste, damit der
-  Admin das Ziel einer Aktivierung wählt. `online` heißt: Er hat gerade einen Tunnel zu dir.
-  Rollen, Version und Architektur kommen aus seinem letzten `hello` an dich (`tunnel.Hello`) und
-  fehlen, wenn du nie eines hattest. Nichts davon ist signiert.
+- `cd.users/nodes` (`core.NodeInfo`): eine Zeile je Controller und je API-Server deiner
+  Vertrauensliste (`kind`), damit der Admin das Ziel einer Aktivierung wählt und sieht, ob ein Teil
+  fehlt (A8a). Bei einem Controller heißt `online`: Er hat gerade einen Tunnel zu dir. Bei einem
+  API-Server heißt es: Sein Herzschlag hat sich in der letzten Minutenrunde bewegt (`dbapi.BlobSetting`
+  `seen.<node>`, jede API schreibt nur ihre eigene Zeile). Du selbst bist immer `online`.
+  `since` setzt du nur, solange ein Teil zwei Runden in Folge fehlt (`server/missing.go`): dann
+  steht dort der letzte Zeitpunkt, an dem du ihn gesehen hast, bei einer API die Zeit ihres letzten
+  Herzschlags. Rollen, Version und Architektur kommen aus dem letzten `hello` eines Controllers an
+  dich (`tunnel.Hello`) und fehlen, wenn du nie eines hattest. Nichts davon ist signiert.
 - Beitritt weiterer API-Server: Die `tunnel.JoinRequest` kommt an `tunnel.PathJoin`
   (`tunnel.ParseJoinRequest`, MAC mit `tunnel.JoinRequest.Verify` und dem Geheimnis des Codes, das
   genau einmal gilt: `dbapi.OnceJoin`). Du legst sie als `dbapi.BlobJoin` ab und zeigst sie mit
@@ -174,7 +179,9 @@ Der Vermittler und die Firewall zwischen Oberfläche und Servern. Führt nie App
 - Protokoll: Anmeldungen, Rechte, Aufgaben mit Unterschrift, Kanäle, Stores, Lizenzen, Updates;
   jede Zeile mit einer ID aus 16 Zufallsbytes als Hex (`core.LogEntry`, `core.ValidLogID`).
 - Werkzeug `cd-store` in `apps/cli/`: Aufgabe in `apps/cli/CLAUDE.md`.
-- Konfiguration nur über `config.LoadAPI`. Schlüssel und Passwörter darin sind `config.Secret` bzw.
+- Konfiguration nur über `config.LoadAPI`; einzige Ausnahme ist `cd-api migrate -node <id>`, das
+  keine Datei liest, sondern den Zugang `migrate` aus `controller.json` über die Standardeingabe
+  bekommt (`config.ParseMigrate`, P7 (a)). Schlüssel und Passwörter darin sind `config.Secret` bzw.
   `config.SecretText`; den Wert geben nur `Bytes()` bzw. `Text()`. Ins Log nur über die
   `LogValue`-Methoden, nie Schlüssel oder Passwörter. MariaDB nur über `config.DB.TLSConfig`, mit
   dem Host des jeweiligen Knotens aus `db.nodes` als Servername.

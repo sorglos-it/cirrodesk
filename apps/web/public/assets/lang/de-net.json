@@ -14,6 +14,8 @@
   "code.E_LOGIN": "Anmeldung fehlgeschlagen.",
   "code.E_LOCKED": "Zu viele Fehlversuche. Bitte später erneut versuchen.",
   "code.E_NOT_SET_UP": "CirroDesk ist noch nicht eingerichtet.",
+  "code.E_IDLE": "Nach langer Untätigkeit beendet.",
+  "code.unknown": "Beendet aus einem Grund, den diese Version nicht kennt.",
   "world.noaction": "Diese Anfrage kennt CirroDesk nicht.",
   "world.wrongway": "Diese Anfrage geht so nicht.",
   "world.nonode": "Diese App sagt nicht, auf welchem Rechner ihr Dienst läuft.",

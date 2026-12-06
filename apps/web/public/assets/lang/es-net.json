@@ -14,6 +14,8 @@
   "code.E_LOGIN": "Error al iniciar sesión.",
   "code.E_LOCKED": "Demasiados intentos fallidos. Vuelva a intentarlo más tarde.",
   "code.E_NOT_SET_UP": "CirroDesk aún no está configurado.",
+  "code.E_IDLE": "Finalizado tras mucho tiempo sin actividad.",
+  "code.unknown": "Finalizado por un motivo que esta versión no conoce.",
   "world.noaction": "CirroDesk no conoce esta solicitud.",
   "world.wrongway": "Esta solicitud no se puede hacer así.",
   "world.nonode": "Esta app no indica en qué equipo se ejecuta su servicio.",

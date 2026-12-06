@@ -11,6 +11,8 @@ import (
 	"github.com/pquerna/otp/totp"
 
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/controllers"
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/lock"
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/reason"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/rights"
 	"github.com/sorglos-it/cirrodesk/shared/core"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
@@ -423,9 +425,122 @@ func TestTOTPGoesOnWithTheCodeOfTheSecretAndOffAgain(t *testing.T) {
 	if fx.totpOf(t) == nil {
 		t.Fatal("totp-confirm did not switch TOTP on")
 	}
-	fx.call(t, core.ActTOTPOff, `{"code":"`+totpCode(t, begin.Secret)+`"}`)
+	// The code of the next step: the one of testNow was spent by confirm.
+	fx.call(t, core.ActTOTPOff, `{"code":"`+totpCodeAt(t, begin.Secret, testNow+session.TOTPPeriod)+`"}`)
 	if fx.totpOf(t) != nil {
 		t.Fatal("totp-off did not switch TOTP off")
+	}
+}
+
+// TestATOTPCodeCountsOnce: the code that switched the factor on does not
+// switch it off again in the same 90 seconds, and it is answered and counted
+// like a wrong code -- three times it and the right code of the next step
+// waits, as in TestTOTPOffLocksAfterWrongCodes.
+func TestATOTPCodeCountsOnce(t *testing.T) {
+	fx := newFixture(t)
+	secret := fx.totpOn(t)
+	used := totpCode(t, secret)
+	for i := range 3 {
+		if cl := fx.totpOff(t, used); cl.Code != wire.CodeForbidden || cl.Message != string(reason.Factor) {
+			t.Fatalf("the used code, try %d: close %+v", i, cl)
+		}
+	}
+	if fx.totpOf(t) == nil {
+		t.Fatal("a used code switched the factor off")
+	}
+	if cl := fx.totpOff(t, totpCodeAt(t, secret, testNow+session.TOTPPeriod)); cl.Code != wire.CodeLocked {
+		t.Fatalf("after three used codes the right one answered %+v, want it to wait", cl)
+	}
+}
+
+// TestASpendThatFailsIsNoWrongCodeAtTOTPOff: the right code, and the
+// database does not take the spent step. That is the database's failure and
+// no wrong code: E_UNREACHABLE, nothing counted, the factor stays on.
+func TestASpendThatFailsIsNoWrongCodeAtTOTPOff(t *testing.T) {
+	fx := newFixture(t)
+	secret := fx.totpOn(t)
+	fx.Lying.noOnce = true
+	for i := range 3 {
+		cl := fx.totpOff(t, totpCodeAt(t, secret, testNow+session.TOTPPeriod))
+		if cl.Code != wire.CodeUnreachable || cl.Message != string(reason.DB) {
+			t.Fatalf("try %d: close %+v", i, cl)
+		}
+	}
+	fx.Lying.noOnce = false
+	if fx.totpOf(t) == nil {
+		t.Fatal("the factor went off without its step spent")
+	}
+	if wait, err := lock.Check(ctx, fx.S.DB, fx.AdminName, testNow); err != nil || wait != 0 {
+		t.Fatalf("a spend that failed was counted: wait %d, %v", wait, err)
+	}
+}
+
+// TestASpendThatFailsIsNoWrongCodeAtTOTPConfirm: the same at confirm, and
+// the factor stays off.
+func TestASpendThatFailsIsNoWrongCodeAtTOTPConfirm(t *testing.T) {
+	fx := newFixture(t)
+	var begin core.TOTPBegin
+	if err := json.Unmarshal(fx.call(t, core.ActTOTPBegin, ""), &begin); err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	fx.Lying.noOnce = true
+	c := fx.Open(t, wire.Open{App: core.AppDesktop, Service: core.ServiceAPI,
+		Action: core.ActTOTPConfirm, Window: wire.MinWindow,
+		Params: json.RawMessage(`{"code":"` + totpCode(t, begin.Secret) + `"}`)})
+	cl := c.closed(t)
+	fx.Lying.noOnce = false
+	if cl.Code != wire.CodeUnreachable || cl.Message != string(reason.DB) {
+		t.Fatalf("close %+v", cl)
+	}
+	if fx.totpOf(t) != nil {
+		t.Fatal("the factor went on without its step spent")
+	}
+}
+
+// TestTOTPConfirmLosesToAFactorSwitchedOnInBetween: the row confirm read
+// still says off, and another session switched the factor on before confirm
+// writes. Written whole from the read, confirm would put its own secret over
+// that one; the write only from off refuses.
+func TestTOTPConfirmLosesToAFactorSwitchedOnInBetween(t *testing.T) {
+	fx := newFixture(t)
+	var begin core.TOTPBegin
+	if err := json.Unmarshal(fx.call(t, core.ActTOTPBegin, ""), &begin); err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	if err := fx.S.DB.UserSetTOTP(ctx, fx.AdminID, nil, []byte("sealed elsewhere")); err != nil {
+		t.Fatal(err)
+	}
+	fx.Lying.staleUser = func(u dbapi.User) dbapi.User { u.TOTP = nil; return u }
+	c := fx.Open(t, wire.Open{App: core.AppDesktop, Service: core.ServiceAPI,
+		Action: core.ActTOTPConfirm, Window: wire.MinWindow,
+		Params: json.RawMessage(`{"code":"` + totpCode(t, begin.Secret) + `"}`)})
+	if cl := c.closed(t); cl.Code != wire.CodeForbidden || cl.Message != string(reason.FactorOn) {
+		t.Fatalf("close %+v", cl)
+	}
+	fx.Lying.staleUser = nil
+	if string(fx.totpOf(t)) != "sealed elsewhere" {
+		t.Fatal("confirm wrote over a factor switched on in between")
+	}
+}
+
+// TestTOTPOffLosesToAFactorChangedInBetween: off checked the code against the
+// secret it read, and another session put a different one in before off
+// writes. The code says nothing about that one, so it stays.
+func TestTOTPOffLosesToAFactorChangedInBetween(t *testing.T) {
+	fx := newFixture(t)
+	secret := fx.totpOn(t)
+	read := fx.totpOf(t)
+	if err := fx.S.DB.UserSetTOTP(ctx, fx.AdminID, read, []byte("sealed elsewhere")); err != nil {
+		t.Fatal(err)
+	}
+	fx.Lying.staleUser = func(u dbapi.User) dbapi.User { u.TOTP = read; return u }
+	cl := fx.totpOff(t, totpCodeAt(t, secret, testNow+session.TOTPPeriod))
+	fx.Lying.staleUser = nil
+	if cl.Code != wire.CodeForbidden || cl.Message != string(reason.FactorMoved) {
+		t.Fatalf("close %+v", cl)
+	}
+	if string(fx.totpOf(t)) != "sealed elsewhere" {
+		t.Fatal("off switched off a factor it never saw")
 	}
 }
 
@@ -473,7 +588,121 @@ func TestTOTPOffWithoutTheFactorIsRefused(t *testing.T) {
 	}
 }
 
+// TestTOTPBeginIsRefusedWhileTOTPIsOn holds that a factor that is on is not
+// replaced without a code of it: begin and confirm would otherwise swap the
+// authenticator of whoever holds the session.
+func TestTOTPBeginIsRefusedWhileTOTPIsOn(t *testing.T) {
+	fx := newFixture(t)
+	fx.totpOn(t)
+	before := fx.totpOf(t)
+	c := fx.Open(t, wire.Open{App: core.AppDesktop, Service: core.ServiceAPI,
+		Action: core.ActTOTPBegin, Window: wire.MinWindow})
+	if cl := c.closed(t); cl.Code != wire.CodeForbidden || cl.Message != string(reason.FactorOn) {
+		t.Fatalf("close %+v", cl)
+	}
+	if !bytes.Equal(fx.totpOf(t), before) {
+		t.Fatal("a refused begin changed the factor")
+	}
+}
+
+// TestTOTPConfirmIsRefusedWhenTOTPCameOnMeanwhile holds the same rule where
+// the row is written: a secret begun while the factor was off does not land
+// over one switched on since.
+func TestTOTPConfirmIsRefusedWhenTOTPCameOnMeanwhile(t *testing.T) {
+	fx := newFixture(t)
+	var begin core.TOTPBegin
+	if err := json.Unmarshal(fx.call(t, core.ActTOTPBegin, ""), &begin); err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	row, err := fx.S.DB.UserGet(ctx, fx.AdminID)
+	if err != nil {
+		t.Fatalf("user: %v", err)
+	}
+	row.TOTP = []byte("sealed elsewhere")
+	if err := fx.S.DB.UserPut(ctx, row); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	c := fx.Open(t, wire.Open{App: core.AppDesktop, Service: core.ServiceAPI,
+		Action: core.ActTOTPConfirm, Window: wire.MinWindow,
+		Params: json.RawMessage(`{"code":"` + totpCode(t, begin.Secret) + `"}`)})
+	if cl := c.closed(t); cl.Code != wire.CodeForbidden || cl.Message != string(reason.FactorOn) {
+		t.Fatalf("close %+v", cl)
+	}
+	if string(fx.totpOf(t)) != "sealed elsewhere" {
+		t.Fatal("confirm wrote over a factor that is on")
+	}
+}
+
+func TestAWrongCodeForTOTPOffChangesNothing(t *testing.T) {
+	fx := newFixture(t)
+	fx.totpOn(t)
+	before := fx.totpOf(t)
+	if cl := fx.totpOff(t, "000000"); cl.Code != wire.CodeForbidden {
+		t.Fatalf("close %+v", cl)
+	}
+	if !bytes.Equal(fx.totpOf(t), before) {
+		t.Fatal("a wrong code changed the factor")
+	}
+}
+
+// TestTOTPOffLocksAfterWrongCodes holds that totp-off counts like a login:
+// after the two free failures the third counts, and then even the right code
+// waits, so six digits cannot be
+// guessed away one channel after the other.
+func TestTOTPOffLocksAfterWrongCodes(t *testing.T) {
+	fx := newFixture(t)
+	secret := fx.totpOn(t)
+	for i := range 3 {
+		if cl := fx.totpOff(t, "000000"); cl.Code != wire.CodeForbidden {
+			t.Fatalf("wrong code %d: close %+v", i, cl)
+		}
+	}
+	if cl := fx.totpOff(t, totpCode(t, secret)); cl.Code != wire.CodeLocked ||
+		cl.Message != string(reason.FactorLocked) {
+		t.Fatalf("close %+v", cl)
+	}
+	if fx.totpOf(t) == nil {
+		t.Fatal("a locked totp-off switched the factor off")
+	}
+}
+
+// TestTOTPOffSharesTheLoginCount holds that it is the same count as the
+// login's, one row per name: failures at login lock totp-off and the other
+// way round, so neither door doubles the guesses.
+func TestTOTPOffSharesTheLoginCount(t *testing.T) {
+	fx := newFixture(t)
+	secret := fx.totpOn(t)
+	for range 3 {
+		if err := lock.Fail(ctx, fx.S.DB, fx.AdminName, testNow); err != nil {
+			t.Fatalf("fail: %v", err)
+		}
+	}
+	if cl := fx.totpOff(t, totpCode(t, secret)); cl.Code != wire.CodeLocked {
+		t.Fatalf("close %+v", cl)
+	}
+}
+
 // --- helpers ---------------------------------------------------------------
+
+// totpOn switches TOTP on for the session's user and returns the secret.
+func (h *harness) totpOn(t *testing.T) string {
+	t.Helper()
+	var begin core.TOTPBegin
+	if err := json.Unmarshal(h.call(t, core.ActTOTPBegin, ""), &begin); err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	h.call(t, core.ActTOTPConfirm, `{"code":"`+totpCode(t, begin.Secret)+`"}`)
+	return begin.Secret
+}
+
+// totpOff tries totp-off with code and returns how the channel closed.
+func (h *harness) totpOff(t *testing.T, code string) wire.Close {
+	t.Helper()
+	c := h.Open(t, wire.Open{App: core.AppDesktop, Service: core.ServiceAPI,
+		Action: core.ActTOTPOff, Window: wire.MinWindow,
+		Params: json.RawMessage(`{"code":"` + code + `"}`)})
+	return c.closed(t)
+}
 
 // totpOf returns the sealed secret of the session's user, nil for none.
 func (h *harness) totpOf(t *testing.T) []byte {
@@ -492,7 +721,13 @@ func (h *harness) totpOf(t *testing.T) []byte {
 // would show it.
 func totpCode(t *testing.T, secret string) string {
 	t.Helper()
-	code, err := totp.GenerateCodeCustom(secret, time.Unix(testNow, 0).UTC(), totp.ValidateOpts{
+	return totpCodeAt(t, secret, testNow)
+}
+
+// totpCodeAt is the code of secret at the time at.
+func totpCodeAt(t *testing.T, secret string, at int64) string {
+	t.Helper()
+	code, err := totp.GenerateCodeCustom(secret, time.Unix(at, 0).UTC(), totp.ValidateOpts{
 		Period: session.TOTPPeriod, Skew: 1, Digits: otp.Digits(session.TOTPDigits),
 		Algorithm: otp.AlgorithmSHA1})
 	if err != nil {

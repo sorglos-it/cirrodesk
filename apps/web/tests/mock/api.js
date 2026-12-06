@@ -27,7 +27,7 @@ import { readFileSync, statSync } from "node:fs";
 import { argv } from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { b64encode, equal, utf8 } from "../../public/assets/js/contracts/b64.js";
+import { b64decode, b64encode, equal, utf8 } from "../../public/assets/js/contracts/b64.js";
 import * as wire from "../../public/assets/js/contracts/wire.js";
 import * as noise from "../../public/assets/js/contracts/noise.js";
 import * as taskOf from "../../public/assets/js/contracts/task.js";
@@ -809,6 +809,7 @@ class Conn {
       await ch.ok();
       return;
     }
+    if (await this.totp(ch, key)) return;
     const body = this.world.results.get(key);
     if (body === undefined) { await ch.fail(wire.CODES.NOTFOUND); return; }
     await ch.data(body);
@@ -817,6 +818,64 @@ class Conn {
     if (ch.behaviour.failAfterData === true) { await ch.fail(wire.CODES.EXIT); return; }
     await ch.eof();
     await ch.ok();
+  }
+
+  // totp answers "who am I" and the three TOTP actions with the API's rules
+  // (coreapp/desktop.go): begin refuses while the factor is on, confirm spends
+  // the begun key right or wrong, off counts wrong codes like a login - three
+  // wrong codes are answered as wrong, and from the fourth try on even
+  // TOTP_CODE is E_LOCKED (lock: two free, the third counts). THE FACTOR LIVES
+  // ON THE SESSION and never in w.logins: one server answers the whole run,
+  // and a factor switched on here would ask the next case's login for a code.
+  // Answers true where it answered.
+  async totp(ch, key) {
+    const f = this.state.factor ??= { on: false, begun: null, fails: 0 };
+    const of = (name) => `${core.APP_DESKTOP}/${core.SERVICE_API}/${name}`;
+    const said = () => {
+      try {
+        return JSON.parse(new TextDecoder().decode(ch.open.params ?? new Uint8Array(0))).code;
+      } catch {
+        return "";
+      }
+    };
+    const answer = async (value) => {
+      const body = utf8(JSON.stringify(value));
+      core.parseResult(ch.action, body);
+      await ch.data(body);
+      await ch.eof();
+      await ch.ok();
+    };
+    const secret = "JBSWY3DPEHPK3PXPJBSWY3DP";
+    switch (key) {
+      case of(core.ACT_ME):
+        await answer({ ...JSON.parse(new TextDecoder().decode(this.world.results.get(key))), totp: f.on });
+        return true;
+      case of(core.ACT_TOTP_BEGIN):
+        if (f.on) { await ch.fail(wire.CODES.FORBIDDEN); return true; }
+        f.begun = secret;
+        await answer({ secret, uri: `otpauth://totp/CirroDesk:anna?secret=${secret}&issuer=CirroDesk` });
+        return true;
+      case of(core.ACT_TOTP_CONFIRM): {
+        const begun = f.begun;
+        f.begun = null;
+        if (begun === null) { await ch.fail(wire.CODES.NOTFOUND); return true; }
+        if (f.on || said() !== TOTP_CODE) { await ch.fail(wire.CODES.FORBIDDEN); return true; }
+        f.on = true;
+        await answer({});
+        return true;
+      }
+      case of(core.ACT_TOTP_OFF):
+        if (f.fails > 2) { await ch.fail(wire.CODES.LOCKED); return true; }
+        if (!f.on || said() !== TOTP_CODE) {
+          f.fails++;
+          await ch.fail(wire.CODES.FORBIDDEN);
+          return true;
+        }
+        f.on = false;
+        await answer({});
+        return true;
+    }
+    return false;
   }
 
   stop() {
@@ -1279,6 +1338,29 @@ export async function startMockAPI({ world, port, phpPort }) {
         const node = url.searchParams.get("node");
         if (node === "api-2" && w.api2) w.api = w.api2;
         if (node === "api-1" && w.api1) w.api = w.api1;
+        // A passkey the browser made (S6): the key goes into the list this
+        // world answers logins from, so the NEXT login can be by that key. The
+        // body is {pub, credId} in base64url - what passkeyKey read out of
+        // the credential - and the key ID is computed here, from the key,
+        // exactly as the shell computes it. dropkey takes the last key of that
+        // user away again, so a case leaves the world as it found it.
+        const addkey = url.searchParams.get("addkey");
+        const dropkey = url.searchParams.get("dropkey");
+        if (addkey !== null || dropkey !== null) {
+          const who = w.logins.get(addkey ?? dropkey) ?? null;
+          const user = who === null ? null : trust.user(w.list, who.id);
+          if (user === null) { sendError(res, wire.CODES.NOTFOUND); return; }
+          if (addkey !== null) {
+            const d = JSON.parse(new TextDecoder().decode(await readBody(req, 4096)));
+            const pub = b64decode(d.pub);
+            user.keys.push({
+              id: await sign.keyID(pub), kind: proof.KIND_PASSKEY, alg: proof.ALG_ES256,
+              pub, credId: b64decode(d.credId), kdf: null,
+            });
+          } else {
+            user.keys.pop();
+          }
+        }
         const setup = url.searchParams.get("setup");
         if (setup === "1") startFresh(url.searchParams.get("offer") === "foreign");
         if (setup === "0") { fresh = null; restoreWorld(); }

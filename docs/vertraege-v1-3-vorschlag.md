@@ -146,6 +146,27 @@ Dazu **ein Satz in `shared/README.md`**, nach Regel 3:
 **Empfehlung: JA, und zuerst** — weil ohne diese zwei Zeilen jede weitere Zeile dieser
 Liste doppelt so teuer ist.
 
+### Gebaut (02.12.2026, Zweig `vertrag-p10-p8-p9`) — anders als oben vorgeschlagen
+
+Entschieden ist (a) am 24.10.2026: angenommen und **als unbekannt** behandelt. Gebaut ist
+es so, und an zwei Stellen anders als der Änderungssatz oben:
+
+- **Der Code bleibt, wie er kam; er wird nicht zu `E_INTERNAL`.** `ParseClose` gibt ihn
+  unverändert zurück, `Code.Message` ist dafür leer, die API gibt den CLOSE unverändert
+  weiter (wie schon für jeden Code), und die Shell sagt „Beendet aus einem Grund, den diese
+  Version nicht kennt.“ (fünf Sprachen). Grund (Stabilität): Ein Umschreiben zu `E_INTERNAL`
+  zählte in einer älteren API jeden Leerlauf (P8) als internen Fehler — genau die Verwechslung,
+  die P8 beheben soll —, nähme einer neueren Shell hinter einer älteren API einen Code, den
+  sie kennt, und protokollierte ihn nicht als unbekannt.
+- **Statt der Liste prüft `Close.Validate` die Form**: `E_`, dann Gruppen aus `A-Z` und
+  `0-9`, getrennt durch je ein `_`, höchstens `wire.MaxCode` (32) Byte; die Shell genauso
+  (`contracts/wire.js`, `CODE_FORM`, `MAX_CODE`). Abgelehnt wird nur ein Code, der die Form
+  bricht (Fälle in `wire.json`, `closes`).
+
+Der Satz für `shared/README.md` steht dort unter „Öffnen, Schließen, Freigabe“, **Codes**,
+und gilt nur für `wire.Code`: Für die anderen Aufzählungen (`tunnel.AppState`, `store`-Arten)
+ist nichts entschieden.
+
 ---
 
 ## P1 — Die Adressprüfung ist nicht ausgeführt
@@ -597,6 +618,51 @@ die Zugangsdaten der Datenbank.
 **Empfehlung: JA, über `LoadMigrate`** — die sicherere Variante, weil sie die strenge
 Prüfung für jeden, der bedient, unangetastet lässt.
 
+### Umgesetzt als U4 (Zweig `api-migrate`, 06.12.2026) — Vertragsänderung
+
+Entschieden am 24.10.2026 als P7 (a). Gebaut wurde es so, und wo es vom Änderungssatz oben
+abweicht, steht der Grund dabei:
+
+- **Keine Datei, keine `LoadMigrate(path)`.** Statt dessen `config.ParseMigrate(b)` und
+  `config.MarshalMigrate(d)`: genau ein `DB`-Objekt, in der Form des Felds `migrate` aus
+  `controller.json`, streng mit Budget, mit Fuzz-Ziel und Rundlauf-Fall. Grund: der Zugang zum
+  Schema geht nur über die Standardeingabe, nie in argv, Umgebung, Datei oder Log. Eine
+  Datei für `LoadMigrate` wäre eine zweite Stelle, an der das Passwort liegt.
+- **Aufruf:** `cd-api migrate -node <Knoten-ID>`, der Zugang auf der Standardeingabe
+  (höchstens `config.MaxConfig` Byte). `-config` mit `migrate` und `-node` ohne `migrate`
+  lehnt das Programm mit Code 2 ab, statt sie still zu übergehen. Die Knoten-ID kommt als
+  Argument, weil sie nur den Eigentümer der Migrationssperre benennt und nichts Geheimes ist.
+- **Neue Kern-Aktion `cd.store/controller/migrate`** (`core.ActMigrate`): Aufruf (`FlowCall`),
+  Parameter `core.InstallParams`, leeres Ergebnis, Root-Aufgabe wie `install`, in
+  `core.WithoutUser`. Der Spiegel `apps/web/public/assets/js/contracts/core.js` ist
+  mitgezogen. Ein Controller ohne diese Aktion antwortet mit einem Fehler, und der Durchgang
+  bricht ab — das ist gewollt, denn ohne Migration darf keine neue API laufen.
+- **Controller** (`update.Migrate`): nur mit `migrate` in `controller.json` (Rolle `db`); Ziel
+  nur cd-api; die bereitgelegte Zeile muss `downloaded` sein, Version und SHA-256 der Parameter
+  genau die der Zeile; ohne Benutzer die Dauerfreigabe für cd-api mit dem Schlüssel, der die
+  Datei unterschrieben hat. Dann wird das bereitgelegte Release-Archiv nach `BinDir` ausgepackt
+  (`unpackPart`, dasselbe Auspacken wie bei `install`, #283): jedes Programm unter eigenem Namen,
+  `0700`, die SHA-256 des ganzen Archivs in derselben Lesung gegen die Zeile geprüft; stimmt sie
+  nicht, bleibt nichts liegen. `cd-api` daraus läuft ohne Shell mit Argumentliste und leerer
+  Umgebung, höchstens 20 Minuten; danach wird alles Ausgepackte gelöscht. Höchstens 4 KiB der Ausgabe gehen ins Journal. Es gibt **keine**
+  Prüfung „neuer als eingebaut": auf einem reinen db-Knoten ist cd-api nicht eingebaut, und
+  Migrationen fügen nur hinzu.
+- **API** (`updates.Rollout`): nur bei MariaDB, und zwar unmittelbar vor dem ersten Einbau von
+  cd-api in diesem Durchgang, an derselben Stelle, an der Modus, Fenster und Freigabe für diesen
+  Einbau entschieden werden (eine Entscheidung, nicht zwei). Dann auf dem db-Knoten mit der
+  kleinsten Node-ID bereitlegen und migrieren, **vor** jedem Einbau einer API. Ist kein db-Knoten verbunden, bricht der Durchgang ab
+  (`ErrNoMigrationNode`); scheitert die Migration, ebenso (`ErrMigration`). In beiden Fällen
+  wird keine API angefasst, und das Protokoll sagt warum. **SQLite bleibt wie bisher.**
+
+**Noch offen:**
+
+- Updates per Klick (Modus `semi`, die Shell schickt `install` für cd-api) migrieren nicht. Dafür
+  müsste die Shell vorher `migrate` mit Aufgabe schicken; das ist Arbeit am Webinterface.
+- Scheitert der erste db-Knoten, nimmt die API nicht den nächsten
+  (`apps/server-controller/CLAUDE.md` beschreibt das so). Der Durchgang bricht ab, der nächste
+  Durchgang versucht es wieder.
+- Die Erstinstallation auf MariaDB durch ulh (`cd-api.sh`) ruft `cd-api migrate` noch nicht auf.
+
 ---
 
 ## P8 — Die Leerlaufgrenze des Terminals ist von einem Absturz nicht zu unterscheiden
@@ -655,6 +721,27 @@ und in `messages` (`:471` ff.):
 
 **Empfehlung: JA, aber nur zusammen mit P10** — allein ist es ein Bruch für eine
 Bequemlichkeit, mit P10 ist es die billigste Verbesserung der ganzen Liste.
+
+### Gebaut (06.12.2026, Zweig `vertrag-p8-idle`) — Weg A des Koordinators
+
+Oben fehlte, wie der Controller vom Leerlauf erfährt: Das Terminal ist ein Programm im
+Container, und der Controller sieht nur seinen Exit-Code (`service.Result`). Entschieden ist
+Weg A (Koordinator, 06.12.2026), nicht ein Leerlaufwächter im Controller, der jede Stream-App
+änderte:
+
+- **`service.ExitIdle` = 123** ist für **jede** App reserviert, „Ende wegen Leerlauf“.
+  `service.Result` macht daraus `E_IDLE` ohne `exitCode`. 123 und nicht 124–127: `timeout`,
+  podman und die Shell belegen diese schon.
+- **`E_IDLE`** mit „Nach langer Untätigkeit beendet.“ (statt „Wegen Leerlaufs beendet.“ oben),
+  in der Shell in fünf Sprachen, **nur als Text**. Das Protokoll der API (`audit`) kennt ihn als
+  Ergebnis.
+- **Das Terminal** gibt bei Leerlauf `ExitIdle` zurück. Endet die Shell selbst mit 123, wird
+  daraus 1, sonst läse ein getipptes `exit 123` sich als Leerlauf. Das ist der Preis der
+  Reservierung, ein einziger Wert der Shell.
+- **Regel:** Einen neuen Code sendet eine Seite erst, wenn alle Teile P10 haben. Für das erste
+  CirroDesk-Release ist das erfüllt, weil alle Teile zusammen kommen. Ein Leser ohne P10 würfe
+  den Rahmen weg, nicht „liest `E_INTERNAL`“, wie es oben unter „Der Preis“ steht (P10 ist ohne
+  Umschreiben gebaut).
 
 ---
 
@@ -1074,3 +1161,43 @@ Ansage.
 
 **Ohne die Änderung:** es bleibt bei „jede App ihr eigenes Protokoll". Bei zwei Apps ist das
 nichts; bei zehn ist es zehn Stellen, an denen eine Längenprüfung fehlen kann.
+
+---
+
+## Nachtrag 06.12.2026: A8a – `core.NodeInfo` bekommt `kind` und `since` (umgesetzt, Zweig `web-fehlteil`)
+
+**Freigegeben vom Koordinator am 06.12.2026, an Ort und Stelle in Fassung 1** (`shared/README.md`,
+„Vertragsfassungen“: Fassung 1 ist noch nicht veröffentlicht). Fassung 1 von cd läuft nirgends:
+0.2.x spricht noch die ngc-Namen, und jede Anlage wird mit dem ersten cd-Release neu aufgesetzt
+(Protokoll vom 15. und 19.11.2026). Deshalb kein neues Feld unter neuer Nummer und keine neue
+Aktion.
+
+**Die Änderung:** `cd.users/nodes` nennt jetzt jeden Teil der Anlage, nicht nur die Controller.
+`core.NodeInfo` bekommt zwei Felder:
+
+- `kind`: `controller`, `api` oder `db` (`core.PartDB`). Für `db` gibt es noch keine Zeilen; die
+  Probe der Datenbankknoten baut `cd-db` in einem Folge-PR.
+- `since` (Unix-Sekunden, `omitzero`): nur gesetzt, solange ein Teil zwei Minutenrunden in Folge
+  fehlt. Der Wert ist der letzte Zeitpunkt, an dem die antwortende API ihn gesehen hat, in ihrer
+  eigenen Uhrzeit. Für einen Teil, den sie seit ihrem Start nie gesehen hat, ist es die erste
+  Runde, die nach ihm geschaut hat, also eine Untergrenze.
+
+`online` bei einer API heißt: Ihr Herzschlag (`dbapi.BlobSetting` `seen.<node>`) hat sich in den
+letzten drei Minuten geändert, gemessen auf der monotonen Uhr der lesenden API. Der Zeitstempel
+des Schreibers wird nie mit der eigenen Uhr verglichen (Uhrversatz, #249).
+
+**Gemischte Fassungen während eines Updates:**
+
+- Neue Shell, alte API: `kind` fehlt, die Shell liest die Zeile als `controller`. Ein fehlendes
+  `since` ist 0, also „fehlt nicht“.
+- Alte Shell, neue API: Der strenge Leser lehnt `kind` ab. Betroffen ist nur, was
+  `cd.users/nodes` ruft: der Tab „Server“ in „Benutzer & Rechte“ und die Rechnerwahl beim
+  Aktivieren im App-Store (`apps/users.js` `fillNodes`, `apps/store.js` `need("nodes")` – die
+  einzigen Aufrufer). Anmeldung, Desktop, Apps und Terminal rufen die Aktion nicht. Beide
+  Stellen fangen den Fehler ab und schreiben einen Satz in ihr Fenster: „Server“ den Satz zur
+  unlesbaren Antwort, der Store „store.act.nodesfailed“. Nach der Reihenfolge der
+  Updates (Datenbank → API → Controller → Webinterface) dauert das nur bis zum Update des
+  Webinterfaces.
+
+**Rechte:** `cd.users/nodes` gilt nur für Verwalter (`core.Action.Admin`, durchgesetzt in
+`rights/check.go`, gemessen in `TestOnlyAdminsGetThese`).

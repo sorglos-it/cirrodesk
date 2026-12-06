@@ -214,6 +214,37 @@ func (s *store) UserPut(_ context.Context, u dbapi.User) error {
 	return nil
 }
 
+func (s *store) UserLogin(_ context.Context, u dbapi.User) error {
+	if u.ID == "" || u.Name == "" {
+		return dbapi.ErrInvalid
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for id, other := range s.users {
+		if other.Name == u.Name && id != u.ID {
+			return dbapi.ErrInvalid
+		}
+	}
+	u.Roles, u.TOTP = slices.Clone(u.Roles), bytes.Clone(s.users[u.ID].TOTP)
+	s.users[u.ID] = u
+	return nil
+}
+
+func (s *store) UserSetTOTP(_ context.Context, id string, was, next []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u, ok := s.users[id]
+	switch {
+	case !ok:
+		return dbapi.ErrNotFound
+	case !bytes.Equal(u.TOTP, was):
+		return dbapi.ErrUsed
+	}
+	u.TOTP = bytes.Clone(next)
+	s.users[id] = u
+	return nil
+}
+
 func (s *store) UserGet(_ context.Context, id string) (dbapi.User, error) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

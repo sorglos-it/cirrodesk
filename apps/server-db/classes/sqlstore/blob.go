@@ -18,12 +18,12 @@ const (
 	blobFrom   = "SELECT id, seq, data, updated FROM cd_blob WHERE kind = ? AND seq >= ? ORDER BY seq, id"
 	blobDelete = "DELETE FROM cd_blob WHERE kind = ? AND id = ?"
 
-	appSelect = "SELECT version, store, node, active, manifest, sha256, grants, kept_data, updated FROM cd_app WHERE id = ?"
+	appSelect = "SELECT version, store, node, active, manifest, sha256, grants, kept_data, updated, image FROM cd_app WHERE id = ?"
 	appUpdate = "UPDATE cd_app SET version = ?, store = ?, node = ?, active = ?, manifest = ?, " +
-		"sha256 = ?, grants = ?, kept_data = ?, updated = ? WHERE id = ?"
-	appInsert = "INSERT INTO cd_app (id, version, store, node, active, manifest, sha256, grants, kept_data, updated) " +
-		"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
-	appList   = "SELECT id, version, store, node, active, manifest, sha256, grants, kept_data, updated FROM cd_app ORDER BY id"
+		"sha256 = ?, grants = ?, kept_data = ?, updated = ?, image = ? WHERE id = ?"
+	appInsert = "INSERT INTO cd_app (id, version, store, node, active, manifest, sha256, grants, kept_data, updated, image) " +
+		"VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)"
+	appList   = "SELECT id, version, store, node, active, manifest, sha256, grants, kept_data, updated, image FROM cd_app ORDER BY id"
 	appDelete = "DELETE FROM cd_app WHERE id = ?"
 )
 
@@ -117,10 +117,10 @@ func (s *store) BlobDelete(ctx context.Context, kind, id string) error {
 // appColumns are the places one row of cd_app is read into, in the order of
 // appSelect and of appList behind its id. AppGet and AppList read the same
 // row, so they read it through the same two functions and can never drift
-// apart. Two columns need converting: active is a number, and grants is one
-// column holding a short list.
-func appColumns(a *dbapi.App, active *int64, grants *string) []any {
-	return []any{&a.Version, &a.Store, &a.Node, active, &a.Manifest, &a.SHA256, grants, &a.KeptData, &a.Updated}
+// apart. Three columns need converting: active is a number, grants is one
+// column holding a short list, and image is NULL in a row from before 0002.
+func appColumns(a *dbapi.App, active *int64, grants *string, image *[]byte) []any {
+	return []any{&a.Version, &a.Store, &a.Node, active, &a.Manifest, &a.SHA256, grants, &a.KeptData, &a.Updated, image}
 }
 
 // appDone puts the two converted columns into the App. What the grants
@@ -131,7 +131,7 @@ func appColumns(a *dbapi.App, active *int64, grants *string) []any {
 //
 // grantsOK stands here and not in readList because readList also reads
 // User.Roles from task 6 on, and a role is no grant.
-func appDone(a *dbapi.App, active int64, grants string) error {
+func appDone(a *dbapi.App, active int64, grants string, image []byte) error {
 	list, err := readList(grants)
 	if err != nil {
 		return err
@@ -139,14 +139,14 @@ func appDone(a *dbapi.App, active int64, grants string) error {
 	if !grantsOK(list) {
 		return errBrokenGrants
 	}
-	a.Active, a.Grants = active == 1, list
+	a.Active, a.Grants, a.Image = active == 1, list, string(image)
 	return nil
 }
 
 func (s *store) AppPut(ctx context.Context, a dbapi.App) error {
 	grants, ok := joinList(a.Grants)
 	if a.ID == "" || !okKey(a.ID) || !okKey(a.Version) || !okKey(a.Store) || !okKey(a.Node) ||
-		!okDoc(a.Manifest) || !okKey(string(a.SHA256)) || !ok || !grantsOK(a.Grants) {
+		!okDoc(a.Manifest) || !okKey(string(a.SHA256)) || !okKey(a.Image) || !ok || !grantsOK(a.Grants) {
 		return dbapi.ErrInvalid
 	}
 	active := int64(0)
@@ -155,9 +155,9 @@ func (s *store) AppPut(ctx context.Context, a dbapi.App) error {
 	}
 	return s.put(ctx,
 		appUpdate, []any{[]byte(a.Version), []byte(a.Store), []byte(a.Node), active, blob(a.Manifest),
-			blob(a.SHA256), []byte(grants), a.KeptData, a.Updated, []byte(a.ID)},
+			blob(a.SHA256), []byte(grants), a.KeptData, a.Updated, []byte(a.Image), []byte(a.ID)},
 		appInsert, []any{[]byte(a.ID), []byte(a.Version), []byte(a.Store), []byte(a.Node), active,
-			blob(a.Manifest), blob(a.SHA256), []byte(grants), a.KeptData, a.Updated})
+			blob(a.Manifest), blob(a.SHA256), []byte(grants), a.KeptData, a.Updated, []byte(a.Image)})
 }
 
 func (s *store) AppGet(ctx context.Context, id string) (dbapi.App, error) {
@@ -168,14 +168,15 @@ func (s *store) AppGet(ctx context.Context, id string) (dbapi.App, error) {
 	err := s.query(ctx, func() error {
 		var active int64
 		var grants string
-		err := s.rdb.QueryRowContext(ctx, appSelect, []byte(id)).Scan(appColumns(&out, &active, &grants)...)
+		var image []byte
+		err := s.rdb.QueryRowContext(ctx, appSelect, []byte(id)).Scan(appColumns(&out, &active, &grants, &image)...)
 		if errors.Is(err, sql.ErrNoRows) {
 			return dbapi.ErrNotFound
 		}
 		if err != nil {
 			return err
 		}
-		return appDone(&out, active, grants)
+		return appDone(&out, active, grants, image)
 	})
 	if err != nil {
 		return dbapi.App{}, err
@@ -196,10 +197,11 @@ func (s *store) AppList(ctx context.Context) ([]dbapi.App, error) {
 			var a dbapi.App
 			var active int64
 			var grants string
-			if err := rows.Scan(append([]any{&a.ID}, appColumns(&a, &active, &grants)...)...); err != nil {
+			var image []byte
+			if err := rows.Scan(append([]any{&a.ID}, appColumns(&a, &active, &grants, &image)...)...); err != nil {
 				return err
 			}
-			if err := appDone(&a, active, grants); err != nil {
+			if err := appDone(&a, active, grants, image); err != nil {
 				return err
 			}
 			out = append(out, a)

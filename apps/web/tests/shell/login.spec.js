@@ -412,6 +412,60 @@ for (const a of AUTHENTICATORS) {
   });
 }
 
+// S6: a passkey that was MADE here is one a login can be done with. The
+// credential comes out of navigator.credentials.create of the browser's own
+// (virtual) authenticator, with the options apps/users.js askPasskey gives it,
+// and goes through the shell's own passkeyKey into the trust list - here: into
+// the list the mock answers logins from. Then the mask signs in with it, and
+// the mock checks the assertion with contracts/proof.js verify in full.
+//
+// WHAT THIS DOES NOT DRIVE: the button "Passkey hinzufügen" itself. askPasskey
+// refuses a page whose origin is not https (passkeyRP, validOrigin), and this
+// suite's server is http; the cases in passkey-add.spec.js measure the two
+// functions the button calls, and this one measures what they make.
+test("a passkey made in the browser signs the login in", async ({ shell }) => {
+  await skipWithoutPasskey(shell);
+  await skipWithoutCDPAuthenticator(shell);
+  const { done } = await withAuthenticator(shell, null);
+  await atLocalhost(shell);
+  let added = false;
+  try {
+    const made = await shell.evaluate(async () => {
+      const users = await import("/assets/js/apps/users.js");
+      const { b64encode } = await import("/assets/js/contracts/b64.js");
+      const cred = await navigator.credentials.create({
+        publicKey: {
+          rp: { id: "localhost", name: "CirroDesk" },
+          user: { id: new Uint8Array(16).fill(7), name: "clara", displayName: "clara" },
+          challenge: crypto.getRandomValues(new Uint8Array(32)),
+          pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }],
+          authenticatorSelection: { userVerification: "required", residentKey: "preferred" },
+          attestation: "none",
+        },
+      });
+      const key = await users.passkeyKey(cred);
+      const res = await fetch("/api/v1/mock?addkey=clara", {
+        method: "POST", cache: "no-store",
+        body: JSON.stringify({ pub: b64encode(key.pub), credId: b64encode(key.credId) }),
+      });
+      return { ok: res.ok, credId: key.credId.length };
+    });
+    expect(made.ok, "the mock took the new key").toBe(true);
+    expect(made.credId).toBeGreaterThan(0);
+    added = true;
+
+    await shell.getByLabel("Benutzername").fill("clara");
+    await press(shell, shell.getByRole("button", { name: "Mit Passkey anmelden" }));
+    // The authenticator holds NOTHING but the key made above; the passkey the
+    // mock world gave clara is not in it, so the only way in is the new one.
+    await expect(shell.locator("#taskbar")).toBeVisible();
+    expect(await askMock(shell, "ask=proofs"), "one proof, by the new passkey").toBe("passkey");
+  } finally {
+    if (added) await tellMock(shell, "dropkey=clara");
+    await done();
+  }
+});
+
 }); // at the DNS name
 
 test("a password login is told to switch to passkeys", async ({ shell }) => {
@@ -419,6 +473,24 @@ test("a password login is told to switch to passkeys", async ({ shell }) => {
   await fillLogin(shell, "anna", PASSWORD);
   await expect(shell.locator("#taskbar")).toBeVisible();
   await expect(shell.getByText("Umstellen auf Passkeys empfohlen")).toBeVisible();
+});
+
+// U19: an account that logs in with its password and has no second factor is
+// told to add one, in the same paragraph; one with TOTP is not.
+test("a password login without TOTP is told to add it, one with TOTP is not", async ({ shell }) => {
+  await skipWithoutLogin(shell);
+  await fillLogin(shell, "anna", PASSWORD);
+  await expect(shell.locator("#taskbar")).toBeVisible();
+  await expect(shell.locator(".passkeyhint")).toContainText("Anmeldung in zwei Schritten (TOTP) empfohlen");
+});
+
+test("a password login with TOTP gets the passkey advice alone", async ({ shell }) => {
+  await skipWithoutLogin(shell);
+  await fillLogin(shell, "bernd", PASSWORD);
+  await shell.getByLabel("Code aus der Authenticator-App").fill(TOTP_CODE);
+  await press(shell, shell.getByRole("button", { name: "Anmelden", exact: true }));
+  await expect(shell.locator("#taskbar")).toBeVisible();
+  await expect(shell.locator(".passkeyhint")).toHaveText("Umstellen auf Passkeys empfohlen");
 });
 
 // ---- the mask of an engine without password keys -------------------------

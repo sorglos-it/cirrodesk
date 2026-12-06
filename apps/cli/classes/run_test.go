@@ -98,7 +98,7 @@ func TestRunPrintsTheUsageForAWrongCall(t *testing.T) {
 		{"encrypt", []string{"encrypt", in("x"), in("y")}},
 		{"catalog", []string{"catalog", in("x"), in("y"), "teststore", "1"}},
 		{"license", []string{"license", "a", "b", in("c"), in("d"), "e", "f"}},
-		{"release", []string{"release", "-version", "1.1.0", "-seq", "1", in("x"), in("y")}},
+		{"release", []string{"release", "-version", "1.1.0", "-programs", testPrograms, "-seq", "1", in("x"), in("y")}},
 		{"check", []string{"check", in("x"), "cd-web", "all"}},
 	} {
 		if !strings.Contains(Usage, "cd-store "+c.name+" ") {

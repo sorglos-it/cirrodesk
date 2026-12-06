@@ -302,6 +302,7 @@ var (
 	apiBudget        = enc.Budget{Size: MaxConfig, Items: map[string]int{"db/nodes": maxList}}
 	controllerBudget = enc.Budget{Size: MaxConfig, Items: map[string]int{"apis": maxList, "roles": maxRoles, "migrate/nodes": maxList}}
 	anchorBudget     = enc.Budget{Size: MaxConfig}
+	migrateBudget    = enc.Budget{Size: MaxConfig, Items: map[string]int{"nodes": maxList}}
 )
 
 // decode decodes b into v within budget, wrapping any failure as ErrConfig.
@@ -353,6 +354,37 @@ func LoadAPI(path string) (*API, error) {
 		return nil, err
 	}
 	return parseAPI(b)
+}
+
+// ParseMigrate reads what "cd-api migrate" gets on its standard input: one DB
+// object in exactly the form it has under "migrate" in controller.json, and
+// nothing else (P7 (a), decided 24.10.2026). It is its own reader and not
+// LoadAPI because the program that migrates needs the schema account and
+// nothing of the tunnel, the keys or the listen address -- a db node has none
+// of those, and on MariaDB the account of api.json may not even CREATE.
+// (*API).Validate stays exactly as strict as it is for every server that
+// serves.
+func ParseMigrate(b []byte) (*DB, error) {
+	var d DB
+	if err := decode(migrateBudget, b, &d); err != nil {
+		return nil, err
+	}
+	if err := d.Validate(); err != nil {
+		return nil, err
+	}
+	return &d, nil
+}
+
+// MarshalMigrate writes d with its secrets in the form ParseMigrate takes. It
+// exists for one caller: the controller that hands its Migrate to cd-api
+// migrate on that program's standard input. What it returns is a secret: it
+// goes into a pipe and nowhere else -- not into argv, the environment, a file
+// or a log.
+func MarshalMigrate(d *DB) ([]byte, error) {
+	if d == nil || d.Validate() != nil {
+		return nil, ErrConfig
+	}
+	return marshalFile(d)
 }
 
 // parseController decodes controller.json's payload, fills in the defaults
@@ -457,6 +489,29 @@ func SaveAnchor(path string, a trust.Anchor) error {
 		return err
 	}
 	return writeAtomic(path, b, 0o644)
+}
+
+// AdvanceAnchor writes a to path like SaveAnchor, but only forward: a file
+// that already pins a newer version, or exactly this one, stays as it is. On a
+// server with an API and a controller both write this one file, and a pairing
+// code may name an older version than the API has moved the pin to since; a
+// pin that a later write can pull back down is no pin. A missing or
+// unreadable file is written: it pins nothing anyway (the API reads it as "no
+// pin"), and deleting it as root stays the way back. Same number, other hash:
+// written, the rule of join.anchorFromCode, so both writers agree. It answers
+// the pin the file holds afterwards, so a caller can say when that is not a.
+func AdvanceAnchor(path string, a trust.Anchor) (trust.Anchor, error) {
+	if a.Seq == 0 || len(a.Hash) != 32 {
+		return trust.Anchor{}, ErrConfig
+	}
+	if cur, err := LoadAnchor(path); err == nil &&
+		(cur.Seq > a.Seq || cur.Seq == a.Seq && bytes.Equal(cur.Hash, a.Hash)) {
+		return cur, nil
+	}
+	if err := SaveAnchor(path, a); err != nil {
+		return trust.Anchor{}, err
+	}
+	return a, nil
 }
 
 // writeAtomic replaces path so that a crash leaves the old or the new file,

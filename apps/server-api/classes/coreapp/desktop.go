@@ -8,6 +8,7 @@ import (
 	"sync"
 
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/appstore"
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/lock"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/reason"
 	"github.com/sorglos-it/cirrodesk/shared/core"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
@@ -317,6 +318,13 @@ func (d *Dispatcher) totpBegin(ctx context.Context, rq *Call) ([]byte, error) {
 	if err != nil {
 		return nil, failWhy(wire.CodeNotFound, reason.UserUnknown)
 	}
+	// A factor that is on is not replaced from here: begin and confirm would
+	// swap it without a code of the old one, so a session someone else got
+	// hold of could put its own authenticator in and lock the owner out.
+	// totp-off takes the code first.
+	if len(row.TOTP) > 0 {
+		return nil, failWhy(wire.CodeForbidden, reason.FactorOn)
+	}
 	begin, sealed, err := d.Login.BeginTOTP(row.Name)
 	if err != nil {
 		// Nothing of the secret and nothing of the error: the making of the
@@ -352,11 +360,27 @@ func (d *Dispatcher) totpConfirm(ctx context.Context, rq *Call) ([]byte, error) 
 		// what is said is that no begun setup was waiting.
 		return nil, failWhy(wire.CodeNotFound, reason.FactorBusy)
 	}
-	if !d.Login.CheckTOTP(dbapi.User{TOTP: sealed}, p.Code, rq.S.Now()) {
+	if len(row.TOTP) > 0 {
+		// The same rule as at begin, once more where the row is written: a
+		// secret begun while the factor was off must not land over one that
+		// was switched on since. After take, so the secret is spent here too.
+		return nil, failWhy(wire.CodeForbidden, reason.FactorOn)
+	}
+	ok, err = d.Login.CheckTOTP(ctx, id, sealed, p.Code, rq.S.Now())
+	if err != nil {
+		return nil, failWhy(wire.CodeUnreachable, reason.DB)
+	}
+	if !ok {
 		return nil, failWhy(wire.CodeForbidden, reason.Factor)
 	}
-	row.TOTP = sealed
-	if err := rq.S.DB.UserPut(ctx, row); err != nil {
+	// Only from off: switched on by another session since the row was read,
+	// that one stands and this secret does not land over it.
+	switch err := rq.S.DB.UserSetTOTP(ctx, id, nil, sealed); {
+	case errors.Is(err, dbapi.ErrUsed):
+		return nil, failWhy(wire.CodeForbidden, reason.FactorOn)
+	case errors.Is(err, dbapi.ErrNotFound):
+		return nil, failWhy(wire.CodeNotFound, reason.UserUnknown)
+	case err != nil:
 		return nil, failWhy(wire.CodeUnreachable, reason.DB)
 	}
 	return result(struct{}{})
@@ -375,11 +399,38 @@ func (d *Dispatcher) totpOff(ctx context.Context, rq *Call) ([]byte, error) {
 	if err != nil {
 		return nil, failWhy(wire.CodeNotFound, reason.UserUnknown)
 	}
-	if !d.Login.CheckTOTP(row, p.Code, rq.S.Now()) {
+	// Counted like a login, in the same row of the same name (package lock):
+	// six digits with a skew of one are three codes in a million, and without
+	// a count a session someone else got hold of guesses the factor away one
+	// channel after the other.
+	now := rq.S.Now()
+	defer lock.Hold(row.Name)()
+	wait, err := lock.Check(ctx, rq.S.DB, row.Name, now)
+	if err != nil {
+		return nil, failWhy(wire.CodeUnreachable, reason.DB)
+	}
+	if wait > 0 {
+		return nil, failWhy(wire.CodeLocked, reason.FactorLocked)
+	}
+	ok, err = d.Login.CheckTOTP(ctx, id, row.TOTP, p.Code, now)
+	if err != nil {
+		return nil, failWhy(wire.CodeUnreachable, reason.DB)
+	}
+	if !ok {
+		// A count that cannot be written still refuses the code; the refusal
+		// is what protects the factor, the count only slows the next try. A
+		// code used before counts here like a wrong one (checkTOTP).
+		_ = lock.Fail(ctx, rq.S.DB, row.Name, now)
 		return nil, failWhy(wire.CodeForbidden, reason.Factor)
 	}
-	row.TOTP = nil
-	if err := rq.S.DB.UserPut(ctx, row); err != nil {
+	// Only from the secret the code was checked against: changed by another
+	// session since, the code says nothing about what is there now.
+	switch err := rq.S.DB.UserSetTOTP(ctx, id, row.TOTP, nil); {
+	case errors.Is(err, dbapi.ErrUsed):
+		return nil, failWhy(wire.CodeForbidden, reason.FactorMoved)
+	case errors.Is(err, dbapi.ErrNotFound):
+		return nil, failWhy(wire.CodeNotFound, reason.UserUnknown)
+	case err != nil:
 		return nil, failWhy(wire.CodeUnreachable, reason.DB)
 	}
 	return result(struct{}{})

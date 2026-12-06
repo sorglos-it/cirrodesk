@@ -1,12 +1,14 @@
 package update
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -39,7 +41,36 @@ const (
 var (
 	oldProgram = []byte("the program that runs now")
 	newProgram = []byte("the program of the new version, longer than the old one")
+	// cd-store travels with cd-api and is put in place and taken back with it.
+	oldStoreProg = []byte("the cd-store that runs now")
+	newStoreProg = []byte("the cd-store of the new version")
 )
+
+// partArchive is the release archive of a program part in the form
+// tools/build-release.sh packs and store.WalkRelease reads: the programs as
+// plain files, no folders. The cd-api archive carries cd-db as well (S9).
+func partArchive(t testing.TB, target string, program []byte) []byte {
+	t.Helper()
+	files := map[string][]byte{trust.AutoController: program}
+	if target == trust.AutoAPI {
+		files = map[string][]byte{"cd-api": program, "cd-store": newStoreProg, "cd-db": []byte("cd-db")}
+	}
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	for _, n := range store.ReleaseFiles(target) {
+		if err := tw.WriteHeader(&tar.Header{Name: n, Typeflag: tar.TypeReg, Mode: 0o755,
+			Size: int64(len(files[n]))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(files[n]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
 
 // --- the halves of state.Store that only Install uses ---------------------
 
@@ -143,12 +174,15 @@ func apiFixture(t testing.TB) *installFixture {
 		st: newStore(), rep: &fakeReports{}, svc: &fakeServices{running: true},
 		apps: &fakeApps{}, bin: dir + "/bin", stage: dir + "/staged", web: dir + "/www",
 		health: map[string]string{}}
-	f.sha = sha(newProgram)
+	archive := partArchive(t, trust.AutoAPI, newProgram)
+	// The checksum the stage checked is the one of the whole release file.
+	f.sha = sha(archive)
 	mustMkdir(t, f.bin)
 	mustMkdir(t, f.stage)
 	// The program that runs now, and the file that lies ready.
 	mustWrite(t, f.bin+"/"+trust.AutoAPI, oldProgram)
-	mustWrite(t, f.stage+"/"+trust.AutoAPI, newProgram)
+	mustWrite(t, f.bin+"/cd-store", oldStoreProg)
+	mustWrite(t, f.stage+"/"+trust.AutoAPI, archive)
 	// Both are asked for their version by their path, so the health of the
 	// case follows the bytes and not a name: after a rollback the same path
 	// answers the old version.
@@ -284,8 +318,9 @@ func (f *installFixture) whichProgram() string {
 	}
 }
 
-// leftovers lists what lies in BinDir besides the program and its .prev, so a
-// case can say that no temporary file was left behind.
+// leftovers lists what lies in BinDir besides the programs of the part and
+// their .prev, so a case can say that no temporary file was left behind - and
+// no cd-db, which the cd-api archive carries but no API server installs.
 func (f *installFixture) leftovers() []string {
 	f.t.Helper()
 	ents, err := os.ReadDir(f.bin)
@@ -294,7 +329,8 @@ func (f *installFixture) leftovers() []string {
 	}
 	var out []string
 	for _, e := range ents {
-		if e.Name() == f.target || e.Name() == f.target+".prev" {
+		n := strings.TrimSuffix(e.Name(), ".prev")
+		if n == f.target || (f.target == trust.AutoAPI && n == "cd-store") {
 			continue
 		}
 		out = append(out, e.Name())
@@ -651,11 +687,13 @@ func TestInstallOfTheControllerLeavesTheMarkerAndDoesNotConfirmItself(t *testing
 	f.target = trust.AutoController
 	f.ver = newVersion
 	mustWrite(t, f.bin+"/"+trust.AutoController, oldProgram)
-	mustWrite(t, f.stage+"/"+trust.AutoController, newProgram)
+	ctl := partArchive(t, trust.AutoController, newProgram)
+	f.sha = sha(ctl)
+	mustWrite(t, f.stage+"/"+trust.AutoController, ctl)
 	f.health[f.bin+"/"+trust.AutoController] = newVersion
 	f.st.parts = map[string]string{trust.AutoController: oldVersion}
 	f.st.staged[trust.AutoController] = state.Staged{Target: trust.AutoController,
-		Version: newVersion, SHA256: sha(newProgram), Size: int64(len(newProgram)),
+		Version: newVersion, SHA256: f.sha, Size: int64(len(newProgram)),
 		Signer: enc.Bytes(releaseKey(t)), Seq: 3, File: f.stage + "/" + trust.AutoController,
 		State: store.UpdateDownloaded, Time: 1}
 	f.deps.List = &trust.List{Auto: []trust.Auto{
@@ -1333,7 +1371,9 @@ func installFixtureFor(t testing.TB, target string) *installFixture {
 		f := apiFixture(t)
 		f.target = trust.AutoController
 		mustWrite(t, f.bin+"/"+trust.AutoController, oldProgram)
-		mustWrite(t, f.stage+"/"+trust.AutoController, newProgram)
+		ctl := partArchive(t, trust.AutoController, newProgram)
+		f.sha = sha(ctl)
+		mustWrite(t, f.stage+"/"+trust.AutoController, ctl)
 		f.health[f.bin+"/"+trust.AutoController] = newVersion
 		f.st.parts = map[string]string{trust.AutoController: oldVersion}
 		f.st.staged[trust.AutoController] = state.Staged{Target: trust.AutoController,
@@ -1586,5 +1626,357 @@ func TestInstallWebWithoutAWrittenVersionReadsTheTree(t *testing.T) {
 				t.Errorf("index.html is %q, want %q", b, want)
 			}
 		})
+	}
+}
+
+// --- the release archive (docs/release-weg.md, D3) -------------------------
+
+// rawTar writes the named files as plain entries, in this order, with
+// archive/tar - for the forms WalkRelease must refuse.
+func rawTar(t testing.TB, names ...string) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	for _, n := range names {
+		if err := tw.WriteHeader(&tar.Header{Name: n, Typeflag: tar.TypeReg, Mode: 0o755, Size: int64(len(newProgram))}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := tw.Write(newProgram); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+func (f *installFixture) storeProgram() string {
+	f.t.Helper()
+	b, err := os.ReadFile(f.bin + "/cd-store")
+	switch {
+	case err != nil:
+		return "nothing"
+	case bytes.Equal(b, oldStoreProg):
+		return "old"
+	case bytes.Equal(b, newStoreProg):
+		return "new"
+	default:
+		return "half"
+	}
+}
+
+func TestInstallUnpacksTheProgramsOfTheReleaseArchive(t *testing.T) {
+	// The staged file is a tar of cd-api, cd-store and cd-db. What the
+	// service starts afterwards is the PROGRAM out of it, not the tar: the
+	// installer before this took the release file for the program itself,
+	// and a real tar then dies with exit 126 (release-weg.md, D3).
+	f := apiFixture(t)
+	if _, err := f.run(); err != nil {
+		t.Fatalf("Install: %v", err)
+	}
+	if f.whichProgram() != "new" || f.storeProgram() != "new" {
+		t.Fatalf("cd-api is %s, cd-store is %s, want both new", f.whichProgram(), f.storeProgram())
+	}
+	for n, want := range map[string][]byte{"cd-api.prev": oldProgram, "cd-store.prev": oldStoreProg} {
+		if b, err := os.ReadFile(f.bin + "/" + n); err != nil || !bytes.Equal(b, want) {
+			t.Errorf("%s is not the old program: %v", n, err)
+		}
+	}
+	// cd-db rides along for the database nodes; an API server does not
+	// install it, and nothing else of the archive stays behind either.
+	if n := f.leftovers(); len(n) != 0 {
+		t.Errorf("left behind in BinDir: %v", n)
+	}
+	// The controller part: one program, the same way.
+	g := installFixtureFor(t, trust.AutoController)
+	if _, err := g.run(); err != nil {
+		t.Fatalf("Install cd-controller: %v", err)
+	}
+	if g.whichProgram() != "new" {
+		t.Fatalf("cd-controller is %s, want new", g.whichProgram())
+	}
+}
+
+func TestInstallTakesBackEveryProgramOfThePart(t *testing.T) {
+	// cd-api does not come up: cd-store goes back with it, or the server runs
+	// the cd-store of one release beside the cd-api of another.
+	f := apiFixture(t)
+	f.health[f.bin+"/"+trust.AutoAPI] = "7.7.7"
+	if _, err := f.run(); !errors.Is(err, ErrHealth) {
+		t.Fatalf("%v, want ErrHealth", err)
+	}
+	if f.whichProgram() != "old" || f.storeProgram() != "old" {
+		t.Fatalf("cd-api is %s, cd-store is %s, want both old", f.whichProgram(), f.storeProgram())
+	}
+	// A cd-store that was new with the update is taken away again.
+	g := apiFixture(t)
+	if err := os.Remove(g.bin + "/cd-store"); err != nil {
+		t.Fatal(err)
+	}
+	g.health[g.bin+"/"+trust.AutoAPI] = "7.7.7"
+	if _, err := g.run(); !errors.Is(err, ErrHealth) {
+		t.Fatalf("%v, want ErrHealth", err)
+	}
+	if g.whichProgram() != "old" || g.storeProgram() != "nothing" {
+		t.Fatalf("cd-api is %s, cd-store is %s, want old and nothing", g.whichProgram(), g.storeProgram())
+	}
+}
+
+func TestInstallRefusesAnArchiveOfAnotherForm(t *testing.T) {
+	// Every form but the one store.WalkRelease reads is refused before
+	// anything in BinDir changes. The release built before S9 carries cd-api
+	// and cd-store alone; it is refused like any incomplete archive, and the
+	// case names it so.
+	cases := map[string][]byte{
+		"the bare program, the reading D3 rejected": newProgram,
+		"a cd-api archive built before S9":          rawTar(t, "cd-api", "cd-store"),
+		"a fourth file":                             rawTar(t, "cd-api", "cd-store", "cd-db", "README.md"),
+		"names with ./":                             rawTar(t, "./cd-api", "./cd-store", "./cd-db"),
+	}
+	for name, file := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := apiFixture(t)
+			mustWrite(t, f.stage+"/"+trust.AutoAPI, file)
+			// The checksum matches the file, so what refuses it is the form.
+			f.sha = sha(file)
+			st := f.st.staged[trust.AutoAPI]
+			st.SHA256 = f.sha
+			f.st.staged[trust.AutoAPI] = st
+			if _, err := f.run(); !errors.Is(err, ErrVerify) {
+				t.Fatalf("%v, want ErrVerify", err)
+			}
+			if f.whichProgram() != "old" || f.storeProgram() != "old" {
+				t.Fatalf("cd-api is %s, cd-store is %s, want both untouched", f.whichProgram(), f.storeProgram())
+			}
+			if n := f.leftovers(); len(n) != 0 {
+				t.Errorf("left behind in BinDir: %v", n)
+			}
+			if len(f.svc.restarts) != 0 {
+				t.Errorf("restarts %v, want none", f.svc.restarts)
+			}
+		})
+	}
+}
+
+func TestInstallChecksTheStagedSumInTheSameReading(t *testing.T) {
+	// The checksum is computed while the archive is unpacked, to the last
+	// byte of the file: a file changed after the stage is refused before
+	// anything is in place, and so is one with bytes behind the tar's end
+	// blocks, which a reader that stops at those blocks never hashes.
+	cases := map[string]func(f *installFixture, archive []byte) []byte{
+		"the file was changed after the stage": func(f *installFixture, _ []byte) []byte {
+			return partArchive(f.t, trust.AutoAPI, []byte("another program of the same version"))
+		},
+		"bytes behind the end blocks": func(_ *installFixture, archive []byte) []byte {
+			return append(slices.Clone(archive), "appended after the stage"...)
+		},
+	}
+	for name, bend := range cases {
+		t.Run(name, func(t *testing.T) {
+			f := apiFixture(t)
+			archive, err := os.ReadFile(f.stage + "/" + trust.AutoAPI)
+			if err != nil {
+				t.Fatal(err)
+			}
+			mustWrite(t, f.stage+"/"+trust.AutoAPI, bend(f, archive))
+			if _, err := f.run(); !errors.Is(err, ErrVerify) {
+				t.Fatalf("%v, want ErrVerify", err)
+			}
+			if f.whichProgram() != "old" || f.storeProgram() != "old" {
+				t.Fatalf("cd-api is %s, cd-store is %s, want both untouched", f.whichProgram(), f.storeProgram())
+			}
+			if n := f.leftovers(); len(n) != 0 {
+				t.Errorf("left behind in BinDir: %v", n)
+			}
+			if len(f.svc.restarts) != 0 {
+				t.Errorf("restarts %v, want none", f.svc.restarts)
+			}
+		})
+	}
+}
+
+func TestUnpackPartNamesItsFilesUnpack(t *testing.T) {
+	// The migrations of the role db call unpackPart as well, and a crash
+	// between unpack and use leaves files that have to be recognisable.
+	dir := t.TempDir()
+	archive := partArchive(t, trust.AutoAPI, newProgram)
+	mustWrite(t, dir+"/rel.tar", archive)
+	got, err := unpackPart(dir+"/rel.tar", trust.AutoAPI, dir, sha(archive))
+	if err != nil {
+		t.Fatalf("unpackPart: %v", err)
+	}
+	if len(got) != 3 {
+		t.Fatalf("got %v, want cd-api, cd-store and cd-db", got)
+	}
+	for n, p := range got {
+		if !strings.HasPrefix(p[strings.LastIndexAny(p, `/\`)+1:], "unpack-") {
+			t.Errorf("%s lies at %s, want a name unpack-*", n, p)
+		}
+	}
+	if b, err := os.ReadFile(got["cd-api"]); err != nil || !bytes.Equal(b, newProgram) {
+		t.Errorf("cd-api is not the program that went in: %v", err)
+	}
+	// Without a checksum there is nothing to hold the file against, and that
+	// is a refusal, not a pass. Install never gets here without one (the
+	// params need it); the migrations call this directly.
+	if _, err := unpackPart(dir+"/rel.tar", trust.AutoAPI, t.TempDir(), nil); !errors.Is(err, ErrVerify) {
+		t.Fatalf("no checksum: %v, want ErrVerify", err)
+	}
+}
+
+// failingReader gives the first n bytes of b, then the error of a broken disk.
+type failingReader struct {
+	b []byte
+	n int
+}
+
+var errEIO = errors.New("input/output error")
+
+func (r *failingReader) Read(p []byte) (int, error) {
+	if r.n == 0 {
+		return 0, errEIO
+	}
+	k := copy(p[:min(len(p), r.n)], r.b)
+	r.b, r.n = r.b[k:], r.n-k
+	return k, nil
+}
+
+func TestUnpackTakesAReadErrorOfTheFileForTheDiskWhereverItComes(t *testing.T) {
+	// The same EIO inside the tar and behind its end blocks is the same
+	// fault of the disk, not once a refused archive and once a disk error.
+	archive := partArchive(t, trust.AutoAPI, newProgram)
+	// Bytes behind the end blocks belong to the file and are read for the sum.
+	padded := append(slices.Clone(archive), make([]byte, 1024)...)
+	for name, n := range map[string]int{
+		"inside cd-api":         512 + 20,
+		"behind the end blocks": len(archive) + 10,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			_, err := unpackFrom(&failingReader{b: padded, n: n}, trust.AutoAPI, dir, sha(padded))
+			if !errors.Is(err, ErrDisk) || errors.Is(err, ErrVerify) || !errors.Is(err, errEIO) {
+				t.Fatalf("%v, want ErrDisk with the EIO and not ErrVerify", err)
+			}
+			if left, _ := os.ReadDir(dir); len(left) != 0 {
+				t.Errorf("left behind: %v", left)
+			}
+		})
+	}
+}
+
+// peekReader calls peek once, when the read first reaches byte at: behind the
+// tar's end blocks every program is written and the sum not yet checked.
+type peekReader struct {
+	r    *bytes.Reader
+	at   int64
+	peek func()
+}
+
+func (p *peekReader) Read(b []byte) (int, error) {
+	if pos := p.r.Size() - int64(p.r.Len()); p.peek != nil && pos >= p.at {
+		p.peek()
+		p.peek = nil
+	}
+	return p.r.Read(b)
+}
+
+func TestUnpackMakesNothingExecutableBeforeTheSumHasPassed(t *testing.T) {
+	archive := partArchive(t, trust.AutoAPI, newProgram)
+	padded := append(slices.Clone(archive), make([]byte, 1024)...)
+	execs := func(dir string) []string {
+		var x []string
+		es, _ := os.ReadDir(dir)
+		for _, e := range es {
+			if fi, err := e.Info(); err == nil && fi.Mode().Perm()&0o111 != 0 {
+				x = append(x, e.Name())
+			}
+		}
+		return x
+	}
+	for name, sum := range map[string][]byte{"the right sum": sha(padded), "a wrong sum": sha(archive)} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			var before []string
+			peeked := false
+			src := &peekReader{r: bytes.NewReader(padded), at: int64(len(archive)), peek: func() {
+				peeked, before = true, execs(dir)
+			}}
+			got, err := unpackFrom(src, trust.AutoAPI, dir, sum)
+			if !peeked {
+				t.Fatal("the read never got behind the end blocks")
+			}
+			if len(before) != 0 {
+				t.Errorf("executable before the sum was checked: %v", before)
+			}
+			if name == "a wrong sum" {
+				if !errors.Is(err, ErrVerify) {
+					t.Fatalf("%v, want ErrVerify", err)
+				}
+				if left, _ := os.ReadDir(dir); len(left) != 0 {
+					t.Errorf("left behind: %v", left)
+				}
+				return
+			}
+			if err != nil || len(got) != 3 {
+				t.Fatalf("%v %v", got, err)
+			}
+			// Windows has no execute bit; there the check above is all there is.
+			if runtime.GOOS != "windows" {
+				if x := execs(dir); len(x) != 3 {
+					t.Errorf("executable after the check: %v, want all three", x)
+				}
+			}
+		})
+	}
+}
+
+func TestInstallTakesAShortArchiveForABrokenFileNotADiskFault(t *testing.T) {
+	// The archive ends inside the body of cd-api, and the row's checksum is
+	// the one of exactly these bytes. The read fails, not the disk: the
+	// answer is ErrVerify, and "could not store the update" would send the
+	// admin to look at a disk that is fine.
+	f := apiFixture(t)
+	archive := partArchive(t, trust.AutoAPI, newProgram)
+	short := archive[:512+20]
+	mustWrite(t, f.stage+"/"+trust.AutoAPI, short)
+	f.sha = sha(short)
+	st := f.st.staged[trust.AutoAPI]
+	st.SHA256 = f.sha
+	f.st.staged[trust.AutoAPI] = st
+	_, err := f.run()
+	if !errors.Is(err, ErrVerify) || errors.Is(err, ErrDisk) {
+		t.Fatalf("%v, want ErrVerify and not ErrDisk", err)
+	}
+	if f.whichProgram() != "old" || f.storeProgram() != "old" {
+		t.Fatalf("cd-api is %s, cd-store is %s, want both untouched", f.whichProgram(), f.storeProgram())
+	}
+	if n := f.leftovers(); len(n) != 0 {
+		t.Errorf("left behind in BinDir: %v", n)
+	}
+}
+
+func TestRollbackPutsBackTheOtherProgramsWhenOneWillNotGo(t *testing.T) {
+	// cd-api cannot be put back - something that is no file stands under its
+	// name - and the rollback goes on with cd-store anyway, then reports the
+	// failure. Stopping at the first would leave the cd-store of the new
+	// release beside the old cd-api.
+	f := apiFixture(t)
+	mustWrite(t, f.bin+"/"+trust.AutoAPI+".prev", oldProgram)
+	if err := os.Remove(f.bin + "/" + trust.AutoAPI); err != nil {
+		t.Fatal(err)
+	}
+	mustMkdir(t, f.bin+"/"+trust.AutoAPI)
+	mustWrite(t, f.bin+"/"+trust.AutoAPI+"/x", []byte("x"))
+	mustWrite(t, f.bin+"/cd-store.prev", oldStoreProg)
+	mustWrite(t, f.bin+"/cd-store", newStoreProg)
+	if err := New(f.deps).Rollback(context.Background(), trust.AutoAPI); !errors.Is(err, ErrDisk) {
+		t.Fatalf("%v, want ErrDisk", err)
+	}
+	if f.storeProgram() != "old" {
+		t.Fatalf("cd-store is %s, want the old one back", f.storeProgram())
+	}
+	if len(f.svc.restarts) != 0 {
+		t.Errorf("restarts %v, want none - cd-api is not back", f.svc.restarts)
 	}
 }

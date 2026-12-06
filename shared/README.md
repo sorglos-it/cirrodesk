@@ -123,7 +123,10 @@ Sie kommt als Vertragsänderung nach der Freigabe der Verträge und vor den Plä
   Testdaten: `url.json`; die ulh-Skripte prüfen Hosts wie `testdata/ulh/host.sh`.
 - **Signierte Dokumente, die bleiben:** Release, Katalog und Lizenz bekommen ein neues Feld nur mit
   einem neuen Zweck (`release/v2` usw.) an einem eigenen Ort; in der Übergangszeit signiert der
-  Herausgeber beide Fassungen, jeder Leser nimmt die neueste, die er kennt. Ein neues Feld im
+  Herausgeber beide Fassungen, jeder Leser nimmt die neueste, die er kennt. Ausnahme `release/v1`:
+  Bis zum ersten cd-Release wird es an Ort und Stelle geändert, weil cd-v1 nirgends läuft (0.2.x
+  spricht ngc, jede Anlage wird neu aufgesetzt, Protokoll 15./19.11.); so kam `programs` hinein
+  (Frage 31). Danach gilt die Regel mit `release/v2`. Ein neues Feld im
   Manifest braucht `minCd` (im Manifest und im Katalog) mindestens bei der CirroDesk-Version, die es
   liest: Eine Version, deren `minCd` neuer ist als die CirroDesk-Version des Knotens, bietet die API
   nicht an, und der Controller installiert sie nicht (`store.SupportsMinCD`; eine CirroDesk-Version,
@@ -144,9 +147,16 @@ Sie kommt als Vertragsänderung nach der Freigabe der Verträge und vor den Plä
   Update-Ziele ebenso (dazu `system` und Apps); welche Softwareteile ein Server mit seinen Rollen
   braucht, sagt `tunnel.Components`. Ein Release trägt eine eigene Release-Nummer
   (`store.Release.Version`), die über allen Programmen steht, die es ausliefert, und nicht aus
-  der Nummer eines von ihnen kommt (Frage 31 in `docs/thomas-entscheidet.md`). Die fünf
-  Programmnummern daneben (Frage 31) sind noch nicht gebaut; bis dahin stempelt
-  `tools/build-release.sh` die Release-Nummer in jedes Programm.
+  der Nummer eines von ihnen kommt (Frage 31 in `docs/thomas-entscheidet.md`). Daneben
+  nennt `programs` (`store.Release.Programs`) die fünf Programmnummern, genau eine je Programm
+  (`cd-web`, `cd-api`, `cd-store`, `cd-db`, `cd-controller`, je `store.ValidVersion`), jede aus
+  der `VERSION` ihres Teils. Der Update-Weg hängt weiter an der Release-Nummer:
+  `tools/build-release.sh` stempelt sie in jedes Programm, API und Controller vergleichen mit ihr.
+  Einen Teil zu überspringen, dessen Programmnummer gleich blieb, ist nicht gebaut (Frage 31 (c)).
+  Die Release-Datei von `cd-api`
+  und `cd-controller` ist ein tar mit genau den Programmen aus `store.ReleaseFiles`; `cd-db`
+  fährt in dem von `cd-api` mit (S9). Gelesen wird sie nur über `store.WalkRelease`, von
+  `cd-store contents` wie vom Controller.
 - **Testdaten**: `shared/testdata/` ist die gemeinsame Wahrheit (Tabelle unten). Go-Tests
   schreiben sie mit dem Schalter `-update`, gezielt mit `-run` auf den Test, der die Datei erzeugt.
   `proof.json` enthält zufällige Schlüssel und entsteht nur bei einer Vertragsänderung neu. Das
@@ -187,11 +197,12 @@ Sie kommt als Vertragsänderung nach der Freigabe der Verträge und vor den Plä
 | `ulh/` | `host.sh` (von Hand) prüft Hosts wie die ulh-Skripte, getestet von `TestHostScript` | von Hand |
 | `session.json` | Client- und API-Zertifikat, dazu abgelehnte (`apiRejects`, `clientRejects`); `login`: `key` (`config.API.ChallengeKey` der Installation), `totpShare`, `maxLifetime`, `built` (Antworten von `session.Challenge`: für `carol` aus `trust`, erfunden für drei unbekannte Namen, `mallory` zweimal – nur `nonce` und `now` dürfen sich unterscheiden) und `cases` (Antworten für `session.ParseLoginChallenge`, gültige und ungültige: die gültige nennt beide Passkeys von `carol` mit `credId` und `kid`, dazu ihr `kdf`; abgelehnt werden unter anderem ein Eintrag ohne `kid`, mit falscher Länge, ohne base64url, doppelt, mit unbekanntem Feld daneben, dazu ein `rp.id`, das kein DNS-Name ist, `now` von 0 und `maxLifetime` von 0); `setup`: Einmal-Code, getippte Formen (`typed`), Angebote (`offers`, darunter eines, dessen Knotenadresse keine Tunnel-Adresse ist) und Anfragen (`requests`) der Ersteinrichtung, gültige und ungültige | `session`: `TestVectors` |
 | `task.json` | Root-Aufgabe (`deactivate`) und erneute Bestätigung | `task`: `TestVectors` |
+| `totp.json` | RFC 6238, Anhang B, HMAC-SHA1, Schlüssel `12345678901234567890`: sechs Zeitpunkte mit Zeitschritt, achtstelligem Code der RFC und dessen letzten sechs Ziffern | von Hand (RFC); geprüft von `login`: `TestMatchStepKnowsTheVectorsOfRFC6238` |
 | `wire.json` | `frames`, `badFrames`, `grants`, `opens`, `closes`, `e2e` (innere Nachrichten), `controls` (`wire.ControlAllowed`) | `wire`: `TestVectors` |
 | `noise.json` | ein Ende-zu-Ende-Handschlag mit festen Schlüsseln und Transportnachrichten; `prologues`: je ein OPEN mit seinen `params`- und `task`-Bytes (base64url, leer, wenn das Feld fehlt), Prolog und Nachricht 1 | `noisep`: `TestVectors` |
 | `tunnel.json` | Kopplungscode (mit `tls`) mit MAC und Fingerabdruck, `pairCheck` (`tunnel.PairCode.Check`), `join` (Beitrittscode und Anfrage mit `node`, `tls`, `url`, MAC nach `tunnel.JoinMAC` und `fingerprint` nach `tunnel.JoinFingerprint`), `tlsPin` (Fingerabdruck von `tls/api.pem`) | `tunnel`: `TestVectors` |
 | `tls/` | `api.pem`: TLS-Zertifikat von `api-1` aus `trust.json`; `pin.sh` (von Hand) rechnet den Fingerabdruck wie `trust.TLSPin`, geprüft von `TestTLSPinScript` | `tunnel`: `TestVectors` |
-| `core.json` | ein Beispiel-Ergebnis je Kern-Aktion mit Ergebnis (auch `cd.desktop/ui-proof` und `cd.users/pending-api`; Kopplungs- und Beitrittscode sind echte Codes zur Fassung „genesis“ aus `trust.json`, `cd.store/catalog` ein echter Katalog des globalen Stores; `cd.users/nodes` die Controller der Vertrauensliste, `entry` in `cd.desktop/apps` die erste Seite, `cd.store/updates` mit einer Zeile `needsgrants`), dazu `notice`; unter `empty` die elf Ergebnisse, die Listen sind, leer, wie `core.EncodeResult` sie schickt (`[]`) | `core`: `TestExamples` |
+| `core.json` | ein Beispiel-Ergebnis je Kern-Aktion mit Ergebnis (auch `cd.desktop/ui-proof` und `cd.users/pending-api`; Kopplungs- und Beitrittscode sind echte Codes zur Fassung „genesis“ aus `trust.json`, `cd.store/catalog` ein echter Katalog des globalen Stores; `cd.users/nodes` ein Controller und ein fehlender API-Server mit `kind` und `since`, `entry` in `cd.desktop/apps` die erste Seite, `cd.store/updates` mit einer Zeile `needsgrants`), dazu `notice`; unter `empty` die elf Ergebnisse, die Listen sind, leer, wie `core.EncodeResult` sie schickt (`[]`) | `core`: `TestExamples` |
 | `uiproof.json` | UI-Beweise gegen eine Vertrauensliste (`trust`): je Fall App, Version, Beweis, die UI-Prüfsumme, die er belegt, und ob er gilt | `core`: `TestUIProofVectors` |
 | `store.json`, `pack.json` | Katalog (mit `ui` je Version), Lizenz und Release, je mit abgelehnten: `catalogRejects` (darunter sieben Adressen, die die Grammatik brechen), `licenseRejects` (darunter eine Lizenz für eine andere App), `releaseRejects`; dazu die Werte zum Prüfen (`store`, `installation`, `installKey`, `licenseApp`, `catalogLastSeq`, `releaseLastSeq`); Verschlüsselung der Kauf-Apps | `store`: `TestVectors`, `TestPackVectors` |
 | `packui.json` | Pakete, wie `cd-store pack` sie schreibt, mit dem ui-tar von `store.PackageUI` und dessen SHA-256 | `store`: `TestPackageUIVectors` |
@@ -277,6 +288,7 @@ Vorher prüft das Budget in einem Durchgang, der nichts aufbaut:
 | Katalog | `store.VerifyCatalog` | `sign.MaxPayload` | `apps` 10000, `apps/*/versions` 100, `apps/*/versions/*/needs` 2; insgesamt `apps/*/versions` 30000 (`store.MaxCatalogVersions`) |
 | Lizenz | `store.VerifyLicense` | `store.MaxLicense` (8 KiB) | keine |
 | Release | `store.VerifyRelease` | `sign.MaxPayload` | `files` 16 |
+| Archiv eines Programmteils (`cd-api-<arch>.tar`, `cd-controller-<arch>.tar`) | `store.WalkRelease` | 1 Byte bis `store.MaxProgram` (256 MiB) je Programm | genau die Namen aus `store.ReleaseFiles`: `cd-api`, `cd-store`, `cd-db` bzw. `cd-controller`, je einmal, gewöhnliche Dateien ohne `./`, Ordner, Links und Sparse-Dateien |
 | Manifest | `store.ParseManifest` | `store.MaxManifest` (64 KiB) | `actions` 64, `services` 16, `services/*/command` 32, `needs` 2 |
 | `web.json` | `config.LoadWeb` | `config.MaxConfig` (1 MiB) | `apis` 16 (Objekte mit `url` und `tls`), `rp/origins` 8 |
 | `api.json` | `config.LoadAPI` | `config.MaxConfig` | `db/nodes` 16 |
@@ -344,6 +356,17 @@ erreichbar).
   oder abgelaufene Sitzung. `E_LOCKED` kommt mit `Retry-After` in Sekunden. Die Sperre gilt je
   Anmeldename, auch für Namen, die es nicht gibt, damit auch `E_LOCKED` nie verrät, ob ein Benutzer
   existiert.
+- **TOTP** (RFC 6238, SHA1, 6 Ziffern, 30 s, dazu je ein Zeitschritt davor und danach): Jeder
+  Zeitschritt gilt je Benutzer nur einmal, bei der Anmeldung wie bei `cd.desktop/totp-confirm`
+  und `totp-off`. Die API merkt sich den Schritt, zu dem der Code gehört (nicht den von jetzt),
+  mit `dbapi.OnceTOTP` (Wert: Benutzer-ID und Schritt als 8 Byte big endian) bis zum Ende des
+  Fensters, in dem er gilt, `(Schritt + 2) · 30`. Ein schon benutzter Code ist ein falscher
+  Code: gleiche Antwort, gleiche Sperre. Prüfwerte: `totp.json`.
+- **Benutzerzeile** (`dbapi.User`): Nichts wird ganz aus einem früheren `UserGet` zurückgeschrieben,
+  sonst setzte ein gleichzeitiger Schreiber das TOTP zurück. Die Anmeldung schreibt mit
+  `dbapi.Store.UserLogin` alles außer TOTP. TOTP ändert nur `dbapi.Store.UserSetTOTP` und nur von
+  dem Wert aus, den der Aufrufer gelesen hat (sonst `dbapi.ErrUsed`). Bleibt: Eine Anmeldung, die
+  die Zeile vor dem Einschalten las, kommt noch ohne Code durch; das ist kein verlorenes Update.
 - Cookie `cd_session` (`session.CookieName`): base64url von 32 Zufallsbytes, dazu
   `Path=/api/; Secure; HttpOnly; SameSite=Strict` (`session.CookieAttributes`), ohne `Domain` und
   ohne `Max-Age`; die Datenbank kennt nur `session.TokenHash` der 32 Bytes. Abmelden löscht es mit
@@ -406,6 +429,17 @@ Absender die Leitung. `trust` ist nur ein Hinweis: Die Fassungen holt die Shell 
 `GET /api/v1/trust?from=N` (`session.TrustChain`, seitenweise mit `more`); ein Controller bekommt
 sie über den Kanal `cd.users/controller/trust`.
 
+Die Kette geht an **jede Sitzung**, gleich welcher Rolle, ab jeder Nummer bis zurück zu Fassung 1:
+Jeder Browser prüft sie selbst ab seinem Anker (U18). Damit sieht jede Sitzung `pub` und `kdf`
+aller Passwortschlüssel (`proof.UserKey`), auch der alten, und die Unterschrift jeder Fassung.
+Jeder dieser Werte ist ein Prüfwert, mit dem sich das Passwort offline raten lässt: Ein
+geratenes Passwort ergibt über `proof.DeriveKey` einen Schlüssel, der zu `pub` passt oder nicht,
+und Ed25519 unterschreibt deterministisch. Eine Sperre greift dabei nicht. Schutz gibt nur ein
+Passwort, das sich nicht raten lässt (das Webinterface verlangt beim Setzen mindestens 12
+Codepunkte nach NFC, nicht gleich dem Anmeldenamen), ein Passkey statt des Passworts oder TOTP:
+Dessen Geheimnis steht nicht in der Liste, also hält es eine Anmeldung mit geratenem Passwort
+noch auf. Abwägung: `docs/superpowers/specs/2026-12-06-u19-pruefwerte.md`.
+
 ### Öffnen, Schließen, Freigabe
 
 - **Öffnen:** nur der Browser (Sitzung) bzw. die API (Tunnel), mit einer freien Nummer ab 1.
@@ -420,6 +454,23 @@ sie über den Kanal `cd.users/controller/trust`.
   Gegenseite darunter zählt trotzdem als empfangen. Protokollfehler sind: ein Frame für eine
   Nummer, die weder offen ist noch schließt, ein OPEN für eine offene Nummer und ein OPEN von der
   Seite, die keine Kanäle öffnet. Die Antwort ist CLOSE `E_PROTOCOL` für diese Nummer.
+- **Codes:** Ein CLOSE mit `status` `error` nennt einen Code (`wire.Code`): `E_`, dann Gruppen aus
+  `A-Z` und `0-9`, getrennt durch je ein `_`, höchstens `wire.MaxCode` (32) Byte. Die Liste wächst
+  mit späteren Fassungen, und API, Controller und Webinterface werden einzeln aktualisiert. Ein
+  Leser nimmt darum einen Code dieser Form an, den er nicht kennt, und behandelt ihn als
+  unbekannten Fehler: Der Kanal endet mit einem Fehler, nur der Grund ist unbekannt
+  (`wire.Code.Message` ist leer, die Shell sagt „Beendet aus einem Grund, den diese Version nicht
+  kennt.“). Die API gibt ihn unverändert weiter. Abgelehnt wird nur ein Code, der die Form bricht.
+  Felder bleiben streng (Regel 3 unter „Striktes JSON“). Gilt ab Vertragsfassung 1.3 (P10).
+  Einen neuen Code sendet eine Seite erst, wenn alle Teile P10 haben.
+- **Ende eines Dienstes** (V3, `service.Result`): Exit 0 ist `ok`. Der Exit-Code
+  `service.ExitIdle` (123) ist für **jede** App reserviert und heißt „Ende wegen Leerlauf“: Der
+  Dienst hat sich beendet, weil zu lange nichts kam oder ging. Daraus wird `E_IDLE` („Nach langer
+  Untätigkeit beendet.“, ohne `exitCode`), kein Absturz. Jeder andere Exit 1 bis 255 ist `E_EXIT`
+  mit `exitCode`, ein abgelaufenes Zeitlimit `E_TIMEOUT`, ein Dienst, der nicht startet,
+  `E_UNREACHABLE`. Eine App, die die Codes ihrer Shell durchreicht, bildet deren eigenes 123 auf
+  einen anderen Fehler ab (das Terminal auf 1). Die Shell zeigt `E_IDLE` nur als Text. Gilt ab
+  Vertragsfassung 1.3 (P8).
 - **Grenzen:** Eine Nummer zählt, bis sie wieder frei ist, auch beim Schließen: höchstens
   `wire.MaxSessionChannels` (64) je Sitzung und `wire.MaxTunnelChannels` (1024) je Tunnel. Ein
   Frame, der darüber führen würde (ein OPEN oder ein Frame, dessen CLOSE `E_PROTOCOL` eine Nummer zu
@@ -498,7 +549,7 @@ aus der Vertrauensliste. Die Shell findet den Controller in `core.DesktopApp` (F
     (`core.WriteTransfer`, `core.ReadTransfer`), danach genau `size` Byte; Ergebnis wie bei `call`.
 - **Wer öffnet:** Die Shell öffnet alle Aktionen des Dienstes `api` (mit Aufgabe nur, wo
   `task.Check` sie verlangt) und die Root-Aufgaben des Dienstes `controller` (`activate`,
-  `deactivate`, `uninstall`, `delete-data`, `install`), diese immer mit Aufgabe
+  `deactivate`, `uninstall`, `delete-data`, `install`, `migrate`), diese immer mit Aufgabe
   (`core.ShellOpens`); `stage`, `license` und `cd.users/controller/trust` öffnet nur die API,
   ohne Benutzer, und lehnt ein OPEN der Shell dafür mit `E_FORBIDDEN` ab.
 - **`transfer` mit Aufgabe** (`activate`): Die Shell schickt nach der ersten GRANT sofort EOF und
@@ -538,7 +589,7 @@ aus der Vertrauensliste. Die Shell findet den Controller in `core.DesktopApp` (F
   antwortet mit `core.TrustResult` (seine neueste geprüfte Fassung) oder schließt mit `E_VERIFY`.
 - **Ohne Benutzer** (`tunnel.Open` ohne `client` und `proof`, mit einem OPEN der API) öffnet die
   API nur, was `core.WithoutUser` nennt: `cd.users/controller/trust`,
-  `cd.store/controller/stage`, `cd.store/controller/install` und
+  `cd.store/controller/stage`, `cd.store/controller/install`, `cd.store/controller/migrate` und
   `cd.store/controller/license`. `install` ohne Benutzer führt
   der Controller nur aus, wenn `core.Unattended` zustimmt: Es gibt eine Dauerfreigabe für das Ziel
   und den Schlüssel, der die Datei signiert hat, und die Version ist neuer als die installierte; ist
@@ -590,6 +641,17 @@ aus der Vertrauensliste. Die Shell findet den Controller in `core.DesktopApp` (F
     haben darf. Das bleibt mit Absicht so: Die Shell hält jede geöffnete Oberfläche ganz im
     Speicher und hasht sie in einem Zug; acht Apps mit je 16 MiB kosten den Browser 209 MiB, mit
     je 64 MiB 1089 MiB (Messung M2, `docs/messungen-m1-m3.md`).
+- **Migrationen** (`cd.store/controller/migrate`, P7 (a)): Parameter wie `install` mit `target`
+  `cd-api`, `version` und `sha256` der bereitgelegten Datei. Nur ein Controller mit Rolle `db`
+  (`config.Controller.Migrate`) führt sie aus, mit denselben Wänden wie `install` (ohne Benutzer
+  nur mit Dauerfreigabe für `cd-api` und den Schlüssel, der die Datei signiert hat), aber ohne
+  Versionsvergleich: `cd-api` muss auf einem Datenbankserver nicht installiert sein. Er packt
+  `cd-api` aus dem bereitgelegten Release-Archiv aus (dasselbe Auspacken wie `install`, mit der
+  SHA-256 des ganzen Archivs gegen die signierte Zeile in derselben Lesung), startet es ohne
+  Shell als `cd-api migrate -node <Knoten>`, löscht danach alles Ausgepackte und gibt den Zugang
+  `migrate` nur über die Standardeingabe (`config.MarshalMigrate`, gelesen mit
+  `config.ParseMigrate`). Die API mit `dbapi.LockUpdate`
+  schickt `migrate` vor jeder Installation von `cd-api`; scheitert sie, wird keine API angefasst.
 - **Updates per Klick, Dauerfreigaben:** `cd.store/updates` hat eine Zeile je Ziel und Controller
   (`core.UpdateInfo`). Ein Update per Klick ist je Controller eine Root-Aufgabe `install` mit
   `target`, `version` = `available` und `sha256` der Zeile (gesetzt, sobald `state` `downloaded`

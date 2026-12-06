@@ -20,6 +20,10 @@ import (
 	"github.com/sorglos-it/cirrodesk/shared/trust"
 )
 
+// testPrograms are the five program numbers every release of these cases
+// names beside its own number (store.Programs, question 31).
+var testPrograms = store.Programs{Web: "0.2.1", API: "0.2.0", Store: "0.2.0", DB: "0.1.0", Controller: "1.0.0"}
+
 // empty reports that nothing is left under base: every refusal must remove
 // the folder it staged, so a rejected package leaves no byte behind.
 func empty(t testing.TB, base string) {
@@ -395,7 +399,7 @@ func TestAcceptRefusesABadSignature(t *testing.T) {
 		f := catalogFixture(t)
 		f.tr.Catalog, f.tr.Store = nil, ""
 		f.in.Store, f.in.App, f.in.ReleaseKey = "", store.ReleaseController, relPub
-		f.tr.Release = releaseOf(t, relPriv, store.Release{Seq: 4, Issued: 1, Version: testVer,
+		f.tr.Release = releaseOf(t, relPriv, store.Release{Seq: 4, Issued: 1, Version: testVer, Programs: testPrograms,
 			Files: []store.File{{Part: store.ReleaseController, Arch: "amd64", URL: "cd-controller",
 				Size: int64(len(f.file)), SHA256: enc.Bytes(sha(f.file))}}})
 		return f
@@ -430,7 +434,7 @@ func TestAcceptRefusesABadSignature(t *testing.T) {
 	// Two sources at once cannot even be written as a header, so the rule
 	// holds one step earlier than Accept; this pins that it holds at all.
 	n := catalogFixture(t)
-	n.tr.Release = releaseOf(t, relPriv, store.Release{Seq: 4, Issued: 1, Version: testVer,
+	n.tr.Release = releaseOf(t, relPriv, store.Release{Seq: 4, Issued: 1, Version: testVer, Programs: testPrograms,
 		Files: []store.File{{Part: store.ReleaseWeb, Arch: "all", URL: "x", Size: 1,
 			SHA256: enc.Bytes(sha(nil))}}})
 	if err := core.WriteTransfer(io.Discard, n.tr); !errors.Is(err, core.ErrTransfer) {

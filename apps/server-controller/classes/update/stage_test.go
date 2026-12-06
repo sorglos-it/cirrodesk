@@ -28,6 +28,10 @@ import (
 	"github.com/sorglos-it/cirrodesk/shared/wire"
 )
 
+// testPrograms are the five program numbers every release of these cases
+// names beside its own number (store.Programs, question 31).
+var testPrograms = store.Programs{Web: "0.2.1", API: "0.2.0", Store: "0.2.0", DB: "0.1.0", Controller: "1.0.0"}
+
 // The release of shared/testdata/release: one file, part cd-web, arch "all".
 const (
 	testVer   = "1.1.0"
@@ -466,7 +470,7 @@ func partFixture(t testing.TB, arch string) *fixture {
 	pub, priv := signer(2)
 	f := &fixture{t: t, target: trust.AutoAPI, ver: testVer, file: bin,
 		st: newStore(), rep: &fakeReports{}, dir: t.TempDir()}
-	rel := store.Release{Seq: 4, Issued: 1790000000, Version: testVer,
+	rel := store.Release{Seq: 4, Issued: 1790000000, Version: testVer, Programs: testPrograms,
 		Files: []store.File{{Part: trust.AutoAPI, Arch: arch, URL: "cd-api-" + arch + ".tar",
 			Size: int64(len(bin)), SHA256: sha(bin)}}}
 	f.tr = core.Transfer{Release: envelopeOf(t, priv, sign.PurposeRelease, rel),

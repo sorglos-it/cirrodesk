@@ -25,7 +25,7 @@ var ctx = context.Background()
 
 // Run checks a store. open returns a fresh, empty store for every subtest.
 //
-// The subtests "concurrent once" and "concurrent lock" race goroutines
+// The subtests "concurrent once", "concurrent lock" and "concurrent totp" race goroutines
 // against the store, and a store whose check and write are two steps loses
 // only some of the races. They are reliable only under go test -race on
 // Linux; without -race such a store can pass them.
@@ -35,6 +35,7 @@ func Run(t *testing.T, open func(t *testing.T) dbapi.Store) {
 		"blobs": testBlobs, "apps": testApps, "once": testOnce, "users": testUsers,
 		"sessions": testSessions, "pending": testPending, "log": testLog, "locks": testLocks,
 		"aliasing": testAliasing, "concurrent once": testConcurrentOnce, "concurrent lock": testConcurrentLock,
+		"user login": testUserLogin, "user totp": testUserTOTP, "concurrent totp": testConcurrentTOTP,
 	}
 	for name, fn := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -105,7 +106,7 @@ func testApps(t *testing.T, s dbapi.Store) {
 	}
 	a := dbapi.App{ID: "org.sorglos.terminal", Version: "1.0.0", Store: "global", Node: "ctl-1", Active: true,
 		Manifest: []byte(`{"id":"org.sorglos.terminal"}`), SHA256: bytes.Repeat([]byte{1}, 32),
-		Grants: []string{"network"}, Updated: 1790000000}
+		Image: "cd/terminal:1.0.0", Grants: []string{"network"}, Updated: 1790000000}
 	if err := s.AppPut(ctx, a); err != nil {
 		t.Fatal(err)
 	}
@@ -113,12 +114,17 @@ func testApps(t *testing.T, s dbapi.Store) {
 		t.Fatal(err)
 	}
 	got, err := s.AppGet(ctx, a.ID)
-	if err != nil || got.Version != "1.0.0" || !got.Active || len(got.Grants) != 1 || !bytes.Equal(got.SHA256, a.SHA256) {
+	if err != nil || got.Version != "1.0.0" || !got.Active || len(got.Grants) != 1 || !bytes.Equal(got.SHA256, a.SHA256) ||
+		got.Image != a.Image {
 		t.Fatalf("get: %+v, %v", got, err)
 	}
-	a.Active, a.Version = false, "1.1.0"
+	// An update without services leaves no image: the field goes back to "".
+	a.Active, a.Version, a.Image = false, "1.1.0", ""
 	if err := s.AppPut(ctx, a); err != nil {
 		t.Fatal(err)
+	}
+	if got, err := s.AppGet(ctx, a.ID); err != nil || got.Image != "" {
+		t.Fatalf("image after a put without one: %q, %v", got.Image, err)
 	}
 	list, err := s.AppList(ctx)
 	if err != nil || len(list) != 2 || list[0].ID != "org.sorglos.calculator" || list[1].Active {
@@ -218,6 +224,110 @@ func testUsers(t *testing.T, s dbapi.Store) {
 	}
 	if err := s.UserPut(ctx, dbapi.User{ID: "u-x"}); !errors.Is(err, dbapi.ErrInvalid) {
 		t.Errorf("user without name: %v", err)
+	}
+}
+
+// testUserLogin: a login writes the row without its TOTP. Written whole, it
+// would set back a factor switched on or off since the login read the row.
+func testUserLogin(t *testing.T, s dbapi.Store) {
+	bob := dbapi.User{ID: "u-bob", Name: "bob", Roles: []string{"user"}, TOTP: []byte("ignored"), LastLogin: 1790000000}
+	if err := s.UserLogin(ctx, bob); err != nil {
+		t.Fatal(err)
+	}
+	got, err := s.UserGet(ctx, "u-bob")
+	if err != nil || got.Name != "bob" || len(got.Roles) != 1 || got.LastLogin != 1790000000 || len(got.TOTP) != 0 {
+		t.Fatalf("a new row: %+v, %v", got, err)
+	}
+	if err := s.UserSetTOTP(ctx, "u-bob", nil, []byte("on")); err != nil {
+		t.Fatal(err)
+	}
+	bob.Roles, bob.LastLogin, bob.Failures, bob.Locked, bob.TOTP = []string{"admin"}, 1790000100, 2, 1790000200, nil
+	if err := s.UserLogin(ctx, bob); err != nil {
+		t.Fatal(err)
+	}
+	got, err = s.UserGet(ctx, "u-bob")
+	if err != nil || string(got.TOTP) != "on" || got.Roles[0] != "admin" || got.LastLogin != 1790000100 ||
+		got.Failures != 2 || got.Locked != 1790000200 {
+		t.Fatalf("a login over a TOTP switched on: %+v, %v", got, err)
+	}
+	if err := s.UserLogin(ctx, dbapi.User{ID: "u-eve", Name: "bob"}); !errors.Is(err, dbapi.ErrInvalid) {
+		t.Errorf("name taken: %v", err)
+	}
+	if err := s.UserLogin(ctx, dbapi.User{ID: "u-x"}); !errors.Is(err, dbapi.ErrInvalid) {
+		t.Errorf("user without name: %v", err)
+	}
+}
+
+// testUserTOTP: the factor changes only from what the caller read. The round
+// on, off, on again starts at a row a login made, so the empty TOTP is the one
+// the store wrote itself: a store that keeps it as NULL fails here, where the
+// memory store, for which nil and empty are equal, cannot.
+func testUserTOTP(t *testing.T, s dbapi.Store) {
+	if err := s.UserSetTOTP(ctx, "nobody", nil, []byte("x")); !errors.Is(err, dbapi.ErrNotFound) {
+		t.Errorf("no row: %v", err)
+	}
+	if err := s.UserLogin(ctx, dbapi.User{ID: "u-carol", Name: "carol"}); err != nil {
+		t.Fatal(err)
+	}
+	totp := func(want string) {
+		t.Helper()
+		got, err := s.UserGet(ctx, "u-carol")
+		if err != nil || string(got.TOTP) != want {
+			t.Fatalf("TOTP %q, %v, want %q", got.TOTP, err, want)
+		}
+	}
+	for _, step := range []struct {
+		was, next string
+		want      error
+		then      string
+	}{
+		{"", "one", nil, "one"},           // confirm on a fresh row
+		{"", "two", dbapi.ErrUsed, "one"}, // a second confirm read the row before the first
+		{"other", "", dbapi.ErrUsed, "one"},
+		{"one", "", nil, ""}, // off
+		{"one", "", dbapi.ErrUsed, ""},
+		{"", "three", nil, "three"}, // on again
+		{"three", "three", nil, "three"},
+		{"one", "one", dbapi.ErrUsed, "three"},
+	} {
+		var was, next []byte // nil and not empty, as a caller with nothing has it
+		if step.was != "" {
+			was = []byte(step.was)
+		}
+		if step.next != "" {
+			next = []byte(step.next)
+		}
+		if err := s.UserSetTOTP(ctx, "u-carol", was, next); !errors.Is(err, step.want) || (step.want == nil) != (err == nil) {
+			t.Fatalf("%q -> %q: %v, want %v", step.was, step.next, err, step.want)
+		}
+		totp(step.then)
+	}
+}
+
+// testConcurrentTOTP: of concurrent switches from off, exactly one takes.
+func testConcurrentTOTP(t *testing.T, s dbapi.Store) {
+	for round := range rounds {
+		id := "u-r" + strconv.Itoa(round)
+		if err := s.UserLogin(ctx, dbapi.User{ID: id, Name: id}); err != nil {
+			t.Fatal(err)
+		}
+		errs := race(func(i int) error {
+			return s.UserSetTOTP(ctx, id, nil, []byte("s"+strconv.Itoa(i)))
+		})
+		ok, used := 0, 0
+		for _, err := range errs {
+			switch {
+			case err == nil:
+				ok++
+			case errors.Is(err, dbapi.ErrUsed):
+				used++
+			default:
+				t.Errorf("round %d, UserSetTOTP: %v", round, err)
+			}
+		}
+		if ok != 1 || used != racers-1 {
+			t.Fatalf("round %d: %d set, %d refused, want 1 and %d", round, ok, used, racers-1)
+		}
 	}
 }
 

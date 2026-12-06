@@ -75,7 +75,7 @@ export const DEFAULTS = {
     },
   ],
   "cd.users/nodes": [
-    { node: "ctl-1", online: true, roles: ["services"], version: "1.0.0", arch: "amd64" },
+    { node: "ctl-1", kind: "controller", online: true, roles: ["services"], version: "1.0.0", arch: "amd64" },
   ],
   // A FULL page (the app asks for 50) and then one more, so that "Mehr laden"
   // has something to fetch and the end of the log is reached on the second
@@ -502,6 +502,12 @@ async function mount(page, cfg = {}) {
 
 const app = (page) => page.locator("#mount");
 
+// What the server panel says about the take-up that just finished. The panel is
+// built again after it (A7: the waiting lists are asked again), so the sentence
+// stands in the panel's own status line and not in the section of the row that
+// was clicked - that row is gone.
+const said = (page) => app(page).locator("[role=tabpanel]:not([hidden]) > p.note");
+
 async function openTab(page, name) {
   await app(page).getByRole("tab", { name, exact: true }).click();
 }
@@ -691,7 +697,7 @@ test("a change the trust list would refuse is never signed and never sent", asyn
       return { threw: e.message, signed };
     }
   });
-  expect(out.threw).toBe("Diese Änderung ergibt keine gültige Vertrauensliste.");
+  expect(out.threw).toBe("users: this change makes no valid trust list");
   // The signature is the LAST thing to happen, so a change that does not hold
   // up never gives one away.
   expect(out.signed).toBe(0);
@@ -708,7 +714,7 @@ test("the trust list goes over cd.users/api/trust as one signed version", async 
   await sign(page);
   // The sentence says the rest too: the box of the person doing this starts
   // ticked (V1.2 point 71), so the answer names them and nobody else.
-  await expect(app(page).locator(".pending .note")).toHaveText(
+  await expect(said(page)).toHaveText(
     "Der Server »dienste« ist aufgenommen. Aufgaben mit Systemrechten dürfen dort: admin.");
 
   const sent = await page.evaluate(async () => {
@@ -753,14 +759,14 @@ test("two servers taken in one after the other give n+1 and n+2, not two at one 
     await app(page).getByRole("button", { name: "Server dienste aufnehmen" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Server aufnehmen" }).click();
     await sign(page);
-    await expect(app(page).locator(".pending .note"))
+    await expect(said(page))
       .toHaveText("Der Server »dienste« ist aufgenommen. "
         + "Aufgaben mit Systemrechten dürfen dort: admin.");
 
     await app(page).getByRole("button", { name: "Server api-2 aufnehmen" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Server aufnehmen" }).click();
     await sign(page);
-    await expect(app(page).locator(".pendapi .note"))
+    await expect(said(page))
       .toHaveText("Der Server »api-2« ist aufgenommen.");
 
     const out = await page.evaluate(async () => {
@@ -787,6 +793,26 @@ test("two servers taken in one after the other give n+1 and n+2, not two at one 
     expect(out.hints).toEqual([2, 3]);
     expect(out.inForce).toBe(3);
   });
+
+// A7: after "Aufnehmen" the two waiting lists are asked again, and the sentence
+// that says what happened survives the rebuild. The harness has no desktop to
+// tell the change, so only the surface's own asking can make these calls.
+test("taking a server in asks the waiting lists again", async ({ page }) => {
+  await skipWithoutLogin(page);
+  await mount(page, { signable: true });
+  await openTab(page, "Server");
+  const asked = () => page.evaluate(() => ({
+    pending: window.__cdCalls.filter((c) => c.name === "pending").length,
+    api: window.__cdCalls.filter((c) => c.name === "pending-api").length,
+  }));
+  const before = await asked();
+  expect(before).toEqual({ pending: 1, api: 1 });
+  await app(page).getByRole("button", { name: "Server dienste aufnehmen" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Server aufnehmen" }).click();
+  await sign(page);
+  await expect(said(page)).toContainText("Der Server »dienste« ist aufgenommen.");
+  expect(await asked()).toEqual({ pending: 2, api: 2 });
+});
 
 test("a version this browser did not follow to stops the surface instead of forking it",
   async ({ page }) => {
@@ -1556,11 +1582,11 @@ test("without a session nothing about a listed server is offered", async ({ page
 // and the window could say nothing but that it got nothing.
 test("a version the contract cannot read empties the column and keeps the row", async ({ page }) => {
   await mount(page, { answers: { "cd.users/nodes": [
-    { node: "ctl-1", online: true, roles: ["services"], version: "1.0.0", arch: "amd64" },
+    { node: "ctl-1", kind: "controller", online: true, roles: ["services"], version: "1.0.0", arch: "amd64" },
     // The row that used to take the other two with it. arch is wrong as well,
     // so both fields that are only shown are measured in one row.
-    { node: "ctl-2", online: true, roles: ["services"], version: "0.0.0-dev", arch: "riscv64" },
-    { node: "api-1", online: true, roles: ["api"], version: "1.0.0", arch: "amd64" },
+    { node: "ctl-2", kind: "controller", online: true, roles: ["services"], version: "0.0.0-dev", arch: "riscv64" },
+    { node: "api-1", kind: "controller", online: true, roles: ["api"], version: "1.0.0", arch: "amd64" },
   ] } });
   await openTab(page, "Server");
   const rows = app(page).locator(".known tbody tr.row");
@@ -1579,6 +1605,53 @@ test("a version the contract cannot read empties the column and keeps the row", 
   // one section() builds, never a sentence about an answer that did not hold.
   await expect(app(page).locator(".known .note")).toHaveText("");
 });
+
+// A8a: a part the API counts as missing - since is set, after two minute
+// rounds away - is named above the table, with its kind and the time; a part
+// that is merely offline right now (a restart) is a row and no warning.
+test("a missing part is named above the table, a short gap is not", async ({ page }) => {
+  await mount(page, { answers: { "cd.users/nodes": [
+    { node: "ctl-1", kind: "controller", online: false, since: 1790000000 },
+    { node: "ctl-2", kind: "controller", online: false, roles: ["services"] },
+    { node: "api-1", kind: "api", online: true },
+    { node: "api-2", kind: "api", online: false, since: 1790000060 },
+  ] } });
+  await openTab(page, "Server");
+  const warn = app(page).locator(".known .missing p");
+  await expect(warn).toHaveCount(2);
+  await expect(warn.nth(0)).toContainText("Mir fehlt ein Teil: Controller »ctl-1«");
+  await expect(warn.nth(1)).toContainText("API-Server »api-2«");
+  await expect(app(page).locator(".known .missing")).not.toContainText("ctl-2");
+  const rows = app(page).locator(".known tbody tr.row");
+  await expect(rows).toHaveCount(4);
+  await expect(rows.nth(1).locator(".since")).toHaveText("");
+  await expect(rows.nth(2).locator(".kind")).toHaveText("API-Server");
+  await expect(rows.nth(3).locator(".since")).not.toHaveText("");
+});
+
+// An API one update behind the shell answers without kind and since. Its
+// rows are controllers, and the list is shown as before, with no warning.
+test("an answer of an older API without kind and since is read as controllers", async ({ page }) => {
+  await mount(page, { answers: { "cd.users/nodes": [
+    { node: "ctl-1", online: false, roles: ["services"], version: "1.0.0", arch: "amd64" },
+  ] } });
+  await openTab(page, "Server");
+  const rows = app(page).locator(".known tbody tr.row");
+  await expect(rows).toHaveCount(1);
+  await expect(rows.nth(0).locator(".kind")).toHaveText("Controller");
+  await expect(app(page).locator(".known .missing p")).toHaveCount(0);
+  await expect(app(page).locator(".known .note")).toHaveText("");
+});
+
+test("a part that is online and missing at once is no answer, and the sentence names since",
+  async ({ page }) => {
+    await mount(page, { answers: { "cd.users/nodes": [
+      { node: "ctl-1", kind: "controller", online: true, since: 1790000000 },
+    ] } });
+    await openTab(page, "Server");
+    await expect(app(page).locator(".known tbody tr.row")).toHaveCount(0);
+    await expect(app(page).locator(".known .note")).toContainText("since");
+  });
 
 test("a key of the wrong length still throws the whole answer away, and the sentence names it",
   async ({ page }) => {
@@ -1683,7 +1756,7 @@ test("the box of the person taking the server in starts ticked, and only theirs"
     await expect(dlg).toContainText("Ihr Haken ist gesetzt.");
     await dlg.getByRole("button", { name: "Server aufnehmen" }).click();
     await sign(page);
-    await expect(app(page).locator(".pending .note")).toHaveText(
+    await expect(said(page)).toHaveText(
       "Der Server »dienste« ist aufgenommen. Aufgaben mit Systemrechten dürfen dort: admin.");
     const first = await sentRoot(page, "dienste");
     expect(first.users).toEqual([first.me]);
@@ -1708,7 +1781,7 @@ test("the tick can be taken off again, and then the server grants root to nobody
     expect(await dlg.locator(".rootpick input:checked").count()).toBe(0);
     await dlg.getByRole("button", { name: "Server aufnehmen" }).click();
     await sign(page);
-    await expect(app(page).locator(".pending .note")).toHaveText(
+    await expect(said(page)).toHaveText(
       "Der Server »dienste« ist aufgenommen. Auf diesem Server darf noch niemand Apps einrichten.");
     const got = await sentRoot(page, "dienste");
     expect(got.count).toBe(1);
@@ -1728,7 +1801,7 @@ test("the person ticked at the take-up is the one who may run root tasks there",
       .check();
     await dlg.getByRole("button", { name: "Server aufnehmen" }).click();
     await sign(page);
-    await expect(app(page).locator(".pending .note")).toHaveText(
+    await expect(said(page)).toHaveText(
       "Der Server »dienste« ist aufgenommen. Aufgaben mit Systemrechten dürfen dort: admin.");
     const got = await sentRoot(page, "dienste");
     // WHOSE SESSION THIS IS, asked of the page and not written down here: the
@@ -1760,7 +1833,7 @@ test("a role can be ticked instead, and then it is the role that stands in the l
       .uncheck();
     await dlg.getByRole("button", { name: "Server aufnehmen" }).click();
     await sign(page);
-    await expect(app(page).locator(".pending .note")).toHaveText(
+    await expect(said(page)).toHaveText(
       "Der Server »dienste« ist aufgenommen. Aufgaben mit Systemrechten dürfen dort: Rolle admin.");
     const got = await sentRoot(page, "dienste");
     expect(got.users).toEqual([]);
@@ -1783,7 +1856,7 @@ test("a listed server carries no root lists at all where it is an API server",
     expect(await dlg.locator(".rootpick").count()).toBe(0);
     await dlg.getByRole("button", { name: "Server aufnehmen" }).click();
     await sign(page);
-    await expect(app(page).locator(".pendapi .note"))
+    await expect(said(page))
       .toHaveText("Der Server »api-2« ist aufgenommen.");
     const got = await sentRoot(page, "api-2");
     expect(got.users).toEqual([]);
@@ -2134,6 +2207,24 @@ test("two first passwords that differ are refused before a key is derived",
     await newUser(page, { login: "berta", roles: ["admin"], pass: "eins", repeat: "zwei" });
     await expect(app(page).locator(".panel.users .note"))
       .toHaveText("Die beiden Passw\u00f6rter sind nicht gleich.");
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(await page.evaluate(() => window.__cdSent.length)).toBe(0);
+  });
+
+// U19: a new user's first password is held to the rule of auth/password.js,
+// the same one the setup asks, before a key is derived or a question asked.
+test("a first password needs twelve characters and is not the login name",
+  async ({ page }) => {
+    await skipWithoutLogin(page);
+    await mount(page, { signable: true });
+    await openTab(page, "Benutzer");
+    for (const [pass, said] of [
+      ["elf-Zeichen", "Das Passwort braucht mindestens 12 Zeichen."],
+      ["Berta-Beispiel", "Das Passwort darf nicht der Benutzername sein."],
+    ]) {
+      await newUser(page, { login: "berta-beispiel", roles: ["admin"], pass });
+      await expect(app(page).locator(".panel.users .note")).toHaveText(said);
+    }
     await expect(page.getByRole("dialog")).toHaveCount(0);
     expect(await page.evaluate(() => window.__cdSent.length)).toBe(0);
   });

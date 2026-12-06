@@ -415,6 +415,7 @@ func closeCases() []closeCase {
 	message := func(text string) []byte {
 		return []byte(`{"status":"error","code":"E_EXIT","message":"` + text + `"}`)
 	}
+	code := func(c string) []byte { return []byte(`{"status":"error","code":"` + c + `"}`) }
 	ok := []byte(`{"status":"ok"}`)
 	return []closeCase{
 		{"ok", ok, true},
@@ -432,8 +433,28 @@ func closeCases() []closeCase {
 		// points refuses the first, and one without marks the second.
 		{"message with a character outside the BMP (U+1F600)", message("Fertig \xf0\x9f\x98\x80"), true},
 		{"message with a combining mark (U+0308)", message("Ka\xcc\x88se"), true},
+		// A code this build does not know comes from a newer peer: it is
+		// taken, and only its form is checked (P10; until v1.3 refused).
+		// An idle end (P8): its own code since v1.3, with its message.
+		{"idle", []byte(`{"status":"error","code":"E_IDLE","message":"Nach langer Untätigkeit beendet."}`), true},
+		{"unknown code", code("E_WHAT"), true},
+		{"unknown code with a message", []byte(`{"status":"error","code":"E_WHAT","message":"Etwas Neues."}`), true},
+		{"unknown code with digits and groups", code("E_TLS_13"), true},
+		{"code of MaxCode bytes", code("E_" + strings.Repeat("A", MaxCode-2)), true},
+		{"code over MaxCode bytes", code("E_" + strings.Repeat("A", MaxCode-1)), false},
+		{"error without a code", []byte(`{"status":"error"}`), false},
+		{"code in lower case", code("E_what"), false},
+		{"code without E_", code("WHAT"), false},
+		{"code E_ alone", code("E_"), false},
+		{"code with a double underscore", code("E_NOT__SET"), false},
+		{"code ending in an underscore", code("E_WHAT_"), false},
+		{"code with a space", code("E_NOT SET"), false},
+		// "\x5c" is the backslash of a JSON escape: a $ that also matches
+		// before a final line feed takes this one.
+		{"code ending in a line feed", code("E_WHAT\x5cn"), false},
+		// A name every JavaScript object inherits (contracts/wire.js).
+		{"code toString", code("toString"), false},
 		{"status ok with a code", []byte(`{"status":"ok","code":"E_EXIT"}`), false},
-		{"unknown code", []byte(`{"status":"error","code":"E_WHAT"}`), false},
 		{"unknown status", []byte(`{"status":"maybe"}`), false},
 		{"exit code -1", []byte(`{"status":"error","code":"E_EXIT","exitCode":-1}`), false},
 		{"exit code 256", []byte(`{"status":"error","code":"E_EXIT","exitCode":256}`), false},
@@ -496,6 +517,12 @@ func TestParseClose(t *testing.T) {
 		if err := Error(code).Validate(); err != nil {
 			t.Errorf("%s: %v", code, err)
 		}
+	}
+	// An unknown code stays what it was, so a relay passes it on as it came;
+	// only its message is missing here.
+	unknown, err := ParseClose([]byte(`{"status":"error","code":"E_WHAT","message":"Etwas Neues."}`))
+	if err != nil || unknown.Code != "E_WHAT" || unknown.Message != "Etwas Neues." || unknown.Code.Message() != "" {
+		t.Errorf("unknown code: got %+v, %v", unknown, err)
 	}
 }
 

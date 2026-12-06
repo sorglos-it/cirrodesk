@@ -304,6 +304,17 @@ sagt, welche Form gewonnen hat.
 
 ### D3 — Was ist eine `ngc-api`- und `ngc-controller`-Release-Datei?
 
+> **Entschieden und gebaut am 06.12.2026: ein tar.** `installPart` packt die Release-Datei über
+> `store.WalkRelease` aus. Der Leser liegt in `shared/store/release.go` und ist derselbe, den
+> `cd-store contents` benutzt. Die SHA-256 wird beim Auspacken in derselben Lesung geprüft.
+> Eingesetzt werden `cd-api` und `cd-store` bzw. `cd-controller`, jedes mit eigenem `.prev` und
+> eigenem Rename. Bei einem Fehlschlag werden alle zurückgenommen. `cd-db` fährt im cd-api-Archiv
+> mit (S9), wird vom Controller aber nicht eingesetzt: Die Datenbankknoten bekommen es über ulh.
+> Ein db-Controller packt nur für die Migrationen aus, über dieselbe Funktion `unpackPart`; die
+> Umstellung von `update/migrate.go` folgt in einem eigenen PR von cd-migrate. Die Lücke unten („entpackt nichts“, Code 126)
+> ist damit geschlossen; `TestATarIsNotAProgram` heißt jetzt
+> `TestWhatTheControllerStartsIsTheProgramInsideTheTar`. Der Text darunter ist der Befund davor.
+
 **Dieselbe Form wie D2, und sie steht in keinem Vorschlag — auch nicht im V1.3-Vorschlag, der
 nur `ngc-web` nennt.** Sie ist die gefährlichste der vier.
 
@@ -371,6 +382,25 @@ diesem Dokument, welche von beiden `-ldflags` bekommt.
 **Zu entscheiden gehört dazu:** ob dieses Repo bei drei Stellen bleibt (dann ist die Abweichung
 vom Hausstandard festzuhalten) oder ob `store.ValidVersion` vier Stellen lernen soll (dann ist
 es eine `shared/`-Änderung und gehört in V1.3).
+
+**Entschieden (Frage 31, 06.12.2026):** Ein Release trägt eine eigene Release-Nummer
+(`store.Release.Version`) und daneben `programs`, die fünf Programmnummern aus den `VERSION`
+der Teile (`cd-web`, `cd-api`, `cd-store`, `cd-db`, `cd-controller`). `tools/pack-release.sh`
+schreibt sie in die Nutzlast, `cd-store release -programs` in das ganze Release;
+`tools/build-release.sh` nennt die Zeile dazu. Gestempelt und verglichen wird weiter die
+Release-Nummer, Stufe 2 (unveränderte Teile überspringen) ist offen. `store.ValidVersion` nimmt
+seit dem 17.10.2026 auch vier Stellen.
+
+**Ein alter Release-Ordner:** Liegt im Ausgabeordner ein `release.json` ohne `programs` (ngc
+0.2.x), bricht `cd-store release` mit `ErrReleaseSeq` ab, bei jeder Seq: `lastReleaseSeq` liest es über
+`store.VerifyRelease`, und das lehnt ein Release ohne `programs` ab. Die Meldung („the release
+needs a higher sequence number than the last one, or the release.json already in the directory
+cannot be read: signed with another key, or written before cd (make the first cd release in a
+fresh directory)“) nennt beide Ursachen und den Ausweg; bis zum 06.12.2026 kam hier das `ErrSeq` des
+Katalogs und sprach vom Katalog. Das
+erste cd-Release entsteht deshalb in einem frischen Ordner, und seine Seq beginnt neu. Das ist
+zulässig, weil jede Anlage mit dem ersten cd-Release neu aufgesetzt wird und keine sich eine
+höhere Seq gemerkt hat. Gemessen in `TestReleaseRefusesAnOldReleaseBesideIt` (`apps/cli`).
 
 ---
 

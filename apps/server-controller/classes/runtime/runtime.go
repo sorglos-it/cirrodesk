@@ -107,8 +107,9 @@ type Container struct {
 	// a container of an app is nobody's root, and Create refuses that too.
 	UID, GID uint32
 	// DataDir is the encrypted data directory of the app
-	// (config.AppDataDir + "/" + app). It becomes /data in the container and
-	// has to be the home directory of the app's user, which is where the engine
+	// (config.AppDataDir + "/" + app). Its folder DataSub becomes /data in the
+	// container, never DataDir itself, and DataDir has to be the home directory
+	// of the app's user, which is where the engine
 	// keeps the image store of that user: Create refuses anything else with
 	// ErrHome, and where the user is not in the database yet it refuses a
 	// directory outside config.AppDataDir.
@@ -164,6 +165,12 @@ type Exec struct {
 	// command gets no open standard input in the container.
 	Stdin          io.Reader
 	Stdout, Stderr io.Writer
+	// Said takes what the engine writes about ITSELF on the stderr of the
+	// call, one sentence per line, so that Stderr holds what the command wrote
+	// and nothing else - point 78 of the book: 477 bytes of podman's warnings
+	// were counted as the app's. nil throws them away. Only sentences out of a
+	// closed list arrive here (podmanOwn), never a word of the command.
+	Said io.Writer
 	// Root asks for root inside the container for this call. It names that
 	// user out loud and changes nothing else: the container already runs as
 	// 0:0, and whether the capabilities are there was decided once, at Create.

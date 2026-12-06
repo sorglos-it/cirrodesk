@@ -436,7 +436,8 @@ func watch(ctx context.Context, act *activity) error {
 
 // Run is the service program. It reads the frames of the channel from in,
 // writes the raw output of the shell to out and gives the exit code of that
-// shell back. Every refusal is exitFail with one German line on stderr.
+// shell back. Every refusal is exitFail with one German line on stderr; an
+// idle end is service.ExitIdle (exitOf).
 func Run(ctx context.Context, in io.Reader, out io.Writer) int {
 	return run(ctx, in, out, os.Stderr, IdleLimit)
 }
@@ -469,11 +470,27 @@ func run(ctx context.Context, in io.Reader, out, errOut io.Writer, idle time.Dur
 		return exitFail
 	}
 	code, err := runShell(ctx, in, out, idle)
-	if err == nil {
-		return code
+	if err != nil {
+		fmt.Fprintln(errOut, sentence(err))
 	}
-	fmt.Fprintln(errOut, sentence(err))
-	return exitFail
+	return exitOf(code, err)
+}
+
+// exitOf is the exit code of this program for how the shell ended. An idle end
+// is service.ExitIdle, which the controller answers with E_IDLE: a terminal
+// that went quiet is no crash (P8). A shell that ends with that very number
+// itself ("exit 123") gives exitFail instead, because otherwise a person
+// typing it would read that the terminal went idle. That one number of a shell
+// is the price of reserving it; every other code of the shell comes back as it
+// was. Its own function so that a case holds it on any machine, like sentence.
+func exitOf(code int, err error) int {
+	switch {
+	case errors.Is(err, errIdle):
+		return service.ExitIdle
+	case err != nil, code == service.ExitIdle:
+		return exitFail
+	}
+	return code
 }
 
 // Hold waits until this container is stopped, so an app image needs no program

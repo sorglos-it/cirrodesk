@@ -36,6 +36,10 @@ type busyStore struct {
 	dbapi.Store
 	mu    sync.Mutex
 	calls []string
+	// reads makes OncePeek wait as well. A read passes a second program's
+	// write lock in WAL mode, so by default it goes through and is only
+	// written down; with reads set the database is busy for its readers too.
+	reads bool
 }
 
 func (b *busyStore) note(name string) {
@@ -64,6 +68,14 @@ func (b *busyStore) wait(ctx context.Context, name string) error {
 
 func (b *busyStore) OnceUse(ctx context.Context, kind string, value []byte, now int64) (string, error) {
 	return "", b.wait(ctx, "OnceUse")
+}
+
+func (b *busyStore) OncePeek(ctx context.Context, kind string, value []byte, now int64) (string, error) {
+	if b.reads {
+		return "", b.wait(ctx, "OncePeek")
+	}
+	b.note("OncePeek")
+	return b.Store.OncePeek(ctx, kind, value, now)
 }
 
 func (b *busyStore) PendingPut(ctx context.Context, p dbapi.Pending) error {
@@ -168,9 +180,14 @@ func TestPairAnswersBusyWithRetryAfter(t *testing.T) {
 // installation: the same status, the same headers with the same values, the
 // same body and the same list of store calls in the same order.
 //
-// The call list is the one of the four that catches a difference the answer
-// hides -- sqlstore.OnceUse does its lookup INSIDE one write transaction, so
-// the lock is met before any row is read, and this holds that it stays so.
+// Rewritten with A13 (peek, check, spend), as its twin in package join was:
+// the request carries a MAC made with a secret that is not the code's. With
+// the old order the first call was OnceUse, a write that met the lock before
+// any row; now it is OncePeek, and whoever holds the right secret holds its
+// hash as well, so only somebody WITHOUT it can learn anything from the
+// answer. Both states of a busy database are asked -- the writes only (what a
+// second program's lock produces under WAL) and the reads too -- because
+// each puts the wait somewhere else.
 func TestPairSaysNothingAboutWhetherACodeExists(t *testing.T) {
 	type answer struct {
 		status int
@@ -178,7 +195,7 @@ func TestPairSaysNothingAboutWhetherACodeExists(t *testing.T) {
 		body   string
 		calls  []string
 	}
-	ask := func(t *testing.T, known bool) answer {
+	ask := func(t *testing.T, known, reads bool) answer {
 		t.Helper()
 		srv, _ := newServer(t)
 		code, _, err := srv.NewPairCode(ctx)
@@ -186,7 +203,7 @@ func TestPairSaysNothingAboutWhetherACodeExists(t *testing.T) {
 			t.Fatalf("code: %v", err)
 		}
 		ctrl, _ := trusttest.NodeKeys(20)
-		body := pairBody(t, code, ctrl.Public, code.Secret)
+		body := pairBody(t, code, ctrl.Public, []byte("wrong secret!!!!"))
 		path := pairPath(code)
 		if !known {
 			// A query of the right shape naming a hash that was never a
@@ -194,31 +211,35 @@ func TestPairSaysNothingAboutWhetherACodeExists(t *testing.T) {
 			other := sha256.Sum256([]byte("a secret nobody ever made"))
 			path = tunnel.PathPair + "?secret=" + enc.B64.EncodeToString(other[:])
 		}
-		b := &busyStore{Store: srv.S.DB}
+		b := &busyStore{Store: srv.S.DB, reads: reads}
 		srv.S.DB = b
 		w := httptest.NewRecorder()
 		srv.Pair(w, post(path, body))
 		return answer{w.Code, w.Header().Clone(), w.Body.String(), b.list()}
 	}
-	known, unknown := ask(t, true), ask(t, false)
+	for _, reads := range []bool{false, true} {
+		known, unknown := ask(t, true, reads), ask(t, false, reads)
 
-	// The intermediate check: both really reached a store call, so two equal
-	// answers cannot be equal for a reason that has nothing to do with this.
-	if len(known.calls) == 0 || len(unknown.calls) == 0 {
-		t.Fatalf("no store call was made: known %v, unknown %v", known.calls, unknown.calls)
-	}
-	if known.status != unknown.status {
-		t.Fatalf("status %d for a code that exists, %d for one that does not",
-			known.status, unknown.status)
-	}
-	if !maps.EqualFunc(known.header, unknown.header, slices.Equal) {
-		t.Fatalf("the headers differ: %v against %v", known.header, unknown.header)
-	}
-	if known.body != unknown.body {
-		t.Fatalf("the bodies differ: %q against %q", known.body, unknown.body)
-	}
-	if !slices.Equal(known.calls, unknown.calls) {
-		t.Fatalf("the store calls differ: %v against %v", known.calls, unknown.calls)
+		// The intermediate check: both really reached a store call, so two
+		// equal answers cannot be equal for a reason that has nothing to do
+		// with this.
+		if len(known.calls) == 0 || len(unknown.calls) == 0 {
+			t.Fatalf("reads busy %v: no store call was made: known %v, unknown %v",
+				reads, known.calls, unknown.calls)
+		}
+		if known.status != unknown.status {
+			t.Fatalf("reads busy %v: status %d for a code that exists, %d for one that does not",
+				reads, known.status, unknown.status)
+		}
+		if !maps.EqualFunc(known.header, unknown.header, slices.Equal) {
+			t.Fatalf("reads busy %v: the headers differ: %v against %v", reads, known.header, unknown.header)
+		}
+		if known.body != unknown.body {
+			t.Fatalf("reads busy %v: the bodies differ: %q against %q", reads, known.body, unknown.body)
+		}
+		if !slices.Equal(known.calls, unknown.calls) {
+			t.Fatalf("reads busy %v: the store calls differ: %v against %v", reads, known.calls, unknown.calls)
+		}
 	}
 }
 

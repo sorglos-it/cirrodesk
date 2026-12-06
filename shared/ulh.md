@@ -105,7 +105,9 @@ Damit die Skripte ohne Rückfragen laufen. Schlüssel je Skript:
   `release ok` aus und endet mit 0. `TestReleaseScript` in `shared/store` prüft das in 31 Fällen;
   auf den Linux-Servern muss er mit dem echten `jq` bestehen. `release.json` bleibt im Format
   `release/v1`; spätere Formate kommen in eigene Dateien (Regel „Signierte Dokumente, die bleiben“
-  in `shared/README.md`).
+  in `shared/README.md`). Bis zum ersten cd-Release wird `release/v1` an Ort und Stelle geändert,
+  weil cd-v1 nirgends läuft (0.2.x spricht ngc, jede Anlage wird neu aufgesetzt, Protokoll
+  15./19.11.); danach gilt die Regel mit `release/v2`. `verify.sh` liest `programs` nicht.
 - Release-Dateien benennen Softwareteile: `cd-web` (`all`), `cd-api` und `cd-controller` (`amd64`,
   `arm64`). Die Migrationen stecken in `cd-api`.
 - Rollen eines Servers (`roles`): `web`, `api`, `db`, `services`. Welche Softwareteile dazu gehören,

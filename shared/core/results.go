@@ -132,18 +132,30 @@ type PendingAPI struct {
 	Since int64     `json:"since"`
 }
 
-// NodeInfo is a row of cd.users/nodes: a controller of the trust list as
-// the API that answers sees it, so that the admin can pick the node of an
-// activate task and see whether a server is up. Roles, Version and Arch are
-// what the controller said in its last hello to this API (tunnel.Hello);
-// nothing here is signed, and a controller refuses a task it cannot carry out.
+// NodeInfo is a row of cd.users/nodes: a part of the installation as the API
+// that answers sees it, so that the admin can pick the node of an activate
+// task and see whether a part is missing (A8a). Controllers and API servers
+// are the nodes of the trust list; Kind PartDB is reserved for the database
+// nodes and has no rows yet. Roles, Version and Arch are what a controller
+// said in its last hello to this API (tunnel.Hello) and are empty for every
+// other kind; nothing here is signed, and a controller refuses a task it
+// cannot carry out.
 type NodeInfo struct {
-	Node    string   `json:"node"`              // node ID in the trust list
-	Online  bool     `json:"online"`            // it has a tunnel to this API now
+	Node   string `json:"node"`   // node ID in the trust list
+	Kind   string `json:"kind"`   // trust.NodeController, trust.NodeAPI or PartDB
+	Online bool   `json:"online"` // a controller: it has a tunnel to this API now; an API: its heartbeat changed in the last three minutes
+	// Since is set only while the part counts as missing, two minute rounds
+	// in a row: the last time this API saw it up, Unix seconds by this API's
+	// clock. For a part it never saw since its own start it is the first
+	// round that watched it, a lower bound.
+	Since   int64    `json:"since,omitzero"`
 	Roles   []string `json:"roles,omitempty"`   // tunnel.Hello.Roles
 	Version string   `json:"version,omitempty"` // tunnel.Hello.Version: its CirroDesk version
 	Arch    string   `json:"arch,omitempty"`    // tunnel.Hello.Arch
 }
+
+// PartDB is the NodeInfo.Kind of a database node.
+const PartDB = "db"
 
 // LogEntry is a row of cd.users/log.
 type LogEntry struct {

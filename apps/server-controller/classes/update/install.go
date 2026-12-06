@@ -15,9 +15,9 @@
 // signed by an admin says what to install, not what the disk holds.
 //
 // The second is that the program on the disk must never be half changed. No
-// step writes the name of a running program: the new bytes are copied to a
-// temporary name, the old program is LINKED to its .prev name, and the swap is
-// one os.Rename over the existing name. So wherever a program was running, the
+// step writes the name of a running program: the new programs are unpacked
+// from the release archive to temporary names, each old program is LINKED to
+// its .prev name, and each swap is one os.Rename over the existing name. So wherever a program was running, the
 // name it runs under holds one COMPLETE program at every instant of an install
 // and of a rollback - the old one or the new one - never a fragment. There is
 // no state in which half of the install and half of the rollback hold, because
@@ -34,6 +34,7 @@ package update
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"errors"
 	"io"
 	"io/fs"
@@ -548,22 +549,41 @@ func (m *Manager) alive() time.Duration {
 	return aliveDefault
 }
 
+// installedFiles are the programs of a part's release archive that this
+// controller puts in place, the part's own program first: that one has the
+// unit and answers the health check. cd-db rides in the cd-api archive for the
+// database nodes, which ulh serves (S9); it is not installed here, because
+// tunnel.Components gives the role db no part to run.
+func installedFiles(target string) []string {
+	switch target {
+	case trust.AutoAPI:
+		return []string{"cd-api", "cd-store"}
+	case trust.AutoController:
+		return []string{"cd-controller"}
+	default:
+		return nil
+	}
+}
+
 // installPart puts a CirroDesk part in place and makes sure it came up.
 //
-// The three steps that touch the disk are in this order on purpose:
+// The staged file is the part's release archive (store.WalkRelease). The
+// steps that touch the disk are in this order on purpose:
 //
-//	a the new bytes go to a TEMPORARY name under BinDir - never the name of a
-//	  program, so nothing can start a file that is still being written, and
-//	  under BinDir and not StageDir because the swap below has to be a rename
-//	  inside one directory and the two need not be one filesystem
-//	b the old program is LINKED to <file>.prev - a link and not a move, so the
-//	  name that runs never stops existing
-//	c one os.Rename of the temporary name over <file> - the whole of the
-//	  change, and not divisible
+//	a every program of the archive is unpacked to a TEMPORARY name under
+//	  BinDir - never the name of a program, so nothing can start a file that
+//	  is still being written, and under BinDir and not StageDir because the
+//	  swap below has to be a rename inside one directory and the two need not
+//	  be one filesystem
+//	b each old program is LINKED to <file>.prev - a link and not a move, so
+//	  the name that runs never stops existing
+//	c one os.Rename per program of its temporary name over <file>; for each
+//	  name the whole of the change, and not divisible
 //
 // Then the service is restarted, the new program is asked for its version, and
 // it has to be running still after Alive. Anything that fails from (c) on is
-// taken back by Rollback; anything that fails before it changed nothing.
+// taken back by Rollback, every program of the part; anything that fails
+// before it changed nothing.
 func (m *Manager) installPart(ctx context.Context, target string, st state.Staged) error {
 	if target == trust.AutoWeb {
 		return m.installWeb(ctx, st)
@@ -575,31 +595,41 @@ func (m *Manager) installPart(ctx context.Context, target string, st state.Stage
 		// one - and a case holds that (TestInstallHandlesEveryCDPart).
 		return ErrInternal
 	}
-	file := m.partFile(target)
 	if err := os.MkdirAll(m.d.BinDir, 0o755); err != nil {
 		return asDisk(err)
 	}
-	tmp, err := copyInto(m.d.BinDir, st.File)
+	tmps, err := unpackPart(st.File, target, m.d.BinDir, st.SHA256)
 	if err != nil {
 		return err
 	}
-	swapped := false
+	names := installedFiles(target)
+	swapped := 0
 	defer func() {
-		if !swapped {
-			os.Remove(tmp)
+		// What was not renamed into place is a temporary file, and so is a
+		// program of the archive this server does not install (cd-db).
+		for _, n := range names[swapped:] {
+			os.Remove(tmps[n])
+		}
+		for n, p := range tmps {
+			if !slices.Contains(names, n) {
+				os.Remove(p)
+			}
 		}
 	}()
-	// A .prev of an earlier install is not a second chance, it is the wrong
-	// program: the one to go back to is the one that runs now.
-	if err := os.Remove(file + ".prev"); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return asDisk(err)
-	}
-	// Not found is the first install of this part on this server: there is
-	// nothing to go back to, and that is no error. A failure after the swap
-	// then answers ErrNothing from Rollback, which is reported as it is -
-	// nothing is claimed to have been restored.
-	if err := os.Link(file, file+".prev"); err != nil && !errors.Is(err, fs.ErrNotExist) {
-		return asDisk(err)
+	for _, n := range names {
+		file := m.partFile(n)
+		// A .prev of an earlier install is not a second chance, it is the
+		// wrong program: the one to go back to is the one that runs now.
+		if err := os.Remove(file + ".prev"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return asDisk(err)
+		}
+		// Not found is the first install of this program on this server:
+		// there is nothing to go back to, and that is no error. A failure
+		// after the swap then answers ErrNothing from Rollback, which is
+		// reported as it is - nothing is claimed to have been restored.
+		if err := os.Link(file, file+".prev"); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return asDisk(err)
+		}
 	}
 
 	// Before the swap, because a controller that installs ITSELF does not
@@ -610,10 +640,23 @@ func (m *Manager) installPart(ctx context.Context, target string, st state.Stage
 	}
 	m.report(target, st.Version, store.UpdateInstalling, "")
 
-	if err := os.Rename(tmp, file); err != nil {
-		return asDisk(err)
+	for _, n := range names {
+		// 0700 while it lay unpacked (unpackPart); now it is started by its unit.
+		err := os.Chmod(tmps[n], 0o755)
+		if err == nil {
+			err = os.Rename(tmps[n], m.partFile(n))
+		}
+		if err != nil {
+			if swapped == 0 {
+				return asDisk(err)
+			}
+			// Part of the part is new: back to the old programs, all of
+			// them, rather than a cd-api beside the cd-store of another
+			// release.
+			return m.rolledBack(ctx, target, st, asDisk(err))
+		}
+		swapped++
 	}
-	swapped = true
 
 	if target == trust.AutoController {
 		// This program is the one being replaced. The restart does not return
@@ -731,15 +774,34 @@ func (m *Manager) Rollback(ctx context.Context, target string) error {
 		return ErrInternal
 	}
 	file := m.partFile(target)
-	prev := file + ".prev"
-	if _, err := os.Lstat(prev); err != nil {
+	if _, err := os.Lstat(file + ".prev"); err != nil {
 		if errors.Is(err, fs.ErrNotExist) {
 			return ErrNothing
 		}
 		return asDisk(err)
 	}
-	if err := os.Rename(prev, file); err != nil {
-		return asDisk(err)
+	// The part's own program has a .prev, so this is no first install. A
+	// program of the part without one was new with the update, and going
+	// back takes it away again.
+	// One program that will not go back does not stop the others, so as much
+	// of the old release as can be is back. If cd-api itself fails, the new
+	// cd-api stays beside the old cd-store. That does no harm as long as
+	// nothing starts them: there is no restart on a failure, and the running
+	// cd-api is the one already in memory. The first failure is the one
+	// reported.
+	var first error
+	for _, n := range installedFiles(target) {
+		f := m.partFile(n)
+		err := os.Rename(f+".prev", f)
+		if errors.Is(err, fs.ErrNotExist) && n != target {
+			err = os.Remove(f)
+		}
+		if err != nil && !errors.Is(err, fs.ErrNotExist) && first == nil {
+			first = err
+		}
+	}
+	if first != nil {
+		return asDisk(first)
 	}
 	if err := m.d.Services.Restart(ctx, unit); err != nil {
 		return err
@@ -974,38 +1036,122 @@ func (m *Manager) unpack(file, dir string) error {
 	return nil
 }
 
-// copyInto copies src into dir under a temporary name and gives that name.
-// Temporary and never the name of a program, for the same reason a staged file
-// gets its name by a rename (stage.go): nothing may be able to start a file
-// that is still being written.
-func copyInto(dir, src string) (string, error) {
-	in, err := os.Open(src)
+// fileWriter keeps the file's own write error apart from the archive's read
+// error; io.Copy gives back either, and only the first is a disk failure.
+type fileWriter struct {
+	f   *os.File
+	err error
+}
+
+func (w *fileWriter) Write(p []byte) (int, error) {
+	n, err := w.f.Write(p)
 	if err != nil {
-		return "", asDisk(err)
+		w.err = err
 	}
-	defer in.Close()
-	out, err := os.CreateTemp(dir, "install-")
+	return n, err
+}
+
+// unpackPart unpacks the staged release archive of part (store.WalkRelease)
+// into dir, every program under a temporary name "unpack-*" of its own, mode
+// 0600 until the sum has passed and 0700 after, and returns the program names
+// with their paths. Temporary and never
+// the name of a program, for the same reason a staged file gets its name by a
+// rename (stage.go): nothing may be able to start a file that is still being
+// written. On any error nothing of it is left in dir.
+//
+// sum is the SHA-256 of the whole release file as the stage checked it
+// (state.Staged.SHA256). It is computed in the SAME reading that unpacks, up
+// to the last byte behind the tar's end blocks, so the file cannot change
+// between a check and the unpack.
+//
+// It is the one unpacker of a program part on this server: install takes the
+// programs it puts in place out of it, and the migrations of the role db run
+// cd-api out of it as well.
+func unpackPart(file, part, dir string, sum []byte) (map[string]string, error) {
+	f, err := os.Open(file)
 	if err != nil {
-		return "", asDisk(err)
+		return nil, asDisk(err)
 	}
-	name := out.Name()
-	if _, err := io.Copy(out, in); err != nil {
-		out.Close()
-		os.Remove(name)
-		return "", asDisk(err)
+	defer f.Close()
+	return unpackFrom(f, part, dir, sum)
+}
+
+// fileReader keeps the release file's own read error, as fileWriter keeps the
+// write error: the tar reader turns it into a refused archive and the read
+// behind the end blocks did not, so one EIO got two answers.
+type fileReader struct {
+	r   io.Reader
+	err error
+}
+
+func (fr *fileReader) Read(p []byte) (int, error) {
+	n, err := fr.r.Read(p)
+	if err != nil && err != io.EOF {
+		fr.err = err
 	}
-	if err := out.Close(); err != nil {
-		os.Remove(name)
-		return "", asDisk(err)
+	return n, err
+}
+
+// unpackFrom is unpackPart on the opened release file src.
+func unpackFrom(src io.Reader, part, dir string, sum []byte) (map[string]string, error) {
+	fr := &fileReader{r: src}
+	h := sha256.New()
+	r := io.TeeReader(fr, h)
+	out := map[string]string{}
+	// A failure of the disk and a refused archive must not get the same
+	// answer; the disk's own error is kept and decides (as in unpack).
+	var diskErr error
+	err := store.WalkRelease(r, part, func(name string, _ int64, body io.Reader) error {
+		w, err := os.CreateTemp(dir, "unpack-")
+		if err != nil {
+			diskErr = err
+			return err
+		}
+		out[name] = w.Name()
+		fw := &fileWriter{f: w}
+		if _, err := io.Copy(fw, body); err != nil {
+			w.Close()
+			// A short archive fails the read, not the disk: that is ErrVerify.
+			diskErr = fw.err
+			return err
+		}
+		// Still 0600 from CreateTemp: nothing is executable before the sum
+		// over the whole file has passed.
+		if err := w.Close(); err != nil {
+			diskErr = err
+			return err
+		}
+		return nil
+	})
+	if err == nil {
+		// The tar reader stops at the end blocks; what lies behind is part of
+		// the file the checksum covers.
+		if _, err = io.Copy(io.Discard, r); err == nil && (len(sum) == 0 || !bytes.Equal(h.Sum(nil), sum)) {
+			err = ErrVerify
+		}
 	}
-	// 0755 and not the mode of the staged file: this one is started, while
-	// the staged file is deliberately 0600 (stage.go). NOT measured at all:
-	// no case of this package reads the mode, because Windows does not carry
-	// it, so a mutant that writes another mode here would live. stage.go has
-	// the same gap and a case that skips loudly; this file has neither.
-	if err := os.Chmod(name, 0o755); err != nil {
-		os.Remove(name)
-		return "", asDisk(err)
+	if err == nil {
+		// Root runs it from here (the migrations); nobody else needs to.
+		for _, p := range out {
+			if err = os.Chmod(p, 0o700); err != nil {
+				diskErr = err
+				break
+			}
+		}
 	}
-	return name, nil
+	// A read error of the file is the disk's, wherever in the file it came.
+	if diskErr == nil {
+		diskErr = fr.err
+	}
+	if err != nil {
+		for _, p := range out {
+			os.Remove(p)
+		}
+		if diskErr != nil {
+			return nil, asDisk(diskErr)
+		}
+		// The archive is not the one that was signed, or is no archive.
+		return nil, errors.Join(ErrVerify, err)
+	}
+	return out, nil
 }

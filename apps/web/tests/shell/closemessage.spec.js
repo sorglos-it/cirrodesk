@@ -193,3 +193,21 @@ test("a sentence under a code that says what to do is NOT handed on", async ({ p
   expect(before.code).toBe("E_VERIFY");
   expect(before.serverText).toBe("");
 });
+
+test("a code this shell does not know ends the channel as unknown, not as a broken frame", async ({ page }) => {
+  // P10 (v1.3): a newer API or controller may name a code this shell has no
+  // sentence for. Until v1.3 parseClose refused the whole frame and the person
+  // read "Ungültige Nachricht."; now the code is kept as it came, for the
+  // caller to branch on, and the sentence says the reason is unknown. The
+  // server's own sentence is not handed on: an unknown code is no general one.
+  await page.goto("/");
+  for (const door of [afterGrant, beforeGrant]) {
+    const got = await door(page, { code: "E_WHAT", message: "Etwas Neues." });
+    expect(got.threw).toBe(true);
+    expect(got.name).toBe("ChannelError");
+    expect(got.code).toBe("E_WHAT");
+    expect(got.table).toBe("");
+    expect(got.said).toBe("Beendet aus einem Grund, den diese Version nicht kennt.");
+    expect(got.serverText).toBe("");
+  }
+});

@@ -31,6 +31,14 @@ const (
 	OncePair  = "pair"  // SHA-256 of a pairing secret
 	OnceJoin  = "join"  // SHA-256 of a join secret
 	OnceTask  = "task"  // ID of a signed task, against replay
+	// OnceTOTP is a time step of a user's TOTP that let someone in: the user
+	// ID and the step as 8 bytes big endian. Each step counts once per user,
+	// so a code seen over a shoulder or on the wire is spent by its first use.
+	OnceTOTP = "totp"
+	// A wrong MAC against a pairing or join code: the code's value plus one
+	// byte, the number of the miss (1 to 3). The third locks the code.
+	OncePairMiss = "pairmiss"
+	OnceJoinMiss = "joinmiss"
 )
 
 // Setting keys and lock names.
@@ -90,6 +98,15 @@ type App struct {
 	Active   bool
 	Manifest []byte // manifest.json as delivered
 	SHA256   []byte // checksum of the package
+	// Image is the reference of the container image this app was built from,
+	// as the package's tar named it. The controller writes it at every
+	// activation and update, and reads it whenever the image has to go - a
+	// later version replaces it, or the app is uninstalled: Engine.RemoveImage
+	// needs a reference, and neither an update without services nor an
+	// uninstall brings a tar to take one from. Empty for an app with no image
+	// (no services, or only kept data remains) and for a row written before
+	// the field existed.
+	Image string
 	// Grants is what the admin allowed at activation; an update installs only
 	// if its needs are among them (store.Granted), and the app then runs with
 	// its needs.
@@ -161,6 +178,18 @@ type Store interface {
 	// for another ID gives ErrInvalid.
 	UserPut(ctx context.Context, u User) error
 	UserGet(ctx context.Context, id string) (User, error)
+	// UserLogin writes every field of u but TOTP, which it leaves as the row
+	// has it, and makes the row without TOTP if there is none. A login writes
+	// the row this way: written whole from an earlier UserGet, it would set
+	// back a TOTP switched on or off in between. Names are unique as for
+	// UserPut.
+	UserLogin(ctx context.Context, u User) error
+	// UserSetTOTP sets the TOTP of user id to next, but only while it is was
+	// (empty: none). It gives ErrNotFound without a row and ErrUsed if the
+	// TOTP is something else by now: then someone changed it since the caller
+	// read it, and the caller's decision rests on what no longer holds. was
+	// equal to next writes nothing and answers the same way.
+	UserSetTOTP(ctx context.Context, id string, was, next []byte) error
 	UserByName(ctx context.Context, name string) (User, error)
 	// UserList returns every user, ordered by Name.
 	UserList(ctx context.Context) ([]User, error)
