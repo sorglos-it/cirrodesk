@@ -74,7 +74,7 @@ probe=$( (exit 7) >/dev/null 2>&1 || echo "$?")
 # name | IP | roles
 MASCHINEN=(
 	"web-api-1|10.2.3.210|web api"
-	"api-2|10.2.3.211|api"
+	"api-2|10.2.3.211|web api"
 	"db-1|10.2.3.212|db"
 	"svc-1|10.2.3.213|services"
 	"svc-2|10.2.3.214|services"

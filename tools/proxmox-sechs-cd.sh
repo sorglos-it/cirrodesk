@@ -23,6 +23,13 @@
 #          installation" at all.
 #   web    cd-web with BOTH apis and BOTH pins, so Apache's balancer has a
 #          second member and web.json holds real pins.
+#   web2   the second web node, on api-2 (S11, decided 20.11.2026): the SAME
+#          name and the SAME certificate as the first, because passkeys hang
+#          on the host name and the API checks the origins from the trust
+#          list. The certificate and its key are taken out of web-api-1
+#          (cd-web's own cert_mode import) and not made anew: a second
+#          self-signed one would be a second certificate for one name, and a
+#          browser that pinned the first would refuse the other node.
 #
 # THE RELEASE IS THE REAL ONE AND THAT IS NEW. tools/erstlauf-maschine.sh has
 # to replace the release key of cd-all.sh with a test root, because it builds
@@ -44,6 +51,7 @@
 #   proxmox-sechs-cd.sh api1      cd-api on web-api-1 (first API)
 #   proxmox-sechs-cd.sh api2      cd-api on api-2 (joining API)
 #   proxmox-sechs-cd.sh web       cd-web on web-api-1
+#   proxmox-sechs-cd.sh web2      cd-web on api-2, with the certificate of web-api-1
 #   proxmox-sechs-cd.sh messen    the distributed questions, changes nothing
 set -euo pipefail
 
@@ -61,6 +69,7 @@ ZONE=${CD_ZONE:-cd.mein.lan}
 WEB_IP=${CD_WEB_IP:-10.2.3.210}
 API1_IP=${CD_API1_IP:-10.2.3.210}
 API2_IP=${CD_API2_IP:-10.2.3.211}
+WEB2_IP=${CD_WEB2_IP:-$API2_IP}
 DB_IP=${CD_DB_IP:-10.2.3.212}
 SVC1_IP=${CD_SVC1_IP:-10.2.3.213}
 SVC2_IP=${CD_SVC2_IP:-10.2.3.214}
@@ -324,8 +333,52 @@ api() {
 # ------------------------------------------------------------------ web
 # BOTH apis and BOTH pins: that is what makes the balancer in Apache a real
 # balancer and web.json hold real pins. With one API neither is measured.
+#
+# web 1 is the first web node (web-api-1, its own self-signed certificate), web 2
+# the second (api-2, S11). Both get the SAME answers except the certificate: the
+# second one imports the first one's, see web_zertifikat.
+WEB2_CERT=/root/cd-web-uebernommen.crt
+WEB2_KEY=/root/cd-web-uebernommen.key
+
+# web_zertifikat moves the certificate and the key of the first web node to the
+# second. They travel through the pipe of THIS script, from one ssh into the
+# other: the key is never an argument of a command (/proc/<pid>/cmdline is
+# readable by every local user) and never lands in a file here. On the second
+# node both stand in /root (0700) until cd-web has copied them, and then the key
+# is shredded.
+web_zertifikat() {
+	local antwort
+	auf "$WEB_IP" "test -s /etc/cd/tls/web.crt && test -s /etc/cd/tls/web.key" ||
+		fehler "web-api-1 has no certificate yet - run 'web' first, the second node takes ITS certificate"
+	# Below OpenSSL 3.5 "-checkhost" ends with 0 and only SAYS that the name
+	# does not match, so the answer is read and not the exit code. The variable
+	# and not a pipe into grep -q: with pipefail, grep leaving early can fail
+	# the pipe.
+	antwort=$(auf "$WEB_IP" "openssl x509 -in /etc/cd/tls/web.crt -noout -checkhost $ZONE")
+	case $antwort in
+	*"does match"*) ;;
+	*) fehler "the certificate of web-api-1 does not cover $ZONE ($antwort) - a second node with it would answer under a name it cannot prove" ;;
+	esac
+	auf "$WEB_IP" "cat /etc/cd/tls/web.crt" | datei_hin "$WEB2_IP" "$WEB2_CERT" 0644
+	auf "$WEB_IP" "cat /etc/cd/tls/web.key" | datei_hin "$WEB2_IP" "$WEB2_KEY" 0600
+}
+
+# zert_ab prints the fingerprint of the certificate a web node really SERVES on
+# 443 under the name of the installation. Asked from here and over the network,
+# not read out of a file: a file says what was written, the handshake says what a
+# browser gets.
+zert_ab() {
+	timeout 20 openssl s_client -connect "$1:443" -servername "$ZONE" </dev/null 2>/dev/null |
+		openssl x509 -noout -fingerprint -sha256 2>/dev/null || true
+}
+
 web() {
-	local pin1 pin2 adressen pins
+	local welche=${1:-1} ip pin1 pin2 adressen pins certmodus certdatei keydatei befehl f1 f2
+	case $welche in
+	1) ip=$WEB_IP ;;
+	2) ip=$WEB2_IP ;;
+	*) fehler "web takes 1 or 2" ;;
+	esac
 	# The pin is the SHA-256 of the public key of the certificate, base64url -
 	# the same number shared/testdata/tls/pin.sh computes and cd-api prints at
 	# the end of its install. There is no pin.sh in the ulh checkout (measured
@@ -344,13 +397,26 @@ web() {
 		adressen="$adressen https://api-2.$ZONE:7443"
 		pins="$pins $pin2"
 	else
+		# The second web node IS api-2: without its API there is no machine
+		# to put it on, and no pin of its own to hand the first one.
+		[ "$welche" = 2 ] && fehler "api-2 carries no certificate yet - the second web node sits on it, so 'api2' comes first"
 		echo "web: api-2 carries no certificate yet, so the balancer gets ONE member - the second API joins with a join code, and that comes from a signed-in admin in the browser"
+	fi
+	if [ "$welche" = 2 ]; then
+		web_zertifikat
+		certmodus=import
+		certdatei=$WEB2_CERT
+		keydatei=$WEB2_KEY
+	else
+		certmodus=selfsigned
+		certdatei=
+		keydatei=
 	fi
 	{
 		printf 'export CD_HOSTNAME=%s\n' "$ZONE"
-		printf 'export CD_CERT_MODE=selfsigned\n'
-		printf 'export CD_CERT_FILE=\n'
-		printf 'export CD_KEY_FILE=\n'
+		printf 'export CD_CERT_MODE=%s\n' "$certmodus"
+		printf 'export CD_CERT_FILE=%s\n' "$certdatei"
+		printf 'export CD_KEY_FILE=%s\n' "$keydatei"
 		# QUOTED, and that is not cosmetic: both answers are LISTS separated by
 		# spaces, and an unquoted "export CD_APIS=a b" makes the shell read
 		# "b" as a second assignment - "export: `https://api-2...': not a
@@ -359,10 +425,31 @@ web() {
 		# certificates, so nothing looked wrong except one BalancerMember.
 		printf 'export CD_APIS="%s"\n' "$adressen"
 		printf 'export CD_API_PINS="%s"\n' "$pins"
-	} | datei_hin "$WEB_IP" /root/cd-web.env 0600
-	auf "$WEB_IP" "set -a; . /root/cd-web.env; set +a; bash /root/ulh/apps/cli-ulh/assets/scripts/cd-web.sh install" ||
-		fehler "cd-web install failed - look at the output above"
-	echo "web: ok"
+	} | datei_hin "$ip" /root/cd-web.env 0600
+	befehl="set -a; . /root/cd-web.env; set +a; bash /root/ulh/apps/cli-ulh/assets/scripts/cd-web.sh install"
+	if [ "$welche" = 2 ]; then
+		# Install or not, the key copy does not stay (the same shape as the
+		# pairing code in 'controller').
+		befehl="$befehl; rc=\$?; shred -u $WEB2_KEY 2>/dev/null || rm -f $WEB2_KEY; rm -f $WEB2_CERT; exit \$rc"
+	fi
+	auf "$ip" "$befehl" ||
+		fehler "cd-web install failed on web node $welche - look at the output above"
+	if [ "$welche" = 2 ]; then
+		# THE MEASUREMENT OF THIS STEP. Two nodes with one name are only
+		# the same installation if a browser gets the same certificate from
+		# both; anything else and the first handshake on the other node is a
+		# warning, and a passkey ceremony ends there.
+		f1=$(zert_ab "$WEB_IP")
+		f2=$(zert_ab "$WEB2_IP")
+		[ -n "$f1" ] && [ -n "$f2" ] ||
+			fehler "could not read the certificate served on 443 ('$f1' / '$f2') - is Apache up on both?"
+		[ "$f1" = "$f2" ] ||
+			fehler "the two web nodes serve different certificates: $f1 on web-api-1, $f2 on api-2"
+		printf 'web2: both nodes serve %s\n' "$f1"
+		echo "web2: ok"
+	else
+		echo "web: ok"
+	fi
 }
 
 # ------------------------------------------------------------------ controller
@@ -387,7 +474,7 @@ controller() {
 		;;
 	api-2)
 		ip=$API2_IP
-		rollen="api"
+		rollen="web api"
 		;;
 	db-1)
 		ip=$DB_IP
@@ -442,9 +529,10 @@ store) store ;;
 db) db ;;
 api1) api 1 ;;
 api2) api 2 ;;
-web) web ;;
+web) web 1 ;;
+web2) web 2 ;;
 *)
-	sed -n '2,50p' "${BASH_SOURCE[0]}"
+	sed -n '2,55p' "${BASH_SOURCE[0]}"
 	exit 2
 	;;
 esac
