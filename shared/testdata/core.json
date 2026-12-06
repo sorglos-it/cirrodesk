@@ -117,6 +117,23 @@
       "available": "2.1.0",
       "mode": "auto",
       "state": "needsgrants"
+    },
+    {
+      "target": "cd-api",
+      "node": "api-1",
+      "installed": "1.0.0",
+      "available": "1.1.0",
+      "mode": "semi",
+      "state": "needsmigration"
+    },
+    {
+      "target": "cd-api",
+      "node": "db-1",
+      "available": "1.1.0",
+      "sha256": "BwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwcHBwc",
+      "mode": "semi",
+      "state": "downloaded",
+      "migrate": true
     }
   ],
   "cd.store/upload": {

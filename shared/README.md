@@ -643,7 +643,11 @@ aus der Vertrauensliste. Die Shell findet den Controller in `core.DesktopApp` (F
 - **Updates per Klick, Dauerfreigaben:** `cd.store/updates` hat eine Zeile je Ziel und Controller
   (`core.UpdateInfo`). Ein Update per Klick ist je Controller eine Root-Aufgabe `install` mit
   `target`, `version` = `available` und `sha256` der Zeile (gesetzt, sobald `state` `downloaded`
-  ist; bei `system` nur `target`). Eine Dauerfreigabe für einen CirroDesk-Teil nennt den Release-Schlüssel
+  ist; bei `system` nur `target`). Bei MariaDB kommt vor dem ersten `install` von `cd-api` die
+  Root-Aufgabe `migrate` an den Knoten der Zeile mit `migrate: true` (die bereitgelegte `cd-api`
+  auf dem Migrationsknoten, mit deren `version` und `sha256`), `install` erst, wenn sie mit `ok`
+  endete. Ist kein Migrationsknoten verbunden, stehen die Zeilen von `cd-api` auf `needsmigration`
+  (`core.UpdateNeedsMigration`): kein Update per Klick. Eine Dauerfreigabe für einen CirroDesk-Teil nennt den Release-Schlüssel
   aus Fassung 1 (bei der Ersteinrichtung aus `session.SetupInfo`) oder aus den bestehenden
   Dauerfreigaben, für eine App den Schlüssel ihres Stores aus der geprüften Vertrauensliste; `key`
   der Zeile dient nur Anzeige und Abgleich (Regel „Selbst rechnen“). Controller prüfen Releases nur

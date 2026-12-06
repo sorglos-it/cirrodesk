@@ -265,9 +265,23 @@ type UpdateInfo struct {
 	// when Available needs rights the app was not granted (store.Granted of
 	// its catalog entry's needs with dbapi.App.Grants): such a row is never
 	// installed by click or without a user; the admin activates the new
-	// version with the new grants.
+	// version with the new grants. A cd-api row may also be
+	// UpdateNeedsMigration.
 	State string `json:"state,omitempty"`
+	// Migrate marks the row of the migration node (P7 (a), MariaDB only):
+	// the cd-api staged on the controller with the role db that plays the
+	// migrations in, and no install. An update of cd-api by click signs this
+	// row into a task cd.store/controller/migrate for its Node first, and the
+	// install only when that ended ok. The shell offers no button of its own
+	// for it.
+	Migrate bool `json:"migrate,omitzero"`
 }
+
+// UpdateNeedsMigration is the state of a cd-api row on MariaDB while no
+// controller with the role db is connected to play the migrations in: no
+// install by click, because a new API must not meet an old schema (P7 (a)).
+// Only the API sets it; no controller reports it.
+const UpdateNeedsMigration = "needsmigration"
 
 // TrustResult answers cd.users/trust, and cd.users/controller/trust with
 // the newest version the controller verified.

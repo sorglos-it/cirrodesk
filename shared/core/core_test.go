@@ -347,7 +347,8 @@ func TestLicenseOf(t *testing.T) {
 func TestResultsWithoutNull(t *testing.T) {
 	budget := enc.Budget{Size: 1 << 20, Items: map[string]int{"roles": trust.MaxRoles, "actions": 64, "rights": maxRights}}
 	for _, v := range []any{&Me{}, &DesktopApp{}, &UserInfo{}, &RoleRights{}, &LogEntry{}, &Pending{}, &SourceInfo{},
-		&CatalogResult{}, &InstalledApp{}, &UploadResult{}, &LicenseResult{}, &InstallKey{}, &UpdateInfo{}, &TrustResult{},
+		&CatalogResult{}, &InstalledApp{}, &UploadResult{}, &LicenseResult{}, &InstallKey{}, &UpdateInfo{},
+		&UpdateInfo{Target: trust.AutoAPI, Node: "db-1", Mode: store.ModeSemi, Migrate: true}, &TrustResult{},
 		&PairCodeResult{}, &TOTPBegin{}, &Notice{}, &Transfer{}, &UIProof{}, &PendingAPI{}, &NodeInfo{}} {
 		b, err := json.Marshal(v)
 		if err != nil {
@@ -1169,6 +1170,10 @@ func examples(t testing.TB) map[string]any {
 			{Target: trust.AutoSystem, Node: "ctl-1", Mode: store.ModeNotify, State: store.UpdateAvailable},
 			{Target: "org.sorglos.mail", Node: "ctl-1", Installed: "2.0.0", Available: "2.1.0", Mode: store.ModeAuto,
 				State: store.UpdateNeedsGrants},
+			{Target: trust.AutoAPI, Node: "api-1", Installed: "1.0.0", Available: "1.1.0", Mode: store.ModeSemi,
+				State: UpdateNeedsMigration},
+			{Target: trust.AutoAPI, Node: "db-1", Available: "1.1.0", SHA256: bytes.Repeat([]byte{0x07}, 32),
+				Mode: store.ModeSemi, State: store.UpdateDownloaded, Migrate: true},
 		},
 		"notice": Notice{Level: NoticeWarn, Text: "Die Lizenz für Terminal läuft in 3 Tagen ab.", App: "org.sorglos.terminal"},
 	}
@@ -1198,8 +1203,13 @@ func TestExamples(t *testing.T) {
 	// A version that would widen the grants is never installed, so no such row
 	// carries a checksum an update by click could be signed from.
 	for _, u := range examples["cd.store/updates"].([]UpdateInfo) {
-		if u.State == store.UpdateNeedsGrants && len(u.SHA256) != 0 {
+		if (u.State == store.UpdateNeedsGrants || u.State == UpdateNeedsMigration) && len(u.SHA256) != 0 {
 			t.Errorf("update row %s on %s: state %s with a checksum", u.Target, u.Node, u.State)
+		}
+		// Only cd-api has migrations, and only a row the shell can sign into
+		// a migrate task, or one that waits for the migration node, is cd-api's.
+		if (u.Migrate || u.State == UpdateNeedsMigration) && u.Target != trust.AutoAPI {
+			t.Errorf("update row %s on %s: migrate %v, state %s", u.Target, u.Node, u.Migrate, u.State)
 		}
 	}
 	// The rows are hints, but they name real nodes and real roles.
@@ -1416,6 +1426,9 @@ func TestEncodeResultOmitsZero(t *testing.T) {
 	installed := InstalledApp{ID: "org.sorglos.terminal", Store: "global", Node: "ctl-1", State: AppOK, License: LicenseNone}
 	kept := installed
 	kept.KeptData = 4096
+	row := UpdateInfo{Target: trust.AutoAPI, Node: "db-1", Mode: store.ModeSemi}
+	migrate := row
+	migrate.Migrate = true
 	cases := []struct {
 		zero, set any // the result with the fields 0 or false, and with them set
 		keys      []string
@@ -1426,6 +1439,7 @@ func TestEncodeResultOmitsZero(t *testing.T) {
 		{user, seen, []string{"lastLogin"}},
 		{source, fetched, []string{"checked"}},
 		{installed, kept, []string{"keptData"}},
+		{row, migrate, []string{"migrate"}},
 	}
 	for _, c := range cases {
 		for _, r := range []struct {
