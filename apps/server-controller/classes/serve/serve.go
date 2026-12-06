@@ -40,11 +40,9 @@
 // app channels of this controller from end to end (app.go: the handshake, the
 // wait for the first inner message, the licence and the service of the app),
 // install and stage (update.go), activate (activate.go), the cd.backup
-// actions (backup.go) and deactivate, uninstall and delete-data (remove.go) -
-// Server.acts and Server.streams are the list, and each half only where the
-// part that carries it out was wired. The one core action of this controller
-// that remains is license; until it is built a channel for it is refused
-// instead of half served.
+// actions (backup.go), deactivate, uninstall and delete-data (remove.go) and
+// license (license.go) - Server.acts and Server.streams are the list, and each
+// half only where the part that carries it out was wired.
 package serve
 
 import (
@@ -231,12 +229,10 @@ var trustKey = name{core.AppUsers, core.ServiceController, core.ActTrust}
 type Server struct {
 	d Deps
 	// acts is what this build carries out with its input held whole: trust
-	// (trust.go), install (update.go), the cd.backup actions (backup.go) and
-	// the three removals (remove.go). The one core action of service
-	// controller that remains is license, carried out by the task that builds
-	// it; activate and stage stand in streams instead, because their input is
-	// a file. Only a test puts something else in, to see a result this server
-	// would refuse.
+	// (trust.go), install (update.go), the cd.backup actions (backup.go), the
+	// three removals (remove.go) and license (license.go); activate and stage
+	// stand in streams instead, because their input is a file. Only a test
+	// puts something else in, to see a result this server would refuse.
 	acts map[name]action
 	// streams is what this build carries out with its input read as it flows:
 	// activate (activate.go). The two maps are one namespace — core looks in
@@ -305,7 +301,8 @@ const DefaultMaxApps = 128
 // New returns the server of these dependencies.
 func New(d Deps) *Server {
 	s := &Server{d: d}
-	s.acts = map[name]action{trustKey: s.trust, installKey: s.install, migrateKey: s.migrate}
+	s.acts = map[name]action{trustKey: s.trust, installKey: s.install, migrateKey: s.migrate,
+		licenseKey: s.license}
 	// ONLY WHAT THIS BUILD REALLY CARRIES OUT goes in. An activate channel on
 	// a server wired without an installer ends E_INTERNAL either way - with
 	// the key it ends there inside the action (activate.go), without it at the
@@ -456,9 +453,9 @@ func (s *Server) core(ctx context.Context, ch *link.Channel, list *trust.List,
 		// over before it costs this server a byte.
 		//
 		// The same state has two codes, and that is worth knowing while it
-		// lasts: with a trust list a license channel - and any action whose
-		// part this server was wired without - gets here and ends E_INTERNAL,
-		// without one it never gets past access.firstChain and ends
+		// lasts: with a trust list an action whose part this server was wired
+		// without gets here and ends E_INTERNAL, without one it never gets past
+		// access.firstChain and ends
 		// E_UNREACHABLE. An install channel does NOT reach this line any
 		// more: it stands in Server.acts since task 19, an activate channel
 		// in Server.streams since the task after it, and a STAGE channel

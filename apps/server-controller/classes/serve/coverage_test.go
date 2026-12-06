@@ -20,9 +20,7 @@ import (
 // controller are unique across apps (trust in cd.users, the rest in cd.store);
 // a second app with a controller action of the same name needs a key of app,
 // service and name, as serve.go's name has, or one exception would cover both.
-var notServedYet = map[string]string{
-	core.ActLicense: "cd-migrate, ctl-lizenz",
-}
+var notServedYet = map[string]string{}
 
 // TestEveryControllerActionOfTheContractIsServed holds every action of
 // service controller in core.All against a server wired with everything it

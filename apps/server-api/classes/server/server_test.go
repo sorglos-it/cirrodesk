@@ -401,6 +401,33 @@ func TestALicenceForAnAbsentControllerIsNoCrash(t *testing.T) {
 	}
 }
 
+// TestTheAnswerToALicenceIsRead: only an answer for the same app that parses
+// as a core.LicenseResult counts as delivered.
+func TestTheAnswerToALicenceIsRead(t *testing.T) {
+	const app = "org.sorglos.terminal"
+	for _, state := range []string{core.LicenseValid, core.LicenseExpired} {
+		if err := licenceAnswer(app, []byte(`{"app":"`+app+`","state":"`+state+`"}`), ""); err != nil {
+			t.Errorf("%s: %v", state, err)
+		}
+	}
+	for name, c := range map[string]struct {
+		out  string
+		code wire.Code
+	}{
+		"a refusal":         {`{"app":"` + app + `","state":"valid"}`, wire.CodeNotFound},
+		"no answer":         {"", ""},
+		"not a result":      {`{}`, ""},
+		"an unknown state":  {`{"app":"` + app + `","state":"paid"}`, ""},
+		"another app":       {`{"app":"org.sorglos.mail","state":"valid"}`, ""},
+		"no licence kept":   {`{"app":"` + app + `","state":"none"}`, ""},
+		"an unknown member": {`{"app":"` + app + `","state":"valid","x":1}`, ""},
+	} {
+		if err := licenceAnswer(app, []byte(c.out), c.code); err == nil {
+			t.Errorf("%s counted as delivered", name)
+		}
+	}
+}
+
 // TestBuildClosesTheSetupWithATrustList is the cross-check that Build really
 // runs EnsureCode and not merely builds something that could: with a trust
 // list there is no setup any more, so no code file is written.

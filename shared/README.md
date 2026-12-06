@@ -280,6 +280,7 @@ Vorher prüft das Budget in einem Durchgang, der nichts aufbaut:
 | Steuernachricht `hello` | `tunnel.ParseHello` | `tunnel.MaxHello` (4096) | `roles` 4 |
 | Steuernachricht `status` | `tunnel.ParseStatus` | `wire.MaxPayload` | `apps` 256 (`tunnel.MaxStatusApps`), `components` 3 (Map) |
 | Steuernachricht `notify` | `core.ParseNotice` | `core.MaxNotice` (1024) | keine |
+| Antwort von `cd.store/controller/license` (`core.LicenseResult`) | `core.ParseLicenseResult` | `core.MaxLicenseResult` (1024) | keine |
 | Steuernachricht `update` | `store.ParseUpdateReport` | 4096 | keine |
 | OPEN im Tunnel | `tunnel.ParseOpen` | `wire.MaxOpenPayload` (40 KiB) | keine |
 | Kopplungs- und Beitrittscode | `tunnel.ParsePairCode`, `tunnel.ParseJoinCode` | `tunnel.MaxPairCode` (1024, der ganze Code) | keine |
@@ -299,8 +300,8 @@ Vorher prüft das Budget in einem Durchgang, der nichts aufbaut:
 | `trust-anchor.json` | `config.LoadAnchor` | `config.MaxConfig` | keine |
 
 Antworten der API, für die Go keinen Parser hat (etwa `session.LoginResult` und die Ergebnisse in
-`core.json` außer dem UI-Beweis), liest das Webinterface nach den Regeln 1, 3 bis 8 und 12 bis 14;
-ein Ergebnis hat höchstens `wire.MaxCallResult` Byte.
+`core.json` außer dem UI-Beweis und `core.LicenseResult`), liest das Webinterface nach den Regeln 1,
+3 bis 8 und 12 bis 14; ein Ergebnis hat höchstens `wire.MaxCallResult` Byte.
 
 ## Vor dem WebSocket
 

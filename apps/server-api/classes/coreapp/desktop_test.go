@@ -179,6 +179,18 @@ func TestAppsHidesAnAppThatIsSwitchedOffFromAnAdmin(t *testing.T) {
 	}
 }
 
+// The core apps are an admin's windows: a user who is none does not see them.
+func TestAppsHoldsNoCoreAppForAUser(t *testing.T) {
+	fx := newFixture(t)
+	bob := nonAdminSession(t, fx)
+	body := bob.call(t, core.ActApps, "")
+	for _, id := range []string{core.AppStore, core.AppUsers, core.AppBackup} {
+		if _, ok := appEntry(t, body, id); ok {
+			t.Fatalf("%s is in the menu of a user who is no admin", id)
+		}
+	}
+}
+
 // grantRole gives any role a set of rights; harness.Grant does it for the role
 // admin, and the cases that measure a non-admin need another one.
 func grantRole(t *testing.T, h *harness, role string, right ...string) {
@@ -268,7 +280,7 @@ func TestAppsSaysUnlicensedForALicenceThatDoesNotHold(t *testing.T) {
 func TestAppsHoldsTheCoreAppsForAnAdmin(t *testing.T) {
 	fx := newFixture(t)
 	body := fx.call(t, core.ActApps, "")
-	for _, id := range []string{core.AppStore, core.AppUsers} {
+	for _, id := range []string{core.AppStore, core.AppUsers, core.AppBackup} {
 		e, ok := appEntry(t, body, id)
 		if !ok {
 			t.Fatalf("%s is missing", id)
