@@ -169,16 +169,15 @@ test("an app's own files are no document of the shell's origin", async ({ shell 
   const asked = {};
   for (const path of [
     "/assets/apps/terminal/index.html",
-    "/assets/apps/calculator/index.html",
     "/assets/apps/terminal/app.js",
-    "/assets/apps/calculator/app.css",
+    "/assets/apps/terminal/app.css",
   ]) {
     asked[path] = await shell.evaluate(async (p) => {
       const r = await fetch(p);
       return r.status;
     }, path);
   }
-  expect(Object.values(asked), JSON.stringify(asked)).toEqual([404, 404, 404, 404]);
+  expect(Object.values(asked), JSON.stringify(asked)).toEqual([404, 404, 404]);
 
   // The door the test harness hands them over through shares this origin, so
   // it would be the same hole one step further: it answers text/plain and says

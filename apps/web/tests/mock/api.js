@@ -42,7 +42,7 @@ import { buildWorld, RP_ID, RP_ORIGINS, TOTP_CODE, SETUP_CODE } from "./world.js
 // A TEST-ONLY DOOR FOR THE USER INTERFACES OF THE APPS CirroDesk SHIPS, and a
 // security rule is the reason it exists.
 //
-// The calculator and the terminal are apps a person activates: their interface
+// The terminal is an app a person activates: their interface
 // is the ui/ of an app package and arrives as a SIGNED ARCHIVE over
 // cd.desktop/ui. Their source is the web interface's own
 // (apps/web/assets/apps/<app>/), and it may NOT lie in the web root: an .html
@@ -66,7 +66,7 @@ import { buildWorld, RP_ID, RP_ORIGINS, TOTP_CODE, SETUP_CODE } from "./world.js
 //     harness instead of through Apache.
 const SHIPPED_DOOR = "/mock/ui/";
 const SHIPPED_UI = new Map();
-for (const app of ["calculator", "terminal"]) {
+for (const app of ["terminal"]) {
   for (const name of ["index.html", "app.css", "app.js"]) {
     SHIPPED_UI.set(`${app}/${name}`, fileURLToPath(new URL(`../../assets/apps/${app}/${name}`, import.meta.url)));
   }

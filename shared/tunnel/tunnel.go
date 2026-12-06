@@ -32,7 +32,7 @@ const (
 	PairPrefix     = "cd-pair:"
 	JoinPrefix     = "cd-join:"
 	SecretSize     = 16
-	PairLifetime   = 86400
+	PairLifetime   = 3600 // one hour, also for join codes: question 18 of docs/thomas-entscheidet.md
 	MaxPairCode    = 1024 // also for join codes
 	MaxURL         = 256  // longest PairCode.URL and JoinCode.URL: the bound of trust.ValidTunnelURL
 	MaxPairRequest = 4096 // also for join requests
