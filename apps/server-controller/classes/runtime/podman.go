@@ -359,8 +359,15 @@ func (p *Podman) Create(ctx context.Context, c Container) error {
 		return ErrHome
 	}
 	u := appUser{uid: c.UID, gid: c.GID, home: c.DataDir, run: runDir(c.Name)}
-	_, err = p.run(ctx, u, nil, args, nil, nil, nil)
-	return err
+	// Podman's stderr, which was thrown away here until 02.12.2026: where a
+	// create fails, it is the one thing that says why. It goes into the error,
+	// as Start's does. Nothing secret can be in it - a create is handed no
+	// environment, only the names, paths and numbers of createArgs.
+	var said bytes.Buffer
+	if _, err := p.run(ctx, u, nil, args, nil, nil, &said); err != nil {
+		return errors.Join(err, errors.New(trimSaid(said.String())))
+	}
+	return nil
 }
 
 // Start starts a container that was created, inside a cgroup that holds the
@@ -420,8 +427,18 @@ func (p *Podman) Start(ctx context.Context, name string, l Limits) error {
 // Podman repeats its four warning lines at every call (477 bytes measured on
 // svc-1 on 30.10.2026), and an error that carries all of it every time is read
 // by nobody.
+//
+// They stand at the head, and what went wrong comes after them, so a cut
+// after 512 bytes left the reason 35 bytes on svc-1. Here the reason comes
+// first and the warnings follow as their bare sentences (ownLines) - still in
+// the error, because where a start went past its cgroup they are what names
+// the fault.
 func trimSaid(s string) string {
-	s = strings.TrimSpace(s)
+	var own, rest strings.Builder
+	o := &ownLines{said: &own, rest: &rest}
+	_, _ = o.Write([]byte(s))
+	_ = o.end()
+	s = strings.TrimSpace(strings.TrimSpace(rest.String()) + "\n" + own.String())
 	if s == "" {
 		return "podman said nothing on stderr"
 	}

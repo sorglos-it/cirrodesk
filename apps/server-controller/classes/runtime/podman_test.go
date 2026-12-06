@@ -1409,3 +1409,37 @@ func TestExecKeepsWhatPodmanSaysAboutItselfOffTheStderrOfTheCommand(t *testing.T
 		t.Fatalf("Said = %q, want %q", said.String(), podmanSentences)
 	}
 }
+
+// What went wrong stands in front of podman's warnings about itself, and the
+// warnings stay in the error as their bare sentences: where a start went past
+// its cgroup, they are what names the fault. Behind 498 bytes of warnings the
+// old cut at 512 left the reason 14 bytes.
+func TestTrimSaidPutsTheReasonBeforePodmansWarnings(t *testing.T) {
+	const reason = `Error: the container name "cd-notes-0123abcd" is already in use` + "\n"
+	want := "podman said: " + reason + strings.TrimSuffix(podmanSentences, "\n")
+	if got := trimSaid(podmanSays + reason); got != want {
+		t.Fatalf("trimSaid = %q, want %q", got, want)
+	}
+}
+
+// A create that podman refused says why. Podman's stderr was thrown away here
+// until 02.12.2026, and the error said "exit status 7" and nothing else.
+func TestACreatePodmanRefusedSaysWhy(t *testing.T) {
+	f := fakePodman(t)
+	app := anApp(t)
+	f.warns(t, podmanSays)
+	f.failsOn(t, "create")
+	err := NewPodman(f.bin).Create(context.Background(), Container{
+		Name: "cd-terminal-1a2b3c4d", Image: "cd/terminal:1.0.0",
+		UID: app.uid, GID: app.gid, DataDir: "/var/lib/cd/apps/org.sorglos.terminal",
+		Hold: "/usr/lib/cd/cd-controller",
+	})
+	if err == nil {
+		t.Fatal("podman ended with 7, and Create answered nil")
+	}
+	// The fake's own line is the reason here, and podman's warnings follow it.
+	want := "podman said: podman said something\n" + strings.TrimSuffix(podmanSentences, "\n")
+	if !strings.Contains(err.Error(), want) {
+		t.Fatalf("err = %q, want it to carry %q", err.Error(), want)
+	}
+}
