@@ -426,10 +426,11 @@ Einmal-Code eintippen, `Weiter`.
 - Name und Passwort eintragen, `Einrichten`. Das Passwort braucht **mindestens 12 Zeichen** und
   darf nicht der Name sein: Jeder, der sich anmelden kann, kann es offline raten (U19,
   `docs/superpowers/specs/2026-12-06-u19-pruefwerte.md`). **Admin-Konten bekommen deshalb einen
-  Passkey oder TOTP**, sobald es geht. TOTP lässt sich in der Oberfläche heute noch nicht
-  einschalten (Stand 06.12.2026), der Passkey schon (`Benutzer & Rechte`).
+  Passkey oder TOTP**, sobald es geht. TOTP schaltet jeder Benutzer selbst ein, im Startmenü unter
+  `Zweiter Faktor (TOTP)`; den Passkey richtet `Benutzer & Rechte` ein.
 - **Geht:** der **Schreibtisch**. Startleiste mit `Start`, Uhr, die Kacheln **App-Store** und
-  **Benutzer & Rechte**, Hinweis „Umstellen auf Passkeys empfohlen". Die Sitzung liegt in
+  **Benutzer & Rechte**, Hinweis „Umstellen auf Passkeys empfohlen" und darunter „Anmeldung in
+  zwei Schritten (TOTP) empfohlen", solange das Konto kein TOTP hat. Die Sitzung liegt in
   **einem** Keks: `cd_session`, `httpOnly` und `secure` (Punkt 59).
 - **Geht nicht, `/api/v1/setup` gibt 404:** der Einmal-Code ist verbraucht, die Einrichtung
   ist schon gelaufen. Wer dann einen Code eintippt, bekommt: „Diese Anlage ist noch nicht
