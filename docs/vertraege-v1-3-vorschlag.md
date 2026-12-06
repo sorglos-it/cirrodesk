@@ -1101,7 +1101,10 @@ nichts; bei zehn ist es zehn Stellen, an denen eine Längenprüfung fehlen kann.
 ## Nachtrag 06.12.2026: A8a – `core.NodeInfo` bekommt `kind` und `since` (umgesetzt, Zweig `web-fehlteil`)
 
 **Freigegeben vom Koordinator am 06.12.2026, an Ort und Stelle in Fassung 1** (`shared/README.md`,
-„Vertragsfassungen“: Fassung 1 ist noch nicht veröffentlicht).
+„Vertragsfassungen“: Fassung 1 ist noch nicht veröffentlicht). Fassung 1 von cd läuft nirgends:
+0.2.x spricht noch die ngc-Namen, und jede Anlage wird mit dem ersten cd-Release neu aufgesetzt
+(Protokoll vom 15. und 19.11.2026). Deshalb kein neues Feld unter neuer Nummer und keine neue
+Aktion.
 
 **Die Änderung:** `cd.users/nodes` nennt jetzt jeden Teil der Anlage, nicht nur die Controller.
 `core.NodeInfo` bekommt zwei Felder:
