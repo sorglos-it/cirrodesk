@@ -174,7 +174,9 @@ Der Vermittler und die Firewall zwischen Oberfläche und Servern. Führt nie App
 - Protokoll: Anmeldungen, Rechte, Aufgaben mit Unterschrift, Kanäle, Stores, Lizenzen, Updates;
   jede Zeile mit einer ID aus 16 Zufallsbytes als Hex (`core.LogEntry`, `core.ValidLogID`).
 - Werkzeug `cd-store` in `apps/cli/`: Aufgabe in `apps/cli/CLAUDE.md`.
-- Konfiguration nur über `config.LoadAPI`. Schlüssel und Passwörter darin sind `config.Secret` bzw.
+- Konfiguration nur über `config.LoadAPI`; einzige Ausnahme ist `cd-api migrate -node <id>`, das
+  keine Datei liest, sondern den Zugang `migrate` aus `controller.json` über die Standardeingabe
+  bekommt (`config.ParseMigrate`, P7 (a)). Schlüssel und Passwörter darin sind `config.Secret` bzw.
   `config.SecretText`; den Wert geben nur `Bytes()` bzw. `Text()`. Ins Log nur über die
   `LogValue`-Methoden, nie Schlüssel oder Passwörter. MariaDB nur über `config.DB.TLSConfig`, mit
   dem Host des jeweiligen Knotens aus `db.nodes` als Servername.

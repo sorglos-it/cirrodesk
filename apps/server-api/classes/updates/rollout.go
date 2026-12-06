@@ -16,6 +16,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"slices"
 	"sort"
@@ -23,6 +24,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/sorglos-it/cirrodesk/shared/config"
 	"github.com/sorglos-it/cirrodesk/shared/core"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
 	"github.com/sorglos-it/cirrodesk/shared/sign"
@@ -84,6 +86,16 @@ var ErrAborted = errors.New("updates: the round stopped at a node")
 // nodes.
 var ErrLostLease = errors.New("updates: the lease on the rollout lock ran out mid-round")
 
+// ErrNoMigrationNode and ErrMigration stop a round of a MariaDB installation
+// BEFORE any API is touched (P7 (a)): a new API must not start on a schema
+// its migrations never reached. Both travel joined with ErrAborted and say in
+// their text what the journal of this API has to say about it (server.go,
+// rollout, logs the error of a round).
+var (
+	ErrNoMigrationNode = errors.New("updates: no controller with the role db is connected, so no migration ran and no API was touched")
+	ErrMigration       = errors.New("updates: the migrations did not run through, so no API was touched")
+)
+
 // Rollout drives one round. Exactly one API drives it; the others answer
 // ErrNotDriving and do nothing.
 //
@@ -118,19 +130,19 @@ func (u *Updates) Rollout(ctx context.Context) error {
 		return err
 	}
 	// The migrations belong to the API version and run before the new API
-	// starts. One controller with the role db gets the cd-api file of its
-	// architecture LAID READY for that, and nothing more: this contract has
-	// no action that plays migrations in (core.All lists stage and install
-	// and no third one), and "install cd-api" on a node whose server is not
-	// an API would copy the program into its bin directory and restart a
-	// service that does not belong there. Playing the file in is the
-	// controller's step and is not built on its branch either; the file lying
-	// ready is what this side can do and all of it.
+	// starts. On MariaDB one controller with the role db gets the cd-api file
+	// of its architecture laid ready and plays it in (core.ActMigrate), right
+	// before the first install of cd-api in this round: stageAndInstall
+	// decides that, and migrated carries that it happened.
 	//
-	// A database server that is ALSO an API server needs nothing extra: its
-	// own step below lays the same file ready before it installs it, and
-	// sending it twice would only cost the bytes.
-	if node, found := u.MigrationNode(); found && !slices.Contains(u.nodesFor(trust.AutoAPI), node) {
+	// On SQLite nothing of that changes (decided with P7 (a), 06.12.2026): a
+	// small system has the database in a file of its one server, and
+	// sqlite.Open plays the migrations in when the new API opens it. The
+	// file is laid ready on the db server as before and nothing more, so a
+	// small system never stops updating itself over this step.
+	migrated := false
+	mariaDB := u.S.Cfg.DB.Driver == config.DriverMariaDB
+	if node, found := u.MigrationNode(); !mariaDB && found && !slices.Contains(u.nodesFor(trust.AutoAPI), node) {
 		if err := u.renewLease(ctx); err != nil {
 			return err
 		}
@@ -146,13 +158,63 @@ func (u *Updates) Rollout(ctx context.Context) error {
 			if err := u.renewLease(ctx); err != nil {
 				return err
 			}
-			if err := u.stageAndInstall(ctx, n, part, release, env, v.List); err != nil {
+			if err := u.stageAndInstall(ctx, n, part, release, env, v.List, &migrated); err != nil {
 				return err
 			}
 			// One node at a time, so one of each kind keeps running.
 		}
 	}
 	return nil
+}
+
+// migrate plays the migrations of this release in on the migration node.
+// stageAndInstall calls it right before the first install of cd-api of a
+// round on MariaDB, after it has decided that install with the same answers
+// for mode, window and approval -- one decision, so no install of cd-api can
+// come without it. Nothing of an API is touched before it has answered: no db
+// server connected, or a migration that did not run through, stops the round
+// right here.
+//
+// The node gets the file laid ready first, also when it is an API server
+// itself: the install of cd-api on ANOTHER node comes first, and the schema
+// has to be there for it. Its own step sends the same file again, which costs
+// the bytes and nothing else.
+func (u *Updates) migrate(ctx context.Context, rel *store.Release, env sign.Envelope) error {
+	node, found := u.MigrationNode()
+	if !found {
+		_ = u.note(ctx, trust.AutoAPI, trust.AutoAPI+" "+rel.Version+" no db node")
+		return errors.Join(ErrAborted, ErrNoMigrationNode)
+	}
+	if err := u.renewLease(ctx); err != nil {
+		return err
+	}
+	if err := u.stage(ctx, node, trust.AutoAPI, rel, env); err != nil {
+		return err
+	}
+	f, ok := u.fileFor(node, trust.AutoAPI, rel)
+	if !ok {
+		// The release carries no cd-api for the architecture of the db
+		// server, so nothing there can play the migrations in.
+		return u.migrationFailed(ctx, rel.Version, node, "no file for its architecture")
+	}
+	p := &core.InstallParams{Target: trust.AutoAPI, Version: rel.Version, SHA256: f.SHA256}
+	if err := p.Validate(); err != nil {
+		return err
+	}
+	params, err := json.Marshal(p)
+	if err != nil {
+		return err
+	}
+	if _, code := u.Send.Call(ctx, node, core.ActMigrate, params, nil, nil, nil, nil); code != "" {
+		return u.migrationFailed(ctx, rel.Version, node, string(code))
+	}
+	return nil
+}
+
+// migrationFailed writes the stop down and names it for the journal.
+func (u *Updates) migrationFailed(ctx context.Context, version, node, cause string) error {
+	_ = u.note(ctx, trust.AutoAPI, trust.AutoAPI+" "+version+" "+node+" migrate "+cause)
+	return errors.Join(ErrAborted, fmt.Errorf("%w: %s %s on %s: %s", ErrMigration, trust.AutoAPI, version, node, cause))
 }
 
 // renewLease puts the end of the lease on dbapi.LockUpdate one lockLease into
@@ -240,7 +302,7 @@ func (u *Updates) online() []string {
 //     controller would refuse an install without a user anyway
 //     (core.Unattended), so asking would only produce a refusal in its log.
 func (u *Updates) stageAndInstall(ctx context.Context, node, part string, rel *store.Release,
-	env sign.Envelope, l *trust.List) error {
+	env sign.Envelope, l *trust.List, migrated *bool) error {
 	if _, ok := u.fileFor(node, part, rel); !ok {
 		return nil
 	}
@@ -272,6 +334,20 @@ func (u *Updates) stageAndInstall(ctx context.Context, node, part string, rel *s
 	f, ok := u.fileFor(node, part, rel)
 	if !ok {
 		return nil
+	}
+	// The install below is decided; on MariaDB the schema comes first, once
+	// a round (P7 (a)). Deciding it here and not ahead of the round is the
+	// point: mode, window and approval are read once for both.
+	if part == trust.AutoAPI && u.S.Cfg.DB.Driver == config.DriverMariaDB && !*migrated {
+		if err := u.migrate(ctx, rel, env); err != nil {
+			return err
+		}
+		*migrated = true
+		// A migration may take up to 20 minutes (update.MigrateWait in the
+		// controller); the install that follows gets a whole lease again.
+		if err := u.renewLease(ctx); err != nil {
+			return err
+		}
 	}
 	p := &core.InstallParams{Target: part, Version: rel.Version, SHA256: f.SHA256}
 	if err := p.Validate(); err != nil {

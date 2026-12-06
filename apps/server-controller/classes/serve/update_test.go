@@ -47,6 +47,13 @@ func (u *fakeUpdater) Install(_ context.Context, list *trust.List,
 	return []byte("{}"), u.err
 }
 
+func (u *fakeUpdater) Migrate(_ context.Context, list *trust.List,
+	_ access.Decision) ([]byte, error) {
+	u.called = "migrate"
+	u.list = list
+	return []byte("{}"), u.err
+}
+
 func (u *fakeUpdater) System(_ context.Context, list *trust.List,
 	_ access.Decision) ([]byte, error) {
 	u.called = "system"
@@ -371,4 +378,29 @@ func (noServices) Restart(context.Context, string) error {
 }
 func (noServices) Running(context.Context, string) (bool, error) {
 	return false, errors.New("no service was to be asked")
+}
+
+// cd.store/controller/migrate reaches Updater.Migrate with the list of its
+// channel, answers the empty object, and a refusal of the updater ends the
+// channel with the code install would give for it.
+func TestMigrateReachesTheUpdater(t *testing.T) {
+	if _, ok := New(Deps{Updater: &fakeUpdater{}}).acts[migrateKey]; !ok {
+		t.Fatal("the server serves no migrate")
+	}
+	list := &trust.List{}
+	u := &fakeUpdater{}
+	v, cl := New(Deps{Updater: u}).migrate(context.Background(), list, access.Decision{}, nil)
+	if cl != nil || u.called != "migrate" || u.list != list {
+		t.Fatalf("closed %v, ran %q, list handed on: %v", cl, u.called, u.list == list)
+	}
+	if b, err := core.EncodeResult(v); err != nil || string(b) != "{}" {
+		t.Fatalf("result %q, %v", b, err)
+	}
+	u = &fakeUpdater{err: update.ErrForbidden}
+	if _, cl := New(Deps{Updater: u}).migrate(context.Background(), list, access.Decision{}, nil); cl == nil || cl.Code != wire.CodeForbidden {
+		t.Fatalf("a refusal ended %v", cl)
+	}
+	if _, cl := New(Deps{}).migrate(context.Background(), list, access.Decision{}, nil); cl == nil || cl.Code != wire.CodeInternal {
+		t.Fatalf("without an updater: %v", cl)
+	}
 }

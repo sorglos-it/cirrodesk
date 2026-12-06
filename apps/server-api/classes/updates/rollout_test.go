@@ -8,9 +8,12 @@ import (
 	"errors"
 	"os"
 	"slices"
+	"strings"
+	"sync/atomic"
 	"testing"
 	"time"
 
+	"github.com/sorglos-it/cirrodesk/shared/config"
 	"github.com/sorglos-it/cirrodesk/shared/core"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
 	"github.com/sorglos-it/cirrodesk/shared/store"
@@ -90,7 +93,7 @@ func steps(fx fixture, t *testing.T) []string {
 		switch s.action {
 		case core.ActStage:
 			target = stageParams(t, s).Target
-		case core.ActInstall:
+		case core.ActInstall, core.ActMigrate:
 			target = installParams(t, s).Target
 		default:
 			t.Fatalf("an action nothing in this package sends: %q", s.action)
@@ -163,8 +166,9 @@ func TestRolloutOrder(t *testing.T) {
 		t.Fatalf("order:\n got %v\nwant %v", got, want)
 	}
 	// The db server is not an API and must never be handed an install of
-	// cd-api: the contract has no action that plays migrations in, and that
-	// install would restart a service this machine does not run.
+	// cd-api: migrations go through core.ActMigrate (on MariaDB, see
+	// TestMariaDBMigratesBeforeTheAPIs), and that install would restart a
+	// service this machine does not run.
 	if slices.Contains(got, "install "+trust.AutoAPI+" "+dbNode) {
 		t.Fatalf("the database server was told to install the API")
 	}
@@ -953,4 +957,160 @@ func TestRolloutRenewsTheLeasePerStep(t *testing.T) {
 			steps, clock-testNow, lockLease)
 	}
 	t.Logf("%d steps over %d seconds, lease %d", steps, clock-testNow, lockLease)
+}
+
+// updateNotes are the details of the update entries in the audit log.
+func updateNotes(fx fixture, t *testing.T) []string {
+	t.Helper()
+	entries, err := fx.U.Log.Query(ctx, core.LogQuery{Limit: 50})
+	if err != nil {
+		t.Fatalf("log: %v", err)
+	}
+	var out []string
+	for _, e := range entries {
+		if e.Kind == core.LogUpdate {
+			out = append(out, e.Detail)
+		}
+	}
+	return out
+}
+
+// On MariaDB the db server plays the migrations in BEFORE any API gets the new
+// cd-api installed (P7 (a)). The file is laid ready on the first API before
+// that -- laying ready changes no running program -- and then, right before
+// its install: stage on the db server, migrate there, install.
+func TestMariaDBMigratesBeforeTheAPIs(t *testing.T) {
+	fx := readyToRoll(t)
+	fx.S.Cfg.DB.Driver = config.DriverMariaDB
+	if err := fx.U.Rollout(ctx); err != nil {
+		t.Fatalf("Rollout: %v", err)
+	}
+	got := steps(fx, t)
+	want := []string{
+		"stage " + trust.AutoAPI + " " + ctlNode,
+		"stage " + trust.AutoAPI + " " + dbNode,
+		"migrate " + trust.AutoAPI + " " + dbNode,
+		"install " + trust.AutoAPI + " " + ctlNode,
+	}
+	if len(got) < len(want) || !slices.Equal(got[:len(want)], want) {
+		t.Fatalf("order:\n got %v\nwant it to begin with %v", got, want)
+	}
+	m := fx.Send.only(core.ActMigrate)
+	p := installParams(t, m[0])
+	// The checksum is that of the very file staged on the db server.
+	staged := sha256.Sum256(fx.Send.only(core.ActStage)[1].file)
+	if p.Version != "1.1.0" || !bytes.Equal(p.SHA256, staged[:]) || m[0].hadUser {
+		t.Fatalf("migrate params %+v, with a user: %v", p, m[0].hadUser)
+	}
+}
+
+// Auflage 4: a migration that fails stops the round before any API is
+// touched, and the journal says where and why.
+func TestAFailedMigrationTouchesNoAPI(t *testing.T) {
+	fx := readyToRoll(t)
+	fx.S.Cfg.DB.Driver = config.DriverMariaDB
+	fx.Send.answer(core.ActMigrate, wire.CodeInternal)
+	err := fx.U.Rollout(ctx)
+	if !errors.Is(err, ErrAborted) || !errors.Is(err, ErrMigration) {
+		t.Fatalf("Rollout: %v, want ErrAborted and ErrMigration", err)
+	}
+	want := []string{
+		"stage " + trust.AutoAPI + " " + ctlNode,
+		"stage " + trust.AutoAPI + " " + dbNode,
+		"migrate " + trust.AutoAPI + " " + dbNode,
+	}
+	if got := steps(fx, t); !slices.Equal(got, want) {
+		t.Fatalf("the round went on past the failed migration:\n got %v\nwant %v", got, want)
+	}
+	notes := updateNotes(fx, t)
+	if len(notes) != 1 || !strings.Contains(notes[0], dbNode) || !strings.Contains(notes[0], "migrate") {
+		t.Fatalf("journal: %q", notes)
+	}
+}
+
+// Auflage 4: on MariaDB without a connected db server no API is installed; the
+// file lies ready on the first one and the round stops before its install.
+func TestMariaDBWithoutADBNodeTouchesNoAPI(t *testing.T) {
+	fx := readyToRoll(t)
+	fx.S.Cfg.DB.Driver = config.DriverMariaDB
+	fx.Fleet.drop(dbNode)
+	err := fx.U.Rollout(ctx)
+	if !errors.Is(err, ErrAborted) || !errors.Is(err, ErrNoMigrationNode) {
+		t.Fatalf("Rollout: %v, want ErrAborted and ErrNoMigrationNode", err)
+	}
+	want := []string{"stage " + trust.AutoAPI + " " + ctlNode}
+	if got := steps(fx, t); !slices.Equal(got, want) {
+		t.Fatalf("sent without a db node: %v, want %v", got, want)
+	}
+	if notes := updateNotes(fx, t); len(notes) != 1 || !strings.Contains(notes[0], "no db node") {
+		t.Fatalf("journal: %q", notes)
+	}
+}
+
+// Auflage 1: a small system on SQLite updates as before, with no migrate and
+// without a db server.
+func TestSQLiteRollsOutWithoutMigrate(t *testing.T) {
+	fx := readyToRoll(t)
+	fx.S.Cfg.DB.Driver = config.DriverSQLite
+	fx.Fleet.drop(dbNode)
+	if err := fx.U.Rollout(ctx); err != nil {
+		t.Fatalf("Rollout: %v", err)
+	}
+	if n := len(fx.Send.only(core.ActMigrate)); n != 0 {
+		t.Fatalf("%d migrates on SQLite", n)
+	}
+	if countFor(fx, t, core.ActInstall, trust.AutoAPI) != 1 {
+		t.Fatalf("cd-api was not installed: %v", steps(fx, t))
+	}
+}
+
+// Nothing of cd-api is due (the API waits for a click): no migrate either.
+func TestNoMigrateWithoutAnAPIInstall(t *testing.T) {
+	fx := readyToRoll(t)
+	fx.S.Cfg.DB.Driver = config.DriverMariaDB
+	if err := fx.U.SetSetting(ctx, core.UpdateSetting{Target: trust.AutoAPI, Mode: store.ModeSemi}); err != nil {
+		t.Fatalf("SetSetting: %v", err)
+	}
+	if err := fx.U.Rollout(ctx); err != nil {
+		t.Fatalf("Rollout: %v", err)
+	}
+	if n := len(fx.Send.only(core.ActMigrate)); n != 0 {
+		t.Fatalf("%d migrates without an API install: %v", n, steps(fx, t))
+	}
+}
+
+// The window opens while the round runs: at its start (14:13:20) cd-api is
+// outside "14:14-15:00", by the install of the first API it is inside. The
+// decision to install and the decision to migrate are one decision, so the
+// install that comes is still preceded by the migration. With the two asked
+// apart -- once at the start of the round, once per node -- cd-api went in on
+// a schema nobody had migrated (finding of the review of #280).
+func TestAWindowThatOpensMidRoundStillMigratesFirst(t *testing.T) {
+	fx := readyToRoll(t)
+	fx.S.Cfg.DB.Driver = config.DriverMariaDB
+	if err := fx.U.SetSetting(ctx, core.UpdateSetting{Target: trust.AutoAPI,
+		Mode: store.ModeAuto, Window: "14:14-15:00"}); err != nil {
+		t.Fatalf("SetSetting: %v", err)
+	}
+	var clock atomic.Int64
+	clock.Store(testNow)
+	fx.S.Now = clock.Load
+	report := reportsLikeAController(&fx, func(string, string) string { return "" })
+	fx.Send.onSend = func(s sent) {
+		report(s)
+		// The first file laid ready takes its minute.
+		clock.CompareAndSwap(testNow, testNow+60)
+	}
+	if err := fx.U.Rollout(ctx); err != nil {
+		t.Fatalf("Rollout: %v", err)
+	}
+	got := steps(fx, t)
+	install := slices.Index(got, "install "+trust.AutoAPI+" "+ctlNode)
+	migrate := slices.Index(got, "migrate "+trust.AutoAPI+" "+dbNode)
+	if install < 0 {
+		t.Fatalf("the window never opened for the install: %v", got)
+	}
+	if migrate < 0 || migrate > install {
+		t.Fatalf("cd-api installed without the migration before it: %v", got)
+	}
 }
