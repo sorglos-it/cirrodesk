@@ -1,0 +1,549 @@
+package install
+
+import (
+	"bytes"
+	"context"
+	"encoding/json"
+	"errors"
+	"log/slog"
+	"slices"
+	"strings"
+	"testing"
+
+	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/access"
+	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/runtime"
+	"github.com/sorglos-it/cirrodesk/shared/core"
+	"github.com/sorglos-it/cirrodesk/shared/dbapi"
+	"github.com/sorglos-it/cirrodesk/shared/sign"
+	"github.com/sorglos-it/cirrodesk/shared/task"
+)
+
+// The stand-ins of activate_test.go meet the two interfaces as they grew for
+// the removals. No activation calls these.
+func (a *apps) DeleteApp(_ context.Context, id string) error {
+	if _, ok := a.rows[id]; !ok {
+		return dbapi.ErrNotFound
+	}
+	delete(a.rows, id)
+	return nil
+}
+func (s *sys) DataSize(_ string) (int64, error) { return 0, s.did("DataSize") }
+func (s *sys) EndCgroup(_ string) error         { return s.did("EndCgroup") }
+
+// box is this machine and this controller's store in one, for the removals:
+// one trail of every call in the order it came, because what these cases hold
+// is the order. It is runtime.Engine, System and Apps at once; their method
+// names do not meet.
+type box struct {
+	trail    []string
+	rows     map[string]dbapi.App
+	licences map[string]sign.Envelope
+	// fail names the call that fails with errBox.
+	fail string
+	// running and runErr are what Running answers.
+	running bool
+	runErr  error
+	size    int64
+	// activeAtHangup is what the row said when the channels were ended.
+	activeAtHangup []bool
+	hung           []string
+}
+
+var errBox = errors.New("the box says no")
+
+func newBox() *box {
+	return &box{rows: map[string]dbapi.App{}, licences: map[string]sign.Envelope{}}
+}
+
+func (b *box) did(call string) error {
+	b.trail = append(b.trail, call)
+	if b.fail == call {
+		return errBox
+	}
+	return nil
+}
+
+// Engine.
+func (b *box) LoadImage(context.Context, string, string) (string, error) {
+	return "", b.did("LoadImage")
+}
+func (b *box) RemoveImage(context.Context, string, string) error   { return b.did("RemoveImage") }
+func (b *box) Create(context.Context, runtime.Container) error     { return b.did("Create") }
+func (b *box) Start(context.Context, string, runtime.Limits) error { return b.did("Start") }
+func (b *box) Stop(context.Context, string) error                  { return b.did("Stop") }
+func (b *box) Remove(context.Context, string) error                { return b.did("Remove") }
+func (b *box) Exec(context.Context, runtime.Exec) (int, error)     { return 0, b.did("Exec") }
+func (b *box) EndSurplus(context.Context, string) (int, error)     { return 0, b.did("EndSurplus") }
+func (b *box) Running(context.Context, string) (bool, error) {
+	if err := b.did("Running"); err != nil {
+		return false, err
+	}
+	return b.running, b.runErr
+}
+
+// System.
+func (b *box) EnsureUser(context.Context, string) (runtime.User, error) {
+	return runtime.User{}, b.did("EnsureUser")
+}
+func (b *box) DropUser(context.Context, string) error { return b.did("DropUser") }
+func (b *box) EnsureData(context.Context, string, runtime.User) (string, error) {
+	return "", b.did("EnsureData")
+}
+func (b *box) DropData(context.Context, string) error { return b.did("DropData") }
+func (b *box) EnsureRun(context.Context, runtime.User) (string, error) {
+	return "", b.did("EnsureRun")
+}
+func (b *box) DropRun(string) error { return b.did("DropRun") }
+func (b *box) DataSize(string) (int64, error) {
+	if err := b.did("DataSize"); err != nil {
+		return 0, err
+	}
+	return b.size, nil
+}
+func (b *box) EndCgroup(string) error { return b.did("EndCgroup") }
+
+// Apps.
+func (b *box) App(_ context.Context, id string) (dbapi.App, error) {
+	if err := b.did("App"); err != nil {
+		return dbapi.App{}, err
+	}
+	row, ok := b.rows[id]
+	if !ok {
+		return dbapi.App{}, dbapi.ErrNotFound
+	}
+	return row, nil
+}
+func (b *box) PutApp(_ context.Context, row dbapi.App) error {
+	if err := b.did("PutApp"); err != nil {
+		return err
+	}
+	b.rows[row.ID] = row
+	return nil
+}
+func (b *box) DeleteApp(_ context.Context, id string) error {
+	if err := b.did("DeleteApp"); err != nil {
+		return err
+	}
+	if _, ok := b.rows[id]; !ok {
+		return dbapi.ErrNotFound
+	}
+	delete(b.rows, id)
+	return nil
+}
+func (b *box) License(_ context.Context, app string) (sign.Envelope, int64, error) {
+	env, ok := b.licences[app]
+	if !ok {
+		return sign.Envelope{}, 0, dbapi.ErrNotFound
+	}
+	return env, 1, nil
+}
+func (b *box) PutLicense(_ context.Context, app string, env sign.Envelope, _ int64) error {
+	b.licences[app] = env
+	return nil
+}
+
+func (b *box) hangup(app string) {
+	b.trail = append(b.trail, "Hangup")
+	b.hung = append(b.hung, app)
+	b.activeAtHangup = append(b.activeAtHangup, b.rows[app].Active)
+}
+
+// installed is the row of an app that runs: a version, a manifest, grants and
+// a checksum, all of which an uninstall that keeps the data has to clear.
+func installed() dbapi.App {
+	return dbapi.App{ID: testApp, Version: testVer, Store: testStore, Node: "ctl-1",
+		Active: true, Manifest: []byte(`{"id":"org.sorglos.notes"}`), SHA256: bytes.Repeat([]byte{1}, 32),
+		Grants: []string{"network"}, KeptData: 7, Updated: 1}
+}
+
+func (b *box) deps() Deps {
+	return Deps{State: b, Engine: b, Sys: b, Now: func() int64 { return testNow }, Hangup: b.hangup}
+}
+
+// removalOf is a checked channel of act: the signed task carries params, and
+// the OPEN carries another app, so every case also measures which of the two
+// is read.
+func removalOf(t *testing.T, act string, params any) access.Decision {
+	t.Helper()
+	raw, err := json.Marshal(params)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, _ := core.Lookup(core.AppStore, core.ServiceController, act)
+	d := access.Decision{Action: a, Core: true,
+		Task: &task.Task{Installation: testInstall, Node: "ctl-1", App: core.AppStore,
+			Service: core.ServiceController, Action: act, Params: raw}}
+	d.Opened.Open.Params = json.RawMessage(`{"app":"org.example.other"}`)
+	return d
+}
+
+func removeWith(t *testing.T, d Deps, act string, keep bool) ([]byte, error) {
+	t.Helper()
+	m := New(d)
+	switch act {
+	case core.ActDeactivate:
+		return m.Deactivate(t.Context(), removalOf(t, act, core.AppParams{App: testApp}))
+	case core.ActUninstall:
+		return m.Uninstall(t.Context(), removalOf(t, act, core.UninstallParams{App: testApp, KeepData: keep}))
+	default:
+		return m.DeleteData(t.Context(), removalOf(t, act, core.AppParams{App: testApp}))
+	}
+}
+
+func run(t *testing.T, b *box, act string, keep bool) error {
+	t.Helper()
+	res, err := removeWith(t, b.deps(), act, keep)
+	if err == nil && string(res) != "{}" {
+		t.Fatalf("result %q, want {}", res)
+	}
+	return err
+}
+
+// after is the trail without the reads of the row.
+func (b *box) after() []string {
+	return slices.DeleteFunc(slices.Clone(b.trail), func(s string) bool { return s == "App" })
+}
+
+func wantTrail(t *testing.T, b *box, want ...string) {
+	t.Helper()
+	if got := b.after(); !slices.Equal(got, want) {
+		t.Fatalf("calls %v, want %v", got, want)
+	}
+}
+
+func TestDeactivateStopsButKeepsEverything(t *testing.T) {
+	b := newBox()
+	b.rows[testApp], b.running = installed(), true
+	b.licences[testApp] = sign.Envelope{}
+	if err := run(t, b, core.ActDeactivate, false); err != nil {
+		t.Fatal(err)
+	}
+	// The row first, then the channels, then the container and its cgroup -
+	// and nothing of the data, the user, the image or the container record.
+	wantTrail(t, b, "PutApp", "Hangup", "Running", "Stop", "EndCgroup")
+	want := installed()
+	if got := b.rows[testApp]; got.Active || got.Version != want.Version || got.KeptData != 7 ||
+		!slices.Equal(got.Grants, want.Grants) || string(got.Manifest) != string(want.Manifest) ||
+		got.Updated != testNow {
+		t.Fatalf("row %+v", got)
+	}
+	if !slices.Equal(b.hung, []string{testApp}) || b.activeAtHangup[0] {
+		t.Fatalf("the channels were ended for %v while the row said active=%v", b.hung, b.activeAtHangup)
+	}
+	if _, ok := b.licences[testApp]; !ok {
+		t.Fatal("the licence is gone")
+	}
+}
+
+func TestDeactivateTwiceStopsAgainAndSaysOk(t *testing.T) {
+	b := newBox()
+	row := installed()
+	row.Active = false
+	b.rows[testApp], b.running = row, true
+	if err := run(t, b, core.ActDeactivate, false); err != nil {
+		t.Fatal(err)
+	}
+	// No second write of the row; the stop and the end run again.
+	wantTrail(t, b, "Hangup", "Running", "Stop", "EndCgroup")
+}
+
+func TestDeactivateOfNoInstalledAppIsNotFound(t *testing.T) {
+	for name, rows := range map[string]map[string]dbapi.App{
+		"no row":         {},
+		"kept data only": {testApp: {ID: testApp, Store: testStore, Node: "ctl-1", KeptData: 9}},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBox()
+			b.rows = rows
+			if err := run(t, b, core.ActDeactivate, false); !errors.Is(err, ErrNotFound) {
+				t.Fatalf("got %v, want ErrNotFound", err)
+			}
+			wantTrail(t, b)
+		})
+	}
+}
+
+func TestADeactivationWhoseRowFailedStopsNothing(t *testing.T) {
+	b := newBox()
+	b.rows[testApp], b.running, b.fail = installed(), true, "PutApp"
+	if err := run(t, b, core.ActDeactivate, false); !errors.Is(err, errBox) {
+		t.Fatalf("got %v", err)
+	}
+	wantTrail(t, b, "PutApp")
+}
+
+func TestAStopThatFailsIsTheAnswer(t *testing.T) {
+	b := newBox()
+	b.rows[testApp], b.running, b.fail = installed(), true, "Stop"
+	if err := run(t, b, core.ActDeactivate, false); !errors.Is(err, errBox) {
+		t.Fatalf("got %v", err)
+	}
+	if b.rows[testApp].Active {
+		t.Fatal("the row says active after a stop that failed")
+	}
+	if slices.Contains(b.trail, "EndCgroup") {
+		t.Fatal("the cgroup was killed behind a stop that failed: the grace was not given")
+	}
+}
+
+// After a boot podman cannot answer for an app no channel opened yet (its
+// runtime directory is a tmpfs). That must not hold a deactivation up: the
+// cgroup needs nobody's answer.
+func TestARunningThatCannotAnswerLeavesTheEndToTheCgroup(t *testing.T) {
+	b := newBox()
+	b.rows[testApp], b.runErr = installed(), errBox
+	if err := run(t, b, core.ActDeactivate, false); err != nil {
+		t.Fatal(err)
+	}
+	wantTrail(t, b, "PutApp", "Hangup", "Running", "EndCgroup")
+}
+
+func TestUninstallKeepData(t *testing.T) {
+	b := newBox()
+	b.rows[testApp], b.running, b.size = installed(), true, 4096
+	b.licences[testApp] = sign.Envelope{}
+	if err := run(t, b, core.ActUninstall, true); err != nil {
+		t.Fatal(err)
+	}
+	wantTrail(t, b, "PutApp", "Hangup", "Running", "Stop", "EndCgroup", "Remove", "DropRun",
+		"DataSize", "PutApp")
+	got := b.rows[testApp]
+	if got.ID != testApp || got.Store != testStore || got.Node != "ctl-1" || got.Version != "" ||
+		got.Active || got.KeptData != 4096 || got.Manifest != nil || got.SHA256 != nil ||
+		got.Grants != nil || got.Updated != testNow {
+		t.Fatalf("row %+v", got)
+	}
+	if _, ok := b.licences[testApp]; !ok {
+		t.Fatal("the licence is gone")
+	}
+}
+
+func TestUninstallDeleteData(t *testing.T) {
+	b := newBox()
+	b.rows[testApp] = installed()
+	b.licences[testApp] = sign.Envelope{}
+	if err := run(t, b, core.ActUninstall, false); err != nil {
+		t.Fatal(err)
+	}
+	wantTrail(t, b, "PutApp", "Hangup", "Running", "EndCgroup", "Remove", "DropRun",
+		"DropData", "DeleteApp", "DropUser")
+	if _, ok := b.rows[testApp]; ok {
+		t.Fatal("the row is still there")
+	}
+	if _, ok := b.licences[testApp]; !ok {
+		t.Fatal("the licence is gone")
+	}
+}
+
+// Every failure of the three last steps leaves neither data without a row nor
+// a row without a user, and the same task again finishes it.
+func TestAPurgeThatFailsLeavesNoDataWithoutRowAndNoRowWithoutUser(t *testing.T) {
+	for _, call := range []string{"DropData", "DeleteApp", "DropUser"} {
+		t.Run(call, func(t *testing.T) {
+			b := newBox()
+			b.rows[testApp], b.fail = installed(), call
+			if err := run(t, b, core.ActUninstall, false); !errors.Is(err, errBox) {
+				t.Fatalf("got %v", err)
+			}
+			tr := b.after()
+			if tr[len(tr)-1] != call {
+				t.Fatalf("calls after the failure: %v", tr)
+			}
+			_, rowLeft := b.rows[testApp]
+			if (call != "DropUser") != rowLeft {
+				t.Fatalf("after %s failed the row is there: %v", call, rowLeft)
+			}
+			// And the repeat finishes from there.
+			b.fail, b.trail = "", nil
+			if err := run(t, b, core.ActUninstall, false); err != nil {
+				t.Fatal(err)
+			}
+			if _, ok := b.rows[testApp]; ok {
+				t.Fatal("the repeat left the row")
+			}
+			if tr := b.after(); tr[len(tr)-1] != "DropUser" {
+				t.Fatalf("the repeat did not end with the user: %v", tr)
+			}
+		})
+	}
+}
+
+func TestUninstallOfNoRow(t *testing.T) {
+	t.Run("without KeepData the rest goes", func(t *testing.T) {
+		b := newBox()
+		if err := run(t, b, core.ActUninstall, false); err != nil {
+			t.Fatal(err)
+		}
+		wantTrail(t, b, "Hangup", "Running", "EndCgroup", "Remove", "DropRun",
+			"DropData", "DeleteApp", "DropUser")
+	})
+	t.Run("with KeepData nothing is touched", func(t *testing.T) {
+		b := newBox()
+		if err := run(t, b, core.ActUninstall, true); err != nil {
+			t.Fatal(err)
+		}
+		if slices.ContainsFunc(b.trail, func(s string) bool {
+			return s == "DropData" || s == "DropUser" || s == "PutApp" || s == "DeleteApp"
+		}) {
+			t.Fatalf("calls %v", b.trail)
+		}
+	})
+}
+
+func TestUninstallKeepDataOfKeptDataMeasuresAgain(t *testing.T) {
+	b := newBox()
+	b.rows[testApp] = dbapi.App{ID: testApp, Store: testStore, Node: "ctl-1", KeptData: 9}
+	b.size = 12
+	if err := run(t, b, core.ActUninstall, true); err != nil {
+		t.Fatal(err)
+	}
+	if got := b.rows[testApp]; got.KeptData != 12 || got.Version != "" {
+		t.Fatalf("row %+v", got)
+	}
+}
+
+func TestDeleteDataRemovesKeptData(t *testing.T) {
+	b := newBox()
+	b.rows[testApp] = dbapi.App{ID: testApp, Store: testStore, Node: "ctl-1", KeptData: 9}
+	b.licences[testApp] = sign.Envelope{}
+	if err := run(t, b, core.ActDeleteData, false); err != nil {
+		t.Fatal(err)
+	}
+	wantTrail(t, b, "Running", "DropData", "DeleteApp", "DropUser")
+	if _, ok := b.rows[testApp]; ok {
+		t.Fatal("the row is still there")
+	}
+	if _, ok := b.licences[testApp]; !ok {
+		t.Fatal("the licence is gone")
+	}
+}
+
+func TestDeleteDataOfNoRowTakesWhatIsLeft(t *testing.T) {
+	b := newBox()
+	if err := run(t, b, core.ActDeleteData, false); err != nil {
+		t.Fatal(err)
+	}
+	wantTrail(t, b, "Running", "DropData", "DeleteApp", "DropUser")
+}
+
+func TestDeleteDataRefusesAnInstalledOrRunningApp(t *testing.T) {
+	t.Run("installed", func(t *testing.T) {
+		b := newBox()
+		b.rows[testApp] = installed()
+		if err := run(t, b, core.ActDeleteData, false); !errors.Is(err, ErrForbidden) {
+			t.Fatalf("got %v", err)
+		}
+		wantTrail(t, b)
+	})
+	t.Run("running", func(t *testing.T) {
+		b := newBox()
+		b.rows[testApp] = dbapi.App{ID: testApp, KeptData: 9}
+		b.running = true
+		if err := run(t, b, core.ActDeleteData, false); !errors.Is(err, ErrForbidden) {
+			t.Fatalf("got %v", err)
+		}
+		wantTrail(t, b, "Running")
+	})
+}
+
+func TestRemovalsChangeNothingWhileTheAppIsHeld(t *testing.T) {
+	for _, act := range []string{core.ActDeactivate, core.ActUninstall, core.ActDeleteData} {
+		t.Run(act, func(t *testing.T) {
+			b := newBox()
+			b.rows[testApp] = installed()
+			if act == core.ActDeleteData {
+				b.rows[testApp] = dbapi.App{ID: testApp, KeptData: 9}
+			}
+			d := b.deps()
+			var asked string
+			d.Guard = func(app string) (func(), bool) { asked = app; return nil, false }
+			if _, err := removeWith(t, d, act, false); !errors.Is(err, ErrBusy) || asked != testApp {
+				t.Fatalf("got %v for %q", err, asked)
+			}
+			if len(b.trail) != 0 {
+				t.Fatalf("calls %v while the app was held", b.trail)
+			}
+		})
+	}
+}
+
+func TestTheGuardIsHeldToTheEnd(t *testing.T) {
+	for _, act := range []string{core.ActDeactivate, core.ActUninstall, core.ActDeleteData} {
+		t.Run(act, func(t *testing.T) {
+			b := newBox()
+			b.rows[testApp] = installed()
+			if act == core.ActDeleteData {
+				b.rows[testApp] = dbapi.App{ID: testApp, KeptData: 9}
+			}
+			d := b.deps()
+			held := false
+			d.Guard = func(string) (func(), bool) {
+				held = true
+				return func() { held = false }, true
+			}
+			// The last call of every removal is made while the app is held.
+			last := false
+			d.Sys = &heldSys{box: b, held: &held, last: &last}
+			if _, err := removeWith(t, d, act, false); err != nil {
+				t.Fatal(err)
+			}
+			if !last {
+				t.Fatal("the last step ran outside the guard")
+			}
+			if held {
+				t.Fatal("the guard was not given back")
+			}
+		})
+	}
+}
+
+// heldSys says whether the guard was held at the last step of each removal:
+// EndCgroup for a deactivation, DropUser for the other two.
+type heldSys struct {
+	*box
+	held, last *bool
+}
+
+func (h *heldSys) EndCgroup(n string) error { *h.last = *h.held; return h.box.EndCgroup(n) }
+func (h *heldSys) DropUser(ctx context.Context, app string) error {
+	*h.last = *h.held
+	return h.box.DropUser(ctx, app)
+}
+
+func TestRemovalsReadTheSignedTaskOnly(t *testing.T) {
+	b := newBox()
+	d := removalOf(t, core.ActDeactivate, core.AppParams{App: testApp})
+	d.Task = nil
+	if _, err := New(b.deps()).Deactivate(t.Context(), d); !errors.Is(err, ErrForbidden) {
+		t.Fatalf("without a task: %v", err)
+	}
+	d = removalOf(t, core.ActUninstall, map[string]any{"app": testApp, "keepData": true, "more": 1})
+	if _, err := New(b.deps()).Uninstall(t.Context(), d); !errors.Is(err, ErrVerify) {
+		t.Fatalf("params that do not parse: %v", err)
+	}
+	if _, err := removeWith(t, Deps{}, core.ActDeleteData, false); !errors.Is(err, ErrInternal) {
+		t.Fatalf("a Manager wired without its parts: %v", err)
+	}
+	if len(b.trail) != 0 {
+		t.Fatalf("calls %v", b.trail)
+	}
+	// And the app of the task, not the one of the OPEN, is the one touched.
+	b.rows[testApp] = installed()
+	if err := run(t, b, core.ActDeactivate, false); err != nil || b.hung[0] != testApp {
+		t.Fatalf("%v, ended %v", err, b.hung)
+	}
+}
+
+func TestARemovalThatStopsSaysWhereInTheJournal(t *testing.T) {
+	b := newBox()
+	b.rows[testApp], b.fail = installed(), "DropUser"
+	var buf bytes.Buffer
+	d := b.deps()
+	d.Log = slog.New(slog.NewTextHandler(&buf, nil))
+	if _, err := removeWith(t, d, core.ActUninstall, false); err == nil {
+		t.Fatal("no error")
+	}
+	if got := buf.String(); !strings.Contains(got, "step=user") || !strings.Contains(got, "action=uninstall") {
+		t.Fatalf("journal %q", got)
+	}
+}
