@@ -2524,6 +2524,12 @@ und der neue Fall **fällt**. Kontrollmutation (nur eine lokale Variable umbenan
 knows 4 of them.` Das Skript sagt es laut und macht weiter — richtig so, aber die fünfte ist
 **nicht gemessen**. Welche es ist, gehört geklärt, bevor jemand sie für vorhanden hält.
 
+> **Nachtrag 06.12.2026 (A8): gemessen, und es gibt keine fünfte.** Die Vorlage
+> `apps/web/templates/apache-vhost.conf` setzt die Zeile `Strict-Transport-Security` zweimal:
+> einmal für den ganzen Host (`:404`) und einmal im Block für `/assets/` (`:640`). Es sind also vier
+> verschiedene Einstellungen in fünf Zeilen. Das Skript zählt Zeilen statt Einstellungen und
+> warnte darum ohne Grund. Fehlen kann nichts; die Warnung war falsch, die Vorlage war richtig.
+
 ### Zwei Umgebungsfallen, die als Programmfehler aussahen
 
 - **`/tmp` in WSL ist ein 32-GB-tmpfs und war zu 100 % voll** (zwei ulh-Prüfläufe, 13 und 19 GB).
@@ -6159,6 +6165,13 @@ beendet, reichen sie, weil es schon zweimal rot war.
 **Nicht gemessen und darum offen:** warum der Lauf auf einem GitHub-Runner häufiger oder seltener
 stückelt als hier. Die 23 % gelten für diese Maschine; dass es dieselbe Ursache ist, folgt aus der
 Fehlerzeile (`code == 0` bei 2,003 s), nicht aus einer gemessenen Quote dort.
+
+> **Nachtrag 06.12.2026 (U14): teils behoben, teils offen.** Behoben ist die Vorrichtung: der Fall
+> `TestAFaultEndsTheTerminalAtOnce` (`apps/server-controller/classes/terminal/terminal_test.go:683`)
+> bricht den Kanal ab dem **ersten** Schreibvorgang (`brokenChannel`, `:712`) und nicht erst ab dem
+> zweiten (Commit `7a946603`); danach 30 von 30 Läufen grün. **Offen** bleibt, warum ein
+> GitHub-Runner häufiger stückelt als dieser Rechner. Das ist nicht gemessen, und der Fall hängt
+> nicht mehr davon ab.
 
 ---
 

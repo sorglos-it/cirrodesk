@@ -54,34 +54,39 @@ für sechs Maschinen gibt es nicht, und diese hier ist keine.
 
 ---
 
-## 1. Bevor du anfängst: zwei Entscheidungen von Thomas
+## 1. Bevor du anfängst: der Schlüssel und der Laden
 
-Diese zwei Dinge sind **keine Programmierarbeit**. Ohne sie geht nichts.
+Zwei Dinge sind **keine Programmierarbeit**, und eines davon hast du schon in der Hand.
 
-### Der geheime Release-Schlüssel
+### Das Release und sein Schlüssel — das hast du schon
 
 - Ein Skript nimmt eine Programmdatei nur, wenn die Unterschrift des Release stimmt
   (`shared/ulh.md`, Regel „Programmdateien").
-- Es gibt ein Schlüsselpaar. Kennung `pN6Z6a9NR0aG6aEJIJ5EHg` (Punkt 57).
-- Der **öffentliche** Teil steht in `cd-all.sh`, `cd-api.sh`, `cd-controller.sh`
-  und `cd-web.sh`. `cd-db.sh` braucht keinen — es holt keine Programmdateien.
-- Der **geheime** Teil lag am 17.10.2026 als `/root/cd-keys/release.key` mit `-rw-------`
-  auf der Messmaschine. **Er gehört auf einen Hardware-Stick** (Entwurf 4.8) und von dieser
-  Maschine weg.
-- Solange er dort liegt: jeder, der auf dieser Maschine root ist, kann ein Release
-  unterschreiben (Punkt 57).
+- **Du musst nichts selbst bauen und nichts selbst unterschreiben.** Drei Fassungen sind
+  veröffentlicht (`v0.2.0`, `v0.2.1`, `v0.2.2`, mit `gh release list` oder auf GitHub unter
+  „Releases"), und die Skripte holen die jüngste. Schritt 1 unten brauchst du nur, wenn du ein
+  **eigenes** Release herstellst.
+- Der **öffentliche** Teil des Schlüssels (Kennung `pN6Z6a9NR0aG6aEJIJ5EHg`) steht in `cd-all.sh`,
+  `cd-api.sh`, `cd-controller.sh` und `cd-web.sh`. `cd-db.sh` braucht keinen — es holt keine
+  Programmdateien.
+- Der **geheime** Teil ist heute eine Datei auf der Maschine des Entwicklers, kein Hardware-Stick
+  (Entwurf 4.8, `docs/release-schluessel.md`). Wer dort root ist, kann ein Release unterschreiben.
+  Ob und wann er auf einen Stick umzieht, entscheidet Thomas; für dich als Anwender ändert sich
+  dadurch nichts, außer dass die Skripte später einen anderen öffentlichen Schlüssel tragen.
 
-### Der Store-Schlüssel
+### Der Store-Schlüssel — das fehlt noch
 
-- **Einen offiziellen CirroDesk-Store gibt es nicht.** Der Platzhalter
-  `CD_STORE_KEY_DEFAULT=REPLACE-THIS-LINE-WITH-THE-CD-STORE-KEY` steht am 24.10.2026
-  unverändert in `cd-all.sh` (Zeile 177, Zweig `cd-kette`).
+- **Einen offiziellen CirroDesk-Store gibt es noch nicht.** In `cd-api.sh` (Zeile 97) und
+  `cd-all.sh` (Zeile 178) steht als Schlüssel der Platzhalter
+  `CD_STORE_KEY_DEFAULT=REPLACE-THIS-LINE-WITH-THE-CD-STORE-KEY`, davor die Adresse
+  `https://store.cirrodesk.org` (Stand: ulh-Zweig `cd-umbenennung`, 20.11.2026).
 - **Also muss jede Installation ihren eigenen Store nennen**: `store_url` und `store_key`
-  in `answer.yaml`, beide zusammen oder keins (`shared/ulh.md`).
-- Seit Punkt 57 bricht das Skript ab, wenn beide leer sind: „CirroDesk has no official app store
+  in `answer.yaml`, beide zusammen oder keins (`shared/ulh.md`). Wie du einen Store betreibst,
+  steht in `docs/cd-store-betreiben.md`.
+- Das Skript bricht ab, wenn beide leer sind: „CirroDesk has no official app store
   yet …", Ausstiegscode 1, **bevor** etwas geschrieben wird.
 - **Das ist nicht kosmetisch, das ist eine Sperre.** Eine Installation aus einem
-  veröffentlichten Release ist heute **nur** möglich, wenn du dir einen Store ausdenkst. Der
+  veröffentlichten Release ist heute **nur** möglich, wenn du einen Store nennst. Der
   Prüflauf `tools/erstlauf.sh` nennt dafür `https://store.erstlauf.invalid` und sagt es laut;
   dort antwortet dann nichts, und damit bleibt der Katalog leer (Schritt 11).
 
@@ -91,10 +96,11 @@ Diese zwei Dinge sind **keine Programmierarbeit**. Ohne sie geht nichts.
 
 - Debian 13, systemd läuft, root.
 - [ulh](https://github.com/sorglos-it/unknown-helper) — die Skripte liegen dort unter
-  `apps/cli-ulh/assets/scripts/`. **Auf `main` liegen sie nicht:** am 24.10.2026 hat
-  `origin/main` **null** `cd-*`-Skripte, alle fünf liegen auf dem Zweig `cd-kette`
-  (`cd-all.sh`, `cd-api.sh`, `cd-controller.sh`, `cd-db.sh`, `cd-web.sh`).
-- **Ein unterschriebenes Release.** Ohne Release geht nichts (siehe Stolperstein 4).
+  `apps/cli-ulh/assets/scripts/`. **Auf `main` liegen sie noch nicht:** `main` trägt die alten `ngc-*`-Skripte. Die fünf
+  `cd-*`-Skripte (`cd-all.sh`, `cd-api.sh`, `cd-controller.sh`, `cd-db.sh`, `cd-web.sh`) liegen auf
+  dem Zweig `cd-umbenennung` und kommen mit dem ersten Release mit cd-Namen nach `main`
+  (Stand 20.11.2026).
+- **Ein unterschriebenes Release.** Ohne Release geht nichts (siehe Stolperstein 4); die veröffentlichten genügen (Abschnitt 1).
 - Eine `answer.yaml` für `cd-all` und `cd-web`. `cd-all` fragt fünf Dinge, in dieser
   Reihenfolge (`cd-all.sh`, Zeilen 17–21):
 
@@ -248,6 +254,9 @@ das stimmt, lohnt Schritt 5.
 
 ### Schritt 1 — Release bauen und unterschreiben
 
+> Nur für den, der ein **eigenes** Release herstellt. Wer ein veröffentlichtes nimmt
+> (Abschnitt 1), geht gleich zu Schritt 2.
+
 `cd-store release` über drei Teile, jeden mit `cd-store check` prüfen.
 
 - **Geht:** dreimal `release ok` — für `cd-web all`, `cd-api amd64`,
@@ -278,7 +287,7 @@ Die Form der Archive ist festgelegt und wird geprüft (Punkt 56):
 
 | Archiv | Inhalt |
 |---|---|
-| `cd-web-all.tar` | im Wurzelverzeichnis `public/index.php` und `templates/apache-vhost.conf`, 83 Einträge, keine Verknüpfungen |
+| `cd-web-all.tar` | alle Namen unter `ui/` (`ui/public/index.php`, `ui/templates/apache-vhost.conf`, `ui/VERSION`), ohne `tests/`, keine Verknüpfungen; `cd-web.sh` streift `ui/` beim Entpacken ab (Entscheidung S7, `tools/pack-release.sh`). **Die veröffentlichte `v0.2.2` hat noch die alte Form** mit den Namen im Wurzelverzeichnis (83 Einträge) |
 | `cd-api-amd64.tar` | genau zwei gewöhnliche Dateien: `cd-api` und `cd-store`, ohne Ordner |
 | `cd-controller-amd64.tar` | genau eine Datei |
 
@@ -800,6 +809,48 @@ Die ersten drei nur in WSL gemessen (Punkt 56).
   23.10.2026. `apps/server-controller/classes/serve/activate.go` sagt es an der Zeile selbst:
   auf so einem Kern endet **jede** Aktivierung in `runtime.ErrNoFscrypt`. **Alle**
   WSL-Instanzen teilen diesen Kern. Für Schritt 12 brauchst du eine echte Maschine.
+- **Zwei CirroDesk-Anlagen können auf einem WSL-Rechner nicht nebeneinander laufen.** Alle
+  WSL-Instanzen teilen **ein** Netz: `hostname -I` zeigt in der alten und in der neuen Instanz
+  dieselbe Adresse (172.19.199.47, gemessen am 17.10.2026, Punkt 62). Die Ports sind aber fest
+  (`config.APIPort`, 7443), also meldet die zweite API
+  `listen tcp :7443: bind: address already in use`, obwohl in ihrer Instanz **kein** Prozess läuft —
+  es ist die erste Anlage. Schlimmer: `cd-web` kann die **fremde** API messen und bricht dann mit
+  „The fingerprint … does not match" ab. **Was du tun kannst:** nur eine Anlage je Rechner, oder die
+  zweite in einen eigenen Container mit eigenem Netz setzen (so wurde sie gemessen), oder auf eine
+  echte Maschine gehen. Eine neue WSL-Instanz allein hilft nicht.
+
+---
+
+## 5a. Eine Maschine neu aufsetzen und ihre Apps behalten
+
+Der Datenschlüssel `dbKey` in `/etc/cd/controller.json` öffnet die Datenbank des Controllers
+**und** die Datenordner aller Apps. Ein **neuer** Schlüssel macht sie unlesbar, und eine zweite
+Kopie gibt es nirgends außer in deiner Sicherung (`etc-cd.tar` von `tools/sicherung.sh`). Darum
+darf der alte Schlüssel bei einer Neuinstallation **vorgegeben** werden (Entscheidung vom
+20.11.2026). Der Weg ist der, den das Skript schon hat — es gibt keine neue Eingabe:
+
+1. Aus der Sicherung **derselben Maschine** die `controller.json` holen. Jeder Rechner hat seinen
+   eigenen Schlüssel; die Datei einer anderen Maschine öffnet nichts.
+2. **Vor** dem Installieren hinlegen, als root, mit den Rechten `0600`:
+
+   ```bash
+   install -d -m 0755 /etc/cd
+   install -m 0600 -o root -g root controller.json /etc/cd/controller.json
+   ```
+
+3. `cd-controller` (oder `cd-all`) ganz normal installieren. Das Skript liest den `dbKey` aus der
+   vorhandenen Datei (`kept_key`) und behält ihn; findet es keinen gültigen, erzeugt es einen neuen.
+4. Prüfen, **ohne** den Schlüssel zu zeigen — beide Seiten müssen gleich sein:
+
+   ```bash
+   [ "$(grep '"dbKey"' controller.json | sha256sum)" = "$(grep '"dbKey"' /etc/cd/controller.json | sha256sum)" ] && echo gleich
+   ```
+
+**Das genügt noch nicht für die Apps.** Der Systembenutzer jeder App und ihr Datenordner entstehen
+nur bei der Einrichtung, nicht beim Wiederherstellen. Dafür gibt es einen eigenen, ausdrücklichen
+Schritt (`tools/sicherung-zurueck`, Abschnitt 6 von `docs/sicherung-und-weg-zurueck.md`). Der
+Controller legt sie bewusst nicht von selbst an, damit eine App mit fehlendem Ordner nicht leer
+startet und einen Datenverlust verdeckt.
 
 ---
 
