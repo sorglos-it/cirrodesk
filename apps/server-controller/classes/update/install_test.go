@@ -1824,6 +1824,46 @@ func TestUnpackPartNamesItsFilesUnpack(t *testing.T) {
 	}
 }
 
+// failingReader gives the first n bytes of b, then the error of a broken disk.
+type failingReader struct {
+	b []byte
+	n int
+}
+
+var errEIO = errors.New("input/output error")
+
+func (r *failingReader) Read(p []byte) (int, error) {
+	if r.n == 0 {
+		return 0, errEIO
+	}
+	k := copy(p[:min(len(p), r.n)], r.b)
+	r.b, r.n = r.b[k:], r.n-k
+	return k, nil
+}
+
+func TestUnpackTakesAReadErrorOfTheFileForTheDiskWhereverItComes(t *testing.T) {
+	// The same EIO inside the tar and behind its end blocks is the same
+	// fault of the disk, not once a refused archive and once a disk error.
+	archive := partArchive(t, trust.AutoAPI, newProgram)
+	// Bytes behind the end blocks belong to the file and are read for the sum.
+	padded := append(slices.Clone(archive), make([]byte, 1024)...)
+	for name, n := range map[string]int{
+		"inside cd-api":         512 + 20,
+		"behind the end blocks": len(archive) + 10,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			_, err := unpackFrom(&failingReader{b: padded, n: n}, trust.AutoAPI, dir, sha(padded))
+			if !errors.Is(err, ErrDisk) || errors.Is(err, ErrVerify) || !errors.Is(err, errEIO) {
+				t.Fatalf("%v, want ErrDisk with the EIO and not ErrVerify", err)
+			}
+			if left, _ := os.ReadDir(dir); len(left) != 0 {
+				t.Errorf("left behind: %v", left)
+			}
+		})
+	}
+}
+
 func TestInstallTakesAShortArchiveForABrokenFileNotADiskFault(t *testing.T) {
 	// The archive ends inside the body of cd-api, and the row's checksum is
 	// the one of exactly these bytes. The read fails, not the disk: the

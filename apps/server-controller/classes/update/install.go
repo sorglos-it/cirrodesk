@@ -783,9 +783,12 @@ func (m *Manager) Rollback(ctx context.Context, target string) error {
 	// The part's own program has a .prev, so this is no first install. A
 	// program of the part without one was new with the update, and going
 	// back takes it away again.
-	// One program that will not go back does not stop the others: a cd-store
-	// of the new release beside the old cd-api is worse than either. The
-	// first failure is the one reported.
+	// One program that will not go back does not stop the others, so as much
+	// of the old release as can be is back. If cd-api itself fails, the new
+	// cd-api stays beside the old cd-store. That does no harm as long as
+	// nothing starts them: there is no restart on a failure, and the running
+	// cd-api is the one already in memory. The first failure is the one
+	// reported.
 	var first error
 	for _, n := range installedFiles(target) {
 		f := m.partFile(n)
@@ -1069,13 +1072,35 @@ func unpackPart(file, part, dir string, sum []byte) (map[string]string, error) {
 		return nil, asDisk(err)
 	}
 	defer f.Close()
+	return unpackFrom(f, part, dir, sum)
+}
+
+// fileReader keeps the release file's own read error, as fileWriter keeps the
+// write error: the tar reader turns it into a refused archive and the read
+// behind the end blocks did not, so one EIO got two answers.
+type fileReader struct {
+	r   io.Reader
+	err error
+}
+
+func (fr *fileReader) Read(p []byte) (int, error) {
+	n, err := fr.r.Read(p)
+	if err != nil && err != io.EOF {
+		fr.err = err
+	}
+	return n, err
+}
+
+// unpackFrom is unpackPart on the opened release file src.
+func unpackFrom(src io.Reader, part, dir string, sum []byte) (map[string]string, error) {
+	fr := &fileReader{r: src}
 	h := sha256.New()
-	r := io.TeeReader(f, h)
+	r := io.TeeReader(fr, h)
 	out := map[string]string{}
 	// A failure of the disk and a refused archive must not get the same
 	// answer; the disk's own error is kept and decides (as in unpack).
 	var diskErr error
-	err = store.WalkRelease(r, part, func(name string, _ int64, body io.Reader) error {
+	err := store.WalkRelease(r, part, func(name string, _ int64, body io.Reader) error {
 		w, err := os.CreateTemp(dir, "unpack-")
 		if err != nil {
 			diskErr = err
@@ -1103,11 +1128,13 @@ func unpackPart(file, part, dir string, sum []byte) (map[string]string, error) {
 	if err == nil {
 		// The tar reader stops at the end blocks; what lies behind is part of
 		// the file the checksum covers.
-		if _, err = io.Copy(io.Discard, r); err != nil {
-			diskErr = err
-		} else if len(sum) == 0 || !bytes.Equal(h.Sum(nil), sum) {
+		if _, err = io.Copy(io.Discard, r); err == nil && (len(sum) == 0 || !bytes.Equal(h.Sum(nil), sum)) {
 			err = ErrVerify
 		}
+	}
+	// A read error of the file is the disk's, wherever in the file it came.
+	if diskErr == nil {
+		diskErr = fr.err
 	}
 	if err != nil {
 		for _, p := range out {
