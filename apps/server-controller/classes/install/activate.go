@@ -399,7 +399,15 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 		// the user of the app away on a failure: the data directory belongs to
 		// it, and a directory whose owner is gone belongs to a number that the
 		// next user to get it would inherit (runtime.DropUser).
-		undos = append(undos, undo{"user", func() { _ = m.d.Sys.DropUser(ctx, p.app) }})
+		undos = append(undos, undo{"user", func() {
+			// The one take-back that is said when it fails: a user left behind
+			// holds a uid and a range of sub ids, and nothing else would ever
+			// name it (runtime.DropUser, ErrUserBusy).
+			if err := m.d.Sys.DropUser(ctx, p.app); err != nil {
+				m.log().Warn("the user of an app whose first activation failed is still there",
+					"app", p.app, "reason", reasonFor(err))
+			}
+		}})
 	}
 	dataDir, err := m.d.Sys.EnsureData(ctx, p.app, u)
 	if err != nil {

@@ -38,8 +38,10 @@ type box struct {
 	trail    []string
 	rows     map[string]dbapi.App
 	licences map[string]sign.Envelope
-	// fail names the call that fails with errBox.
-	fail string
+	// fail names the call that fails with errBox, or with failWith where
+	// that is set.
+	fail     string
+	failWith error
 	// running and runErr are what Running answers.
 	running bool
 	runErr  error
@@ -58,6 +60,9 @@ func newBox() *box {
 func (b *box) did(call string) error {
 	b.trail = append(b.trail, call)
 	if b.fail == call {
+		if b.failWith != nil {
+			return b.failWith
+		}
 		return errBox
 	}
 	return nil
@@ -545,5 +550,43 @@ func TestARemovalThatStopsSaysWhereInTheJournal(t *testing.T) {
 	}
 	if got := buf.String(); !strings.Contains(got, "step=user") || !strings.Contains(got, "action=uninstall") {
 		t.Fatalf("journal %q", got)
+	}
+}
+
+// A user that still runs a process after DropUser ended them is said as that,
+// and not as "something else": it is the one cause an administrator can act on
+// (runtime.ErrUserBusy).
+func TestARemovalWhoseUserStaysSaysWhy(t *testing.T) {
+	b := newBox()
+	b.rows[testApp], b.fail, b.failWith = installed(), "DropUser", runtime.ErrUserBusy
+	var buf bytes.Buffer
+	d := b.deps()
+	d.Log = slog.New(slog.NewTextHandler(&buf, nil))
+	if _, err := removeWith(t, d, core.ActUninstall, false); !errors.Is(err, runtime.ErrUserBusy) {
+		t.Fatalf("err = %v, want ErrUserBusy", err)
+	}
+	if got := buf.String(); !strings.Contains(got, "step=user") ||
+		!strings.Contains(got, `reason="`+reasonUserBusy+`"`) {
+		t.Fatalf("journal %q", got)
+	}
+}
+
+// A first activation that fails takes its user back, and where the user stays
+// that is one more line in the journal: nothing else would ever name it.
+func TestAFailedFirstActivationSaysWhenItsUserStays(t *testing.T) {
+	s := newStand(t)
+	j := withJournal(s)
+	s.sys.fail, s.sys.dropUser = "EnsureData", runtime.ErrUserBusy
+	if _, err := s.activate(); err == nil {
+		t.Fatal("Activate came off although a step failed")
+	}
+	var found bool
+	for _, l := range j.lines {
+		if l["reason"] == reasonUserBusy && l["app"] == testApp {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no line says the user stayed: %v", j.lines)
 	}
 }
