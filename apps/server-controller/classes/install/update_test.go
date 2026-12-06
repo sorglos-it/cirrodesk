@@ -1,6 +1,7 @@
 package install
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"errors"
@@ -450,4 +451,44 @@ func TestUpdateIsNotWiredUp(t *testing.T) {
 			t.Fatalf("%v, want ErrInternal", err)
 		}
 	})
+}
+
+// An update goes through setUp as an activation does, so it writes the image
+// of the new version into the row and takes the one of the version before out
+// of the store of the app - also when the new version has no services and so
+// no tar that could name an image (P5).
+func TestUpdateTakesTheOldImageOut(t *testing.T) {
+	for _, services := range []bool{true, false} {
+		t.Run(map[bool]string{true: "with services", false: "without services"}[services], func(t *testing.T) {
+			u := newUpd(t)
+			r := u.s.apps.rows[testApp]
+			r.Image = "cd/notes:0.9.0"
+			u.s.apps.rows[testApp] = r
+			want := testImage
+			if !services {
+				u.s.deps.Roles = []string{tunnel.RoleWeb}
+				u.mf.Services, u.mf.Actions = nil, nil
+				pkg := buildTar(t, []entry{
+					manifestEntry(t, u.mf),
+					{"ui", nil, tar.TypeDir},
+					{"ui/index.html", []byte("<!doctype html><title>Notizen</title>"), tar.TypeReg},
+					{"ui/icon.svg", []byte("<svg/>"), tar.TypeReg},
+				})
+				if err := os.WriteFile(u.in.File, pkg, 0o600); err != nil {
+					t.Fatal(err)
+				}
+				u.in.SHA256 = sha(pkg)
+				want = ""
+			}
+			if err := u.run(); err != nil {
+				t.Fatalf("Update: %v", err)
+			}
+			if row := u.row(); row.Version != testNewVer || row.Image != want {
+				t.Fatalf("the row is version %q image %q, want %q %q", row.Version, row.Image, testNewVer, want)
+			}
+			if !slices.Equal(u.s.eng.removedImg, []string{"cd/notes:0.9.0"}) {
+				t.Errorf("removed %v, want the image of the version before", u.s.eng.removedImg)
+			}
+		})
+	}
 }

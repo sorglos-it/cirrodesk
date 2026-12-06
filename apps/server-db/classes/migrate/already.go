@@ -224,13 +224,14 @@ func hasPiece(body, want string) bool {
 
 // alterParts takes the table and the column definition out of a normalized
 // ALTER TABLE. The form is the one the rules of lint.go let through, and
-// nothing else ever reaches here.
+// nothing else ever reaches here: ADD with or without the word COLUMN, which
+// lint.go takes both (MSSQL and Oracle know only the form without).
 func alterParts(s string) (name, def string, ok bool) {
-	const add = " ADD COLUMN "
 	rest := strings.TrimPrefix(s, "ALTER TABLE ")
-	i := strings.Index(rest, add)
-	if i < 0 {
-		return "", "", false
+	for _, add := range []string{" ADD COLUMN ", " ADD "} {
+		if i := strings.Index(rest, add); i >= 0 {
+			return rest[:i], strings.TrimSpace(rest[i+len(add):]), true
+		}
 	}
-	return rest[:i], strings.TrimSpace(rest[i+len(add):]), true
+	return "", "", false
 }
