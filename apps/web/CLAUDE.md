@@ -139,7 +139,10 @@ dunkel. Dazu:
   Werte sind unsignierte Hinweise; was er nicht ausführen kann, lehnt der Controller ab.
 - Updates (`cd.store/updates`): eine Zeile je Ziel und Controller (`core.UpdateInfo`). Ein Update
   per Klick ist je Zeile eine Root-Aufgabe `install` mit `target`, `version` = `available` und
-  `sha256` der Zeile (nur bei `state` `downloaded`; bei `system` nur `target`). `sha256` darfst du
+  `sha256` der Zeile (nur bei `state` `downloaded`; bei `system` nur `target`). Bei `cd-api` kommt
+  davor die Root-Aufgabe `migrate` an den Knoten der Zeile mit `migrate` (deren `version` und
+  `sha256`), `install` nur, wenn sie mit `ok` endete; diese Zeile zeigst du nicht als eigenes
+  Update, eine Zeile `needsmigration` hat keinen Knopf (P7 (a)). `sha256` darfst du
   aus der Zeile nehmen: Der Controller installiert nur eine Datei, die zur Aufgabe und zum
   signierten Release oder Katalogeintrag passt, ein falscher Wert lässt das Update nur scheitern.
   Schlüssel für Dauerfreigaben nimmst du nie von der API: für CirroDesk-Teile den Release-Schlüssel aus

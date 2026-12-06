@@ -14,6 +14,7 @@ import (
 	"sync"
 	"syscall"
 	"time"
+	"unicode"
 
 	"github.com/sorglos-it/cirrodesk/shared/config"
 	"github.com/sorglos-it/cirrodesk/shared/store"
@@ -239,6 +240,12 @@ type User struct {
 var (
 	// ErrApp reports an app id that is no app id (wire.ValidAppID).
 	ErrApp = errors.New("runtime: app id is not an app id")
+	// ErrUserDel reports that userdel did not take the app's user away. It
+	// comes with userdel's exit status and what it said (userdelSaid), and
+	// with ErrUserBusy as well where userdel refused because the user still
+	// runs a process (userdelBusy). It is not ErrUser: the user is there -
+	// that it could not be taken is the whole fault.
+	ErrUserDel = errors.New("runtime: userdel did not take the app's user away")
 	// ErrSubID reports that no range of sub ids is free any more, or that
 	// /etc/subuid or /etc/subgid could not be read or could not be written.
 	//
@@ -429,11 +436,54 @@ func DropUser(ctx context.Context, app string) error {
 	}
 	cmd := exec.CommandContext(ctx, paths.userdel, name)
 	cmd.Env = []string{"PATH=/usr/sbin:/usr/bin:/sbin:/bin", "LANG=C.UTF-8"}
-	if out, err := cmd.CombinedOutput(); err != nil {
-		return errors.Join(ErrUser, errors.New("userdel "+name+": "+
-			err.Error()+": "+strings.TrimSpace(string(out))))
+	// Bounded as podman's output is (#265): what a program writes must not
+	// grow the controller's memory, and this lands in the journal.
+	out := newCapped()
+	cmd.Stdout, cmd.Stderr = out, out
+	if err := cmd.Run(); err != nil {
+		return userdelFailed(name, err, out.String())
 	}
 	return nil
+}
+
+// userdelBusy is the exit status of userdel for a user that still runs a
+// process: "user currently logged in" in userdel(8), and "currently used by
+// process" in what it writes - measured on 06.12.2026 in WSL (Debian 13)
+// with rootless podman's pause process left behind.
+const userdelBusy = 8
+
+// userdelFailed is the error of a userdel that did not take the user: always
+// ErrUserDel, and ErrUserBusy with it for userdelBusy alone, so that
+// install.reasonFor names the reason it already has for that state.
+func userdelFailed(name string, err error, said string) error {
+	errs := []error{ErrUserDel, errors.New("userdel " + name + ": " + err.Error() + ": " + userdelSaid(said))}
+	var exit *exec.ExitError
+	if errors.As(err, &exit) && exit.ExitCode() == userdelBusy {
+		errs = append(errs, ErrUserBusy)
+	}
+	return errors.Join(errs...)
+}
+
+// userdelSaid is what userdel wrote, as it may stand in an error that reaches
+// the journal: every control and format character a space, so that nothing
+// it wrote moves a terminal or turns the text around, and cut after 512 bytes
+// as trimSaid cuts what podman said: with the " ..." that marks the cut, at
+// most 516.
+func userdelSaid(s string) string {
+	s = strings.TrimSpace(strings.Map(func(r rune) rune {
+		if unicode.IsControl(r) || unicode.Is(unicode.Cf, r) {
+			return ' '
+		}
+		return r
+	}, s))
+	if s == "" {
+		return "userdel said nothing"
+	}
+	const most = 512
+	if len(s) > most {
+		return strings.ToValidUTF8(s[:most], "") + " ..."
+	}
+	return s
 }
 
 // subIDRange is one line of /etc/subuid or /etc/subgid.

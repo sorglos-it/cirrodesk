@@ -95,6 +95,54 @@ n=$(fixture none)
 printf 'package a\n\nfunc Unused() int { return 1 }\n' >"$n/a.go"
 mkstream "$n" "$work/none.json"
 
+# must: two packages whose names differ only in a prefix. serve has one case
+# that runs and one that skips with a reason of its own; xserve has a case that
+# serve does NOT have, so a list that asks serve for it can only be answered
+# "not in the stream" - unless the package match ignores the path boundary.
+m=$(fixture must)
+mkdir -p "$m/classes/serve" "$m/classes/xserve"
+cat >"$m/classes/serve/a_test.go" <<'GOEOF'
+package serve
+
+import "testing"
+
+func TestRuns(t *testing.T) {}
+func TestQuiet(t *testing.T) {
+	t.Skip("NOT MEASURED: the reason this case went quiet")
+}
+GOEOF
+cat >"$m/classes/xserve/a_test.go" <<'GOEOF'
+package xserve
+
+import "testing"
+
+func TestOnlyHere(t *testing.T) {}
+func TestPadOne(t *testing.T)  {}
+func TestPadTwo(t *testing.T)  {}
+GOEOF
+# go test -json itself and not test2json over -v: the stream has to carry the
+# Package field, because the list names a package.
+( cd "$m" && go test -count=1 -json ./... >"$work/must.json" 2>&1 || true )
+[ -s "$work/must.json" ] || { echo "fixture: the stream for must came out empty" >&2; exit 1; }
+printf '# the case that has to run
+
+  classes/serve TestRuns
+serve TestRuns
+' >"$work/must-ok.txt"
+printf 'classes/serve TestRuns
+classes/serve TestQuiet
+' >"$work/must-skip.txt"
+printf 'classes/serve TestRuns
+classes/serve TestNotThere
+' >"$work/must-gone.txt"
+printf 'serve TestOnlyHere
+' >"$work/must-bound.txt"
+printf '# nothing
+
+' >"$work/must-empty.txt"
+printf 'classes/serve
+' >"$work/must-broken.txt"
+
 # The floor is 200 in CI because this repo has thousands of cases; the fixtures
 # have five, so it is lowered for them. It is NOT switched off: claim 2 below
 # proves the floor and the empty bolt still bite.
@@ -155,8 +203,59 @@ claim_missing() { # a file that was never written says so, and says where to loo
 	return 0
 }
 
+run_must() { # <script> <list> -> writes $work/out, returns its exit code
+	local rc=0
+	CD_MUST_RUN=$2 bash "$1" "$work/must.json" "test" >"$work/out" 2>&1 || rc=$?
+	return $rc
+}
+
+claim_must_ok() { # a list whose cases all ran is green, and the skip of another case stays allowed
+	run_must "$1" "$work/must-ok.txt" || return 1
+	grep -q 'must run: 2 listed, 0 did not pass' "$work/out" || return 1
+	return 0
+}
+
+claim_must_skip() { # a listed case that skipped turns the run red
+	if run_must "$1" "$work/must-skip.txt"; then return 1; fi
+	grep -q 'MUST RUN, but it was SKIPPED: TestQuiet' "$work/out" || return 1
+	return 0
+}
+
+claim_must_gone() { # a listed case that is not in the stream is not a pass
+	if run_must "$1" "$work/must-gone.txt"; then return 1; fi
+	grep -q 'not in the stream at all: TestNotThere' "$work/out" || return 1
+	return 0
+}
+
+claim_must_bound() { # "serve" is the package ending in /serve, not the one ending in xserve
+	if run_must "$1" "$work/must-bound.txt"; then return 1; fi
+	grep -q 'not in the stream at all: TestOnlyHere' "$work/out" || return 1
+	return 0
+}
+
+claim_must_unusable() { # a list that is empty, broken or missing is a broken job, never "no list"
+	if run_must "$1" "$work/must-empty.txt"; then return 1; fi
+	if run_must "$1" "$work/must-broken.txt"; then return 1; fi
+	if run_must "$1" "$work/no-such-list.txt"; then return 1; fi
+	return 0
+}
+
+claim_reason() { # an allowed skip is in the log WITH its reason
+	run_must "$1" "$work/must-ok.txt" || return 1
+	grep -q 'TestQuiet' "$work/out" || return 1
+	grep -q 'NOT MEASURED: the reason this case went quiet' "$work/out" || return 1
+	return 0
+}
+
+claim_nolist() { # without the variable the run is counted as before
+	bash "$1" "$work/must.json" "test" >"$work/out" 2>&1 || return 1
+	grep -q 'ci-count: ok (4 cases ran, 1 skipped)' "$work/out" || return 1
+	if grep -q 'must run:' "$work/out"; then return 1; fi
+	return 0
+}
+
 echo "== the claims, against the script in the tree =="
-for c in claim_green claim_red claim_nothing claim_empty claim_missing; do
+for c in claim_green claim_red claim_nothing claim_empty claim_missing claim_must_ok claim_must_skip claim_must_gone claim_must_bound claim_must_unusable claim_reason claim_nolist; do
 	if $c "$count"; then ok "$c"; else bad "$c"; sed 's/^/       | /' "$work/out"; fi
 done
 
@@ -232,6 +331,21 @@ dies missing-passes claim_missing 's/^if \[ ! -e "\$log" \]; then/if false; then
 # failure of all, so the number is asserted and not just the colour.
 dies wrong-number claim_green 's/{ pass++;  if (top) toppass++ }/{ pass += 2;  if (top) toppass++ }/'
 
+# M8 - a skipped case counted as a pass: the very thing the list is for.
+dies skip-is-a-pass claim_must_skip 's/if (res\[key\] != "pass")/if (res[key] == "fail")/'
+# M9 - a listed case that is not in the stream goes unnoticed.
+dies missing-unseen claim_must_gone 's/if (!found) {/if (0) {/'
+# M10 - the package compared without the path boundary.
+dies boundary-ignored claim_must_bound 's|substr(pk, length(pk) - length(f\[1\])) == "/" f\[1\]|substr(pk, length(pk) - length(f[1]) + 1) == f[1]|'
+# M11 - the reason of a skip is not printed.
+dies reason-dropped claim_reason 's|print "      " ls\[i\]|;|'
+# M12 - an empty list passes as "no list".
+dies empty-list-passes claim_must_unusable 's/if (nmust == 0) {/if (0) {/'
+# M13 - a list that cannot be read is treated as no list. Both rules are taken
+# away at once: an unreadable file also reads as an empty one, so the empty-list
+# rule alone would still hold the colour (the same redundancy as M1).
+dies unreadable-list-passes claim_must_unusable 's/if (nmust == 0) {/if (0) {/; s/^if \[ -n "\$must" \] \&\& \[ ! -r "\$must" \]; then/if false; then/'
+
 # The control: a local name inside the awk program, renamed everywhere it
 # occurs. It changes nothing the script decides, so it MUST live. If it dies,
 # this harness is reacting to the act of editing rather than to the change, and
@@ -245,11 +359,11 @@ dies wrong-number claim_green 's/{ pass++;  if (top) toppass++ }/{ pass += 2;  i
 # was wrong.
 ctl=$(mutate control-rename 's/\bpkgnone\b/pkg_without_tests/g')
 ctl_ok=1
-for c in claim_green claim_red claim_nothing; do
+for c in claim_green claim_red claim_nothing claim_must_ok claim_must_skip; do
 	$c "$ctl" || ctl_ok=0
 done
 if [ "$ctl_ok" = 1 ]; then
-	ok "control mutation (renamed local) lived on all three claims"
+	ok "control mutation (renamed local) lived on all its claims"
 else
 	bad "control mutation DIED - this run is worthless, and that is not a finding about the code"
 	sed 's/^/       | /' "$work/out"
@@ -261,4 +375,4 @@ if [ "$fails" != 0 ]; then
 	exit 1
 fi
 # The proof is this printed line, never the exit code alone.
-echo "ci-count-test: ok (5 claims, 5 halves, 7 mutants dead, 1 control alive)"
+echo "ci-count-test: ok (12 claims, 5 halves, 13 mutants dead, 1 control alive)"

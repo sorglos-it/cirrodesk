@@ -477,8 +477,13 @@ const LOG_KINDS = new Set(["login", "login-failed", "channel", "task", "trust", 
 const NOTICE_LEVELS = new Set(["info", "warn", "error"]);
 const LEVELS = new Set([trust.LEVEL_OFF, trust.LEVEL_CRITICAL, trust.LEVEL_ROOT, trust.LEVEL_HARDCORE]);
 const MODES = new Set([MODE_AUTO, MODE_SEMI, MODE_NOTIFY]);
+// UPDATE_NEEDSMIGRATION is a state only the API sets, never a controller's
+// report (Go: core.UpdateNeedsMigration): a cd-api row on MariaDB while no
+// controller with the role db is there to play the migrations in. Such a row
+// has no update button.
+export const UPDATE_NEEDSMIGRATION = "needsmigration";
 const UPDATE_STATES = new Set([UPDATE_AVAILABLE, UPDATE_DOWNLOADED, UPDATE_INSTALLING, UPDATE_INSTALLED,
-  UPDATE_ROLLEDBACK, UPDATE_FAILED, UPDATE_REJECTED, UPDATE_NEEDSGRANTS]);
+  UPDATE_ROLLEDBACK, UPDATE_FAILED, UPDATE_REJECTED, UPDATE_NEEDSGRANTS, UPDATE_NEEDSMIGRATION]);
 // The result of a log entry is "ok" or one of wire's codes, and nothing else.
 const LOG_RESULTS = new Set(["ok", ...Object.values(CODES)]);
 // The roles a server carries and the machines CirroDesk is built for (Go:
@@ -539,7 +544,7 @@ const licenseResultShape = S({ app: str, state: str });
 const installKeyShape = S({ installation: str, key: bytes });
 const updateInfoShape = S({
   target: str, node: str, installed: str, available: str, sha256: bytes, key: bytes,
-  mode: str, window: str, state: str,
+  mode: str, window: str, state: str, migrate: bool,
 });
 const trustResultShape = S({ seq: uint });
 const noneShape = S({});
@@ -858,7 +863,9 @@ function checkUpdateInfo(v) {
     && (v.sha256.length === 0 || v.sha256.length === HASH_SIZE)
     && (v.key.length === 0 || v.key.length === KEY_SIZE)
     && MODES.has(v.mode) && (v.window === "" || WINDOW.test(v.window))
-    && (v.state === "" || UPDATE_STATES.has(v.state));
+    && (v.state === "" || UPDATE_STATES.has(v.state))
+    // Only cd-api has migrations (Go: core.UpdateInfo.Migrate).
+    && ((v.migrate !== true && v.state !== UPDATE_NEEDSMIGRATION) || v.target === trust.AUTO_API);
 }
 
 // checkUIProofResult never runs: parseResult hands a ui-proof straight to

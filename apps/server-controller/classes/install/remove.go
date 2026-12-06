@@ -118,16 +118,9 @@ func (m *Manager) Uninstall(ctx context.Context, d access.Decision) ([]byte, err
 	// error of the engine (runtime.Engine.Remove), and an app without services
 	// never had one.
 	_ = m.d.Engine.Remove(ctx, name)
+	m.dropImage(ctx, app, name, row, found)
 	if err := m.d.Sys.DropRun(name); err != nil {
 		return nil, m.gone(app, core.ActUninstall, stepRun, err)
-	}
-	if found && row.Version != "" {
-		// The reference of the image is nowhere written down (dbapi.App has no
-		// field for it until P5), and reading a list out of the engine is what
-		// this package does not do (runtime.Engine.LoadImage). So it is said
-		// and left: it lies in the store of the app's user and goes with that.
-		m.log().Warn("the image of an uninstalled app was left in the store of its user",
-			"app", app)
 	}
 	if !keep {
 		if err := m.purge(ctx, app, core.ActUninstall); err != nil {
@@ -150,6 +143,36 @@ func (m *Manager) Uninstall(ctx context.Context, d access.Decision) ([]byte, err
 		return nil, m.gone(app, core.ActUninstall, stepRow, err)
 	}
 	return emptyResult, nil
+}
+
+// dropImage takes the image the row names (dbapi.App.Image) out of the store
+// of the app's user.
+//
+// WHERE IT STANDS in Uninstall, and why there: after Engine.Remove, because
+// podman refuses to remove an image a container still uses; before DropRun,
+// because podman finds the store of the user only through its runtime
+// directory (Podman.run, XDG_RUNTIME_DIR), which DropRun takes away. That it
+// also comes before DataSize follows from DropRun and changes nothing there:
+// DataSize counts only DataSub, never the store of podman beside it.
+//
+// A failure does not fail the uninstall, as with dropOld in activate.go: what
+// is left lies in the data directory of the app, and DropData takes it now or
+// DeleteData later. It is said with the image and the reason, not swallowed. A
+// row from before P5 names no image; that is said too, since nothing else
+// would.
+func (m *Manager) dropImage(ctx context.Context, app, name string, row dbapi.App, found bool) {
+	if !found || row.Version == "" {
+		return
+	}
+	if row.Image == "" {
+		m.log().Warn("the image of an uninstalled app was left in the store of its user",
+			"app", app)
+		return
+	}
+	if err := m.d.Engine.RemoveImage(ctx, name, row.Image); err != nil {
+		m.log().Warn("the image of an uninstalled app could not be removed and stays in the store of its user",
+			"app", app, "image", row.Image, "reason", reasonFor(err))
+	}
 }
 
 // DeleteData takes the kept data of an uninstalled app away, its row and its

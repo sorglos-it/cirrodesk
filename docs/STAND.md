@@ -630,6 +630,9 @@ Alle weiteren Entscheidungen stehen im Entwurf, Kapitel 6.
   `shared/trust` mit `TestSignatureBeforeDecoding` (`Open: 65632 bytes allocated`, Grund unten).
   Auf GitHub läuft `-race` bei
   jedem Push (Linux, `shared/trust` getrennt, `.github/workflows/linux.yml`).
+  Der Root-Job (`controller cases that need root`) druckt zu jedem übersprungenen Fall den Grund
+  und wird rot, wenn ein Fall aus `tools/ci-must-run-root.txt` (`CD_MUST_RUN` für `tools/ci-count.sh`)
+  übersprungen wird, fehlschlägt oder fehlt; wer einen Fall mit echtem podman schreibt, trägt ihn dort ein.
   So lief es am 12.10.2026, selbst gemessen (`relay` und `link`: 0 DATA RACE, Code 0):
 
   ```powershell

@@ -872,6 +872,14 @@ export async function fakeWorld() {
       return enc.encode("{}");
     },
     "cd.store/install": async () => enc.encode("{}"),
+    // knobs.refuseMigrate is the code a migration ends with, as a controller
+    // whose cd-api migrate did not run through answers (update.ErrMigrate).
+    "cd.store/migrate": async () => {
+      if (typeof knobs.refuseMigrate === "string" && knobs.refuseMigrate !== "") {
+        throw new ChannelError(knobs.refuseMigrate, "");
+      }
+      return enc.encode("{}");
+    },
     // The upload is the one answer this stand-in WORKS OUT instead of making
     // up: it reads the package the shell streamed with the same
     // pack.packageUI the shell used. So an answer that agrees is an answer

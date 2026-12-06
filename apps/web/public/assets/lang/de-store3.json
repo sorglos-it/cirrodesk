@@ -1,0 +1,5 @@
+{
+  "store.upd.needsmigration": "Wartet auf den Datenbankserver",
+  "store.upd.nomigrate": "Der Datenbankserver hat diese Fassung noch nicht bereit. Bitte es später noch einmal versuchen.",
+  "store.upd.migrated": "Die Datenbank ist auf dem neuen Stand."
+}
