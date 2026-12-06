@@ -19,6 +19,7 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/dbopen"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/join"
 	"github.com/sorglos-it/cirrodesk/shared/config"
 	"github.com/sorglos-it/cirrodesk/shared/trust"
@@ -454,5 +455,20 @@ func TestReadJoinCode(t *testing.T) {
 	}
 	if flood.n > tunnel.MaxPairCode+2 {
 		t.Errorf("read %d bytes of a flood, the bound is %d", flood.n, tunnel.MaxPairCode+2)
+	}
+}
+
+// TestTheSchemaHintIsTheRealCommand: the journal line of an API on a schema
+// behind it (server.Build) names dbopen.MigrateHint, and that has to be a
+// call this program takes. With a node ID in place of the placeholder it gets
+// past the flags and stops only at the empty standard input of go test (1);
+// a hint with a wrong flag or subcommand would stop at the usage (2).
+func TestTheSchemaHintIsTheRealCommand(t *testing.T) {
+	words := strings.Fields(strings.ReplaceAll(dbopen.MigrateHint, "<Knoten-ID>", "db-1"))
+	if len(words) < 2 || words[0] != "cd-api" {
+		t.Fatalf("the hint %q does not call cd-api", dbopen.MigrateHint)
+	}
+	if got := run(words[1:]); got != 1 {
+		t.Fatalf("run(%q) = %d, want 1 (parsed, then no account on stdin)", words[1:], got)
 	}
 }
