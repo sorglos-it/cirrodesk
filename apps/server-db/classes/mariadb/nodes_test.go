@@ -101,13 +101,17 @@ func (f *fakeConn) Connect(context.Context) (driver.Conn, error) {
 func (f *fakeConn) Driver() driver.Driver { return nil }
 
 // fakeDriverConn is what a node that answers hands back. There is no server
-// behind these tests, and Connect only passes the connection on, so nothing
-// of it is ever used.
+// behind these tests: Connect runs the probe on the connection, which it
+// answers like a node that can serve, and passes it on; nothing else of it is
+// ever used.
 type fakeDriverConn struct{}
 
 func (*fakeDriverConn) Prepare(string) (driver.Stmt, error) { return nil, errors.ErrUnsupported }
 func (*fakeDriverConn) Close() error                        { return nil }
 func (*fakeDriverConn) Begin() (driver.Tx, error)           { return nil, errors.ErrUnsupported }
+func (*fakeDriverConn) ExecContext(context.Context, string, []driver.NamedValue) (driver.Result, error) {
+	return driver.ResultNoRows, nil
+}
 
 func (f *fakeConn) count() int {
 	f.mu.Lock()
