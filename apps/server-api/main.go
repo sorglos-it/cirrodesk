@@ -361,7 +361,8 @@ func anchorRun(ctx context.Context, path string) int {
 	}
 	a, err := s.ResetAnchor(ctx)
 	if errors.Is(err, state.ErrNoTrust) {
-		slog.Error("in der Datenbank steht keine Vertrauensliste, auf die der Anker zeigen könnte; er bleibt, wie er war",
+		slog.Error("in der Datenbank steht keine Vertrauensliste, auf die der Anker zeigen könnte; er bleibt, wie er war. "+
+			"Ist die Datenbank leer, ist die Ersteinrichtung der Weg: sie setzt den Anker selbst.",
 			"file", s.AnchorPath())
 		return 1
 	}
@@ -376,5 +377,8 @@ func anchorRun(ctx context.Context, path string) int {
 		fmt.Fprintln(os.Stderr, "cd-api: der Eintrag ins Journal ist nicht gelungen; die Zeile darunter ist alles, was davon bleibt.")
 	}
 	fmt.Println(line)
+	// A running API keeps the list it holds in memory (state.Trust) and does
+	// not read the file again, so the step takes hold with the next start.
+	fmt.Println("Starten Sie cd-api danach neu (systemctl restart cd-api), damit der Dienst die Liste neu liest.")
 	return 0
 }
