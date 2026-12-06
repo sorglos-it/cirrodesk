@@ -78,6 +78,7 @@ func TestTable(t *testing.T) {
 		AppUsers + "/" + ServiceController + "/" + ActTrust:   true,
 		AppStore + "/" + ServiceController + "/" + ActStage:   true,
 		AppStore + "/" + ServiceController + "/" + ActInstall: true,
+		AppStore + "/" + ServiceController + "/" + ActMigrate: true,
 		AppStore + "/" + ServiceController + "/" + ActLicense: true,
 	}
 	n := 0
@@ -104,6 +105,7 @@ func TestTable(t *testing.T) {
 		AppStore + "/" + ServiceController + "/" + ActUninstall:  true,
 		AppStore + "/" + ServiceController + "/" + ActDeleteData: true,
 		AppStore + "/" + ServiceController + "/" + ActInstall:    true,
+		AppStore + "/" + ServiceController + "/" + ActMigrate:    true,
 	}
 	n = 0
 	for _, a := range All() {

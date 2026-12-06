@@ -45,7 +45,9 @@ func TestRunKnowsFourWaysAndNoMore(t *testing.T) {
 		// a database and without a listener none of them could run through,
 		// and a case that pretended otherwise would measure nothing.
 		{"run", nil, 1},
-		{"migrate", []string{"migrate"}, 1},
+		// migrate reads no file: -config with it is refused, and so is a
+		// migrate without -node or a -node without migrate.
+		{"migrate with a configuration file", []string{"migrate", "-node", "db-1"}, 2},
 		{"backup", []string{"backup", "/tmp/sicherung.db"}, 1},
 		// A backup without a target is refused at the command line and never
 		// reaches a default path: the admin would not see which file they got.
@@ -58,6 +60,7 @@ func TestRunKnowsFourWaysAndNoMore(t *testing.T) {
 		{"anchor with an argument", []string{"anchor", "/etc/cd/x.json"}, 2},
 		{"an unknown subcommand", []string{"zerstoere-alles"}, 2},
 		{"a subcommand with an argument too many", []string{"migrate", "now"}, 2},
+		{"a -node without migrate", []string{"-node", "db-1"}, 2},
 		{"an unknown flag", []string{"-wipe"}, 2},
 	}
 	for _, c := range cases {
@@ -67,6 +70,38 @@ func TestRunKnowsFourWaysAndNoMore(t *testing.T) {
 				t.Fatalf("run(%v): got %d, want %d", args, got, c.want)
 			}
 		})
+	}
+}
+
+// TestMigrateReadsOnlyItsStandardInput: without -config, migrate takes the
+// database account from its standard input and from nowhere else, and it
+// refuses a node ID that is none and an input that is not one DB object --
+// above all a whole api.json, the one thing it used to read. go test gives
+// the program an empty standard input, so run stops at 1 there.
+func TestMigrateReadsOnlyItsStandardInput(t *testing.T) {
+	if got := run([]string{"migrate"}); got != 2 {
+		t.Errorf("migrate without -node: %d", got)
+	}
+	if got := run([]string{"migrate", "-node", "db-1"}); got != 1 {
+		t.Errorf("migrate with an empty standard input: %d", got)
+	}
+	api, err := os.ReadFile(filepath.Join("..", "..", "shared", "testdata", "config", "api.json"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx := context.Background()
+	for name, c := range map[string]struct {
+		node, in string
+		want     int
+	}{
+		"a whole api.json":    {"db-1", string(api), 1},
+		"nothing":             {"db-1", "", 1},
+		"no node":             {"", `{}`, 2},
+		"a node that is none": {"DB 1", `{}`, 2},
+	} {
+		if got := migrate(ctx, c.node, strings.NewReader(c.in)); got != c.want {
+			t.Errorf("%s: got %d, want %d", name, got, c.want)
+		}
 	}
 }
 
