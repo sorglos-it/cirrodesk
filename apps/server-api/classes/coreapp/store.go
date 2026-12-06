@@ -58,6 +58,7 @@ func (d *Dispatcher) registerStore() {
 		d.Register(core.AppStore, core.ServiceController, core.ActActivate, d.storeActivate)
 		d.Register(core.AppStore, core.ServiceController, core.ActDeactivate, d.storeDeactivate)
 		d.Register(core.AppStore, core.ServiceController, core.ActUninstall, d.storeUninstall)
+		d.Register(core.AppStore, core.ServiceController, core.ActDeleteData, d.storeDeleteData)
 	}
 	if d.Updates != nil {
 		d.Register(core.AppStore, core.ServiceAPI, core.ActUpdates, d.storeUpdates)
@@ -287,6 +288,20 @@ func (d *Dispatcher) storeUninstall(ctx context.Context, rq *Call) ([]byte, erro
 		return nil, err
 	}
 	code, err := d.Store.Uninstall(ctx, appstore.UninstallRequest{Carried: c, Params: p})
+	return storeAnswer(code, err)
+}
+
+// storeDeleteData answers cd.store/controller/delete-data.
+func (d *Dispatcher) storeDeleteData(ctx context.Context, rq *Call) ([]byte, error) {
+	p, ok := rq.Params.(*core.AppParams)
+	if !ok {
+		return nil, failWhy(wire.CodeProtocol, reason.Params)
+	}
+	c, err := carried(rq)
+	if err != nil {
+		return nil, err
+	}
+	code, err := d.Store.DeleteData(ctx, appstore.DeleteDataRequest{Carried: c, Params: p})
 	return storeAnswer(code, err)
 }
 
