@@ -26,3 +26,13 @@ classes/serve TestAttackContainerEscape
 # The attack of 06.12.2026: an app writes the podman configuration of its own
 # user through /data. Needs root, useradd and rootless podman for a system user.
 classes/runtime TestAttackAppWritesThePodmanConfigurationOfItsUser
+
+# DropUser on a real app user: refused while its container runs, and once the
+# container is gone the user goes, no process of it stays, and another app's
+# container runs on. Needs root, useradd and rootless podman for a system user.
+classes/runtime TestDropUserOnRealPodman
+
+# A15: a program the app wrote into /data does not run (noexec on /data); the
+# same bytes run as /cd/cd-hold. Needs root, useradd and rootless podman for a
+# system user.
+classes/runtime TestAttackAppRunsAProgramOutOfData
