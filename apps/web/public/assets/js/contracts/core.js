@@ -78,6 +78,7 @@ export const ACT_UNINSTALL = "uninstall";
 export const ACT_DELETE_DATA = "delete-data";
 export const ACT_STAGE = "stage";
 export const ACT_INSTALL = "install";
+export const ACT_MIGRATE = "migrate";
 
 // MAX_NOTICE limits the body of a "notify" control message, and
 // MAX_TRANSFER_HEADER the JSON header of a file the API sends a controller
@@ -153,6 +154,7 @@ export const ACTIONS = Object.freeze([
   [APP_STORE, SERVICE_CONTROLLER, ACT_DELETE_DATA, true, true, true, FLOW_CALL, 0],
   [APP_STORE, SERVICE_CONTROLLER, ACT_STAGE, true, false, false, FLOW_TRANSFER, MAX_TRANSFER_IN],
   [APP_STORE, SERVICE_CONTROLLER, ACT_INSTALL, true, true, true, FLOW_CALL, 0],
+  [APP_STORE, SERVICE_CONTROLLER, ACT_MIGRATE, true, true, true, FLOW_CALL, 0],
   [APP_STORE, SERVICE_CONTROLLER, ACT_LICENSE, true, false, true, FLOW_IN, MAX_LICENSE_IN],
 ].map(([app, service, name, admin, root, changes, flow, maxIn]) =>
   Object.freeze({ app, service, name, admin, root, changes, flow, maxIn })));
@@ -369,6 +371,7 @@ const PARAMS_OF = {
   "cd.store/controller/delete-data": KIND_APP,
   "cd.store/controller/stage": KIND_STAGE,
   "cd.store/controller/install": KIND_INSTALL,
+  "cd.store/controller/migrate": KIND_INSTALL,
   "cd.store/controller/license": KIND_APP,
 };
 
@@ -635,6 +638,7 @@ const RESULTS = {
   "cd.store/delete-data": { shape: noneShape, items: {}, check: () => true },
   "cd.store/stage": { shape: noneShape, items: {}, check: () => true },
   "cd.store/install": { shape: noneShape, items: {}, check: () => true },
+  "cd.store/migrate": { shape: noneShape, items: {}, check: () => true },
 };
 
 // RESULT_SHAPES is the form of every action's result, taken out of the one
