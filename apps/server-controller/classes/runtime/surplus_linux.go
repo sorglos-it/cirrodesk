@@ -61,6 +61,36 @@ func killTask(pid int, start uint64) error {
 	return nil
 }
 
+// killUID ends one process of an app's user, and only while it still is one.
+//
+// The same handle as killTask, for the same reason: the number is turned into a
+// handle first, and only then is the uid read again - through /proc, but of a
+// process the handle holds, so the number cannot have gone to somebody else in
+// between. A process that is gone, or that by now runs as another uid, gets no
+// signal. Whether all of the user's processes really ended is the caller's
+// look afterwards (endUser), not this one's.
+func killUID(pid int, uid uint32) error {
+	if pid <= 1 || uid == 0 {
+		return fmt.Errorf("the number %d of uid %d is never a process of an app's user to end", pid, uid)
+	}
+	fd, _, errno := syscall.Syscall(sysPidfdOpen, uintptr(pid), 0, 0)
+	if errno != 0 {
+		if errno == syscall.ESRCH {
+			return nil
+		}
+		return fmt.Errorf("pidfd_open %d: %w", pid, errno)
+	}
+	defer syscall.Close(int(fd))
+	if !usesUID(pid, uid) {
+		return nil
+	}
+	if _, _, errno := syscall.Syscall6(sysPidfdSendSignal, fd,
+		uintptr(syscall.SIGKILL), 0, 0, 0, 0); errno != 0 && errno != syscall.ESRCH {
+		return fmt.Errorf("pidfd_send_signal %d: %w", pid, errno)
+	}
+	return nil
+}
+
 // The two numbers are the same on every architecture Linux offers them on;
 // they are written out here because the standard library does not name them.
 const (
