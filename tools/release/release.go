@@ -80,6 +80,9 @@ func probe(p Part) *store.Release {
 		Seq:     1,
 		Issued:  1,
 		Version: "1.0.0",
+		// Validate wants all five program numbers (question 31); the probe
+		// is about parts, so any valid ones do.
+		Programs: store.Programs{Web: "1.0.0", API: "1.0.0", Store: "1.0.0", DB: "1.0.0", Controller: "1.0.0"},
 		Files: []store.File{{
 			Part:   p.Name,
 			Arch:   p.Arch,

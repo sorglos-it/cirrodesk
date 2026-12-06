@@ -18,7 +18,10 @@ einem Server (Entwurf 4.8); wie der Stick signiert, wird vor dem ersten Release 
   Katalogeintrag.
 - Kataloge, Lizenzen und Releases signiert es mit ihrem Zweck (`sign.PurposeCatalog`,
   `sign.PurposeLicense`, `sign.PurposeRelease`). Ein neues Feld darin gibt es nur mit einem neuen
-  Zweck (`shared/README.md`, Regel „Signierte Dokumente, die bleiben“).
+  Zweck (`shared/README.md`, Regel „Signierte Dokumente, die bleiben“; bis zum ersten cd-Release
+  ändert sich `release/v1` an Ort und Stelle, ebenda).
+- `cd-store release` verlangt `-programs` mit den fünf Programmnummern neben der Release-Nummer
+  (Frage 31).
 
 ## Fertig, wenn
 
