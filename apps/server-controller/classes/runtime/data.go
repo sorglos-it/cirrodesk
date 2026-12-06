@@ -178,8 +178,78 @@ func EnsureData(ctx context.Context, app string, u User, serverKey []byte) (stri
 	if err := paths.chmod(dir, 0o700); err != nil {
 		return "", err
 	}
+	// After the policy, so the folder is encrypted with the rest.
+	if err := ensureDataSub(dir+"/"+DataSub, u); err != nil {
+		return "", err
+	}
 	ok = true
 	return dir, nil
+}
+
+// DataSub is the folder below the data directory of an app that its container
+// sees as /data, and the only one it sees. The data directory itself is the
+// home of the app's user, where rootless podman reads its configuration and
+// keeps its store (user.go), and none of that may be within the app's reach.
+const DataSub = "data"
+
+// ErrDataSub reports a folder DataSub that is not what it has to be: a
+// directory and no link, the app's user's own, 0700.
+var ErrDataSub = errors.New("runtime: the data folder of the app is not a directory of its own user with mode 0700")
+
+// ensureDataSub makes DataSub, hands it to the app's user and tightens it.
+//
+// Everything after the mkdir goes through one descriptor opened without
+// following a link. Before 06.12.2026 the container saw the whole data
+// directory, so on a machine that ran an older controller the app may have
+// left a link named data there - and on an update its old container is still
+// running while this call runs, so a look first and a chown or chmod by name
+// afterwards could be handed to whatever the link was turned to in between.
+// A descriptor is the directory that was looked at, and nothing else.
+func ensureDataSub(sub string, u User) error {
+	if err := paths.mkdir(sub, 0o700); err != nil && !os.IsExist(err) {
+		return err
+	}
+	f, err := openDirNoFollow(sub)
+	if err != nil {
+		return errors.Join(ErrDataSub, err)
+	}
+	defer f.Close()
+	if err := f.Chown(int(u.UID), int(u.GID)); err != nil {
+		return err
+	}
+	if err := f.Chmod(0o700); err != nil {
+		return err
+	}
+	fi, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	return dataSubIs(sub, fi, u.UID, u.GID)
+}
+
+// checkDataSub holds the folder that becomes /data against what ensureDataSub
+// made of it, by Lstat: Create calls it right before the mount, because
+// nothing between EnsureData and Create keeps an app from having changed it.
+func checkDataSub(dir string, uid, gid uint32) error {
+	fi, err := os.Lstat(dir)
+	if err != nil {
+		return errors.Join(ErrDataSub, err)
+	}
+	return dataSubIs(dir, fi, uid, gid)
+}
+
+func dataSubIs(dir string, fi fs.FileInfo, uid, gid uint32) error {
+	if !fi.IsDir() || fi.Mode()&fs.ModeSymlink != 0 {
+		return errors.Join(ErrDataSub, errors.New(dir+" is no directory"))
+	}
+	if fi.Mode().Perm() != 0o700 {
+		return errors.Join(ErrDataSub, errors.New(dir+" has mode "+fi.Mode().Perm().String()))
+	}
+	ou, og, ok := fileOwner(fi)
+	if !ok || ou != uid || og != gid {
+		return errors.Join(ErrDataSub, errors.New(dir+" is not the app's user's own"))
+	}
+	return nil
 }
 
 // UnlockData puts the key of app back into the keyring of the filesystem. The
@@ -242,9 +312,12 @@ func DropData(ctx context.Context, app string) error {
 	return nil
 }
 
-// DataSize is how many bytes the app keeps. It counts the files under the
-// directory of this app and follows no link out of it: a link is a way to make
-// the size of one app answer for the files of something else.
+// DataSize is how many bytes the app keeps. It counts the files under DataSub,
+// what the app sees as /data, and follows no link out of it: a link is a way to
+// make the size of one app answer for the files of something else. That holds
+// for DataSub itself as well - WalkDir does not follow a link it starts on.
+// The store of podman beside it is not counted: it is the image, which the
+// store can hand out again, and not what the app wrote.
 //
 // An app without a directory has no data, and that is 0 and not an error - it
 // is the answer before the first install.
@@ -252,7 +325,7 @@ func DataSize(app string) (int64, error) {
 	if !wire.ValidAppID(app) {
 		return 0, ErrApp
 	}
-	dir := DataDirOf(app)
+	dir := DataDirOf(app) + "/" + DataSub
 	var total int64
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {

@@ -48,5 +48,18 @@
   "store.confirm.short": "Die Bestätigung hat nicht gereicht. Bitte es noch einmal versuchen.",
   "store.node.refused": "Das hat der Rechner nicht angenommen. Bitte es noch einmal versuchen.",
   "store.node.says": "Der Rechner sagt: {text}",
-  "store.node.noroot": "Auf diesem Server fehlen dafür die Systemrechte. Vergeben werden sie in „Benutzer und Rechte“, Reiter „Server“, mit „Systemrechte ändern“."
+  "store.node.noroot": "Auf diesem Server fehlen dafür die Systemrechte. Vergeben werden sie in „Benutzer und Rechte“, Reiter „Server“, mit „Systemrechte ändern“.",
+  "store.inst.deactivate": "Deaktivieren",
+  "store.inst.deactivate.for": "{name} deaktivieren",
+  "store.inst.deactivated": "Die App ist deaktiviert. Ihre Daten bleiben erhalten.",
+  "store.inst.dataonly": "Nur noch aufgehobene Daten ({size})",
+  "store.inst.wipe": "Aufgehobene Daten löschen",
+  "store.inst.wipe.for": "Aufgehobene Daten von {name} löschen",
+  "store.inst.wipe.ask": "Die aufgehobenen Daten von {name} ({size}) werden endgültig gelöscht. Das lässt sich nicht rückgängig machen.",
+  "store.inst.wipe.yes": "Endgültig löschen",
+  "store.inst.wipe.yes.for": "Aufgehobene Daten von {name} endgültig löschen",
+  "store.inst.wipe.no": "Abbrechen",
+  "store.inst.wiped": "Die aufgehobenen Daten sind gelöscht.",
+  "store.inst.dataonly.nosize": "Nur noch aufgehobene Daten",
+  "store.inst.wipe.ask.nosize": "Die aufgehobenen Daten von {name} werden endgültig gelöscht. Das lässt sich nicht rückgängig machen."
 }

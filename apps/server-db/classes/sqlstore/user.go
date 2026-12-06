@@ -1,6 +1,7 @@
 package sqlstore
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
@@ -15,8 +16,15 @@ const (
 	userWithID = "SELECT id FROM cd_user WHERE id = ?"
 	userUpdate = "UPDATE cd_user SET name = ?, roles = ?, totp = ?, locked = ?, failures = ?, last_login = ? WHERE id = ?"
 	userInsert = "INSERT INTO cd_user (id, name, roles, totp, locked, failures, last_login) VALUES (?, ?, ?, ?, ?, ?, ?)"
-	userList   = "SELECT id, name, roles, totp, locked, failures, last_login FROM cd_user ORDER BY name"
-	userDelete = "DELETE FROM cd_user WHERE id = ?"
+	// userLogin is userUpdate without the TOTP (dbapi.Store.UserLogin).
+	userLogin  = "UPDATE cd_user SET name = ?, roles = ?, locked = ?, failures = ?, last_login = ? WHERE id = ?"
+	userTOTPOf = "SELECT totp FROM cd_user WHERE id = ?"
+	// userSetTOTP holds its condition in the statement as well as in Go: the
+	// UPDATE judges the row as it is when it writes, the SELECT before it as
+	// it was when it read.
+	userSetTOTP = "UPDATE cd_user SET totp = ? WHERE id = ? AND totp = ?"
+	userList    = "SELECT id, name, roles, totp, locked, failures, last_login FROM cd_user ORDER BY name"
+	userDelete  = "DELETE FROM cd_user WHERE id = ?"
 
 	sessionSelect = "SELECT token, user_id, cert, proof, api_key, api_cert, created, expires, seen FROM cd_session WHERE token = ?"
 	sessionUpdate = "UPDATE cd_session SET user_id = ?, cert = ?, proof = ?, api_key = ?, api_cert = ?, " +
@@ -114,14 +122,13 @@ func scanUser(scan func(...any) error) (dbapi.User, error) {
 // Asked, and not counted. How many rows an UPDATE affected is not one number
 // everywhere: it is the rows it matched, or only the rows it really changed,
 // depending on the driver - on MariaDB that is the ClientFoundRows flag of the
-// DSN, and nothing in this repository opens a MariaDB connection yet, so
-// nobody sets it today. put rests on that flag and says so, LockTake beside it
-// names who will have to set it, and put has no key of its own to ask the
-// database with; here the key is at hand. Read off the count, the answer of
-// this method would hang on that flag: the same user written again unchanged
-// leaves a driver that counts changed rows nothing to count, the INSERT behind
-// it then breaks on the primary key, and a valid repeated write would come
-// back as ErrInvalid. TestUserPutAnswersTheSameHoweverRowsAreCounted makes
+// DSN, which nodeConfig in classes/mariadb sets today. put rests on that flag
+// and says so, LockTake beside it as well, and put has no key of its own to
+// ask the database with; here the key is at hand. Read off the count, the
+// answer of this method would hang on that one flag: the same user written
+// again unchanged leaves a driver that counts changed rows nothing to count,
+// the INSERT behind it then breaks on the primary key, and a valid repeated
+// write would come back as ErrInvalid. TestUserPutAnswersTheSameHoweverRowsAreCounted makes
 // SQLite count the other way and puts both sets of answers side by side.
 //
 // That second round is the correction of a sentence that stood here and was
@@ -142,6 +149,17 @@ func scanUser(scan func(...any) error) (dbapi.User, error) {
 // another writer puts that row there between the two statements, because on
 // SQLite a writer holds the database while it writes.
 func (s *store) UserPut(ctx context.Context, u dbapi.User) error {
+	return s.userWrite(ctx, u, false)
+}
+
+// UserLogin is UserPut without the TOTP: the UPDATE leaves the column alone,
+// and a row it makes starts without one. Same transaction, same name check.
+func (s *store) UserLogin(ctx context.Context, u dbapi.User) error {
+	u.TOTP = nil
+	return s.userWrite(ctx, u, true)
+}
+
+func (s *store) userWrite(ctx context.Context, u dbapi.User, login bool) error {
 	roles, ok := joinList(u.Roles)
 	if u.ID == "" || u.Name == "" || !okKey(u.ID) || !okKey(u.Name) || !ok || !okDoc(u.TOTP) {
 		return dbapi.ErrInvalid
@@ -155,8 +173,15 @@ func (s *store) UserPut(ctx context.Context, u dbapi.User) error {
 			return dbapi.ErrInvalid
 		}
 		for round := range 2 {
-			res, err := tx.ExecContext(ctx, userUpdate, []byte(u.Name), []byte(roles), blob(u.TOTP),
-				u.Locked, int64(u.Failures), u.LastLogin, []byte(u.ID))
+			var res sql.Result
+			var err error
+			if login {
+				res, err = tx.ExecContext(ctx, userLogin, []byte(u.Name), []byte(roles),
+					u.Locked, int64(u.Failures), u.LastLogin, []byte(u.ID))
+			} else {
+				res, err = tx.ExecContext(ctx, userUpdate, []byte(u.Name), []byte(roles), blob(u.TOTP),
+					u.Locked, int64(u.Failures), u.LastLogin, []byte(u.ID))
+			}
 			if err != nil {
 				if s.d.Duplicate(err) {
 					return dbapi.ErrInvalid // the rename met the name index
@@ -200,6 +225,50 @@ func (s *store) UserPut(ctx context.Context, u dbapi.User) error {
 		return nil
 	})
 	return err
+}
+
+// UserSetTOTP changes the factor only from what the caller read. Both values
+// go through blob: a nil would bind as NULL, "totp = NULL" matches no row and
+// "SET totp = NULL" breaks NOT NULL, and the memory store cannot show either,
+// since for it nil and empty are the same (dbtest, "user totp").
+//
+// was equal to next is answered before the UPDATE, so the answer does not hang
+// on how the driver counts: one that counts only changed rows reads an UPDATE
+// that changes nothing as 0, which would be taken for a writer in between. The
+// MariaDB connection counts matched rows today (nodeConfig sets
+// ClientFoundRows), but that is one flag away;
+// TestLoginAndTOTPAnswerTheSameHoweverRowsAreCounted holds both ways.
+func (s *store) UserSetTOTP(ctx context.Context, id string, was, next []byte) error {
+	if id == "" || !okKey(id) || !okDoc(next) {
+		return dbapi.ErrInvalid
+	}
+	return s.write(ctx, func(tx *sql.Tx) error {
+		var have []byte
+		switch err := tx.QueryRowContext(ctx, userTOTPOf, []byte(id)).Scan(&have); {
+		case errors.Is(err, sql.ErrNoRows):
+			return dbapi.ErrNotFound
+		case err != nil:
+			return err
+		}
+		if !bytes.Equal(have, was) {
+			return dbapi.ErrUsed
+		}
+		if bytes.Equal(was, next) {
+			return nil
+		}
+		res, err := tx.ExecContext(ctx, userSetTOTP, blob(next), []byte(id), blob(was))
+		if err != nil {
+			return err
+		}
+		n, err := res.RowsAffected()
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return dbapi.ErrUsed // changed between the SELECT and the UPDATE
+		}
+		return nil
+	})
 }
 
 func (s *store) UserGet(ctx context.Context, id string) (dbapi.User, error) {

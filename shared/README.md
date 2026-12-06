@@ -197,11 +197,12 @@ Sie kommt als Vertragsänderung nach der Freigabe der Verträge und vor den Plä
 | `ulh/` | `host.sh` (von Hand) prüft Hosts wie die ulh-Skripte, getestet von `TestHostScript` | von Hand |
 | `session.json` | Client- und API-Zertifikat, dazu abgelehnte (`apiRejects`, `clientRejects`); `login`: `key` (`config.API.ChallengeKey` der Installation), `totpShare`, `maxLifetime`, `built` (Antworten von `session.Challenge`: für `carol` aus `trust`, erfunden für drei unbekannte Namen, `mallory` zweimal – nur `nonce` und `now` dürfen sich unterscheiden) und `cases` (Antworten für `session.ParseLoginChallenge`, gültige und ungültige: die gültige nennt beide Passkeys von `carol` mit `credId` und `kid`, dazu ihr `kdf`; abgelehnt werden unter anderem ein Eintrag ohne `kid`, mit falscher Länge, ohne base64url, doppelt, mit unbekanntem Feld daneben, dazu ein `rp.id`, das kein DNS-Name ist, `now` von 0 und `maxLifetime` von 0); `setup`: Einmal-Code, getippte Formen (`typed`), Angebote (`offers`, darunter eines, dessen Knotenadresse keine Tunnel-Adresse ist) und Anfragen (`requests`) der Ersteinrichtung, gültige und ungültige | `session`: `TestVectors` |
 | `task.json` | Root-Aufgabe (`deactivate`) und erneute Bestätigung | `task`: `TestVectors` |
+| `totp.json` | RFC 6238, Anhang B, HMAC-SHA1, Schlüssel `12345678901234567890`: sechs Zeitpunkte mit Zeitschritt, achtstelligem Code der RFC und dessen letzten sechs Ziffern | von Hand (RFC); geprüft von `login`: `TestMatchStepKnowsTheVectorsOfRFC6238` |
 | `wire.json` | `frames`, `badFrames`, `grants`, `opens`, `closes`, `e2e` (innere Nachrichten), `controls` (`wire.ControlAllowed`) | `wire`: `TestVectors` |
 | `noise.json` | ein Ende-zu-Ende-Handschlag mit festen Schlüsseln und Transportnachrichten; `prologues`: je ein OPEN mit seinen `params`- und `task`-Bytes (base64url, leer, wenn das Feld fehlt), Prolog und Nachricht 1 | `noisep`: `TestVectors` |
 | `tunnel.json` | Kopplungscode (mit `tls`) mit MAC und Fingerabdruck, `pairCheck` (`tunnel.PairCode.Check`), `join` (Beitrittscode und Anfrage mit `node`, `tls`, `url`, MAC nach `tunnel.JoinMAC` und `fingerprint` nach `tunnel.JoinFingerprint`), `tlsPin` (Fingerabdruck von `tls/api.pem`) | `tunnel`: `TestVectors` |
 | `tls/` | `api.pem`: TLS-Zertifikat von `api-1` aus `trust.json`; `pin.sh` (von Hand) rechnet den Fingerabdruck wie `trust.TLSPin`, geprüft von `TestTLSPinScript` | `tunnel`: `TestVectors` |
-| `core.json` | ein Beispiel-Ergebnis je Kern-Aktion mit Ergebnis (auch `cd.desktop/ui-proof` und `cd.users/pending-api`; Kopplungs- und Beitrittscode sind echte Codes zur Fassung „genesis“ aus `trust.json`, `cd.store/catalog` ein echter Katalog des globalen Stores; `cd.users/nodes` ein Controller und ein fehlender API-Server mit `kind` und `since`, `entry` in `cd.desktop/apps` die erste Seite, `cd.store/updates` mit einer Zeile `needsgrants`), dazu `notice`; unter `empty` die elf Ergebnisse, die Listen sind, leer, wie `core.EncodeResult` sie schickt (`[]`) | `core`: `TestExamples` |
+| `core.json` | ein Beispiel-Ergebnis je Kern-Aktion mit Ergebnis (auch `cd.desktop/ui-proof` und `cd.users/pending-api`; Kopplungs- und Beitrittscode sind echte Codes zur Fassung „genesis“ aus `trust.json`, `cd.store/catalog` ein echter Katalog des globalen Stores; `cd.users/nodes` ein Controller, ein fehlender API-Server mit `kind` und `since` und ein MariaDB-Knoten mit `kind` `db`, dessen `node` `<host>:<port>` ist (`trust.ValidHostPort`, alle anderen `wire.ValidName`), `entry` in `cd.desktop/apps` die erste Seite, `cd.store/updates` mit einer Zeile `needsgrants`), dazu `notice`; unter `empty` die elf Ergebnisse, die Listen sind, leer, wie `core.EncodeResult` sie schickt (`[]`) | `core`: `TestExamples` |
 | `uiproof.json` | UI-Beweise gegen eine Vertrauensliste (`trust`): je Fall App, Version, Beweis, die UI-Prüfsumme, die er belegt, und ob er gilt | `core`: `TestUIProofVectors` |
 | `store.json`, `pack.json` | Katalog (mit `ui` je Version), Lizenz und Release, je mit abgelehnten: `catalogRejects` (darunter sieben Adressen, die die Grammatik brechen), `licenseRejects` (darunter eine Lizenz für eine andere App), `releaseRejects`; dazu die Werte zum Prüfen (`store`, `installation`, `installKey`, `licenseApp`, `catalogLastSeq`, `releaseLastSeq`); Verschlüsselung der Kauf-Apps | `store`: `TestVectors`, `TestPackVectors` |
 | `packui.json` | Pakete, wie `cd-store pack` sie schreibt, mit dem ui-tar von `store.PackageUI` und dessen SHA-256 | `store`: `TestPackageUIVectors` |
@@ -276,6 +277,7 @@ Vorher prüft das Budget in einem Durchgang, der nichts aufbaut:
 | Steuernachricht `hello` | `tunnel.ParseHello` | `tunnel.MaxHello` (4096) | `roles` 4 |
 | Steuernachricht `status` | `tunnel.ParseStatus` | `wire.MaxPayload` | `apps` 256 (`tunnel.MaxStatusApps`), `components` 3 (Map) |
 | Steuernachricht `notify` | `core.ParseNotice` | `core.MaxNotice` (1024) | keine |
+| Antwort von `cd.store/controller/license` (`core.LicenseResult`) | `core.ParseLicenseResult` | `core.MaxLicenseResult` (1024) | keine |
 | Steuernachricht `update` | `store.ParseUpdateReport` | 4096 | keine |
 | OPEN im Tunnel | `tunnel.ParseOpen` | `wire.MaxOpenPayload` (40 KiB) | keine |
 | Kopplungs- und Beitrittscode | `tunnel.ParsePairCode`, `tunnel.ParseJoinCode` | `tunnel.MaxPairCode` (1024, der ganze Code) | keine |
@@ -295,8 +297,8 @@ Vorher prüft das Budget in einem Durchgang, der nichts aufbaut:
 | `trust-anchor.json` | `config.LoadAnchor` | `config.MaxConfig` | keine |
 
 Antworten der API, für die Go keinen Parser hat (etwa `session.LoginResult` und die Ergebnisse in
-`core.json` außer dem UI-Beweis), liest das Webinterface nach den Regeln 1, 3 bis 8 und 12 bis 14;
-ein Ergebnis hat höchstens `wire.MaxCallResult` Byte.
+`core.json` außer dem UI-Beweis und `core.LicenseResult`), liest das Webinterface nach den Regeln 1,
+3 bis 8 und 12 bis 14; ein Ergebnis hat höchstens `wire.MaxCallResult` Byte.
 
 ## Vor dem WebSocket
 
@@ -355,6 +357,17 @@ erreichbar).
   oder abgelaufene Sitzung. `E_LOCKED` kommt mit `Retry-After` in Sekunden. Die Sperre gilt je
   Anmeldename, auch für Namen, die es nicht gibt, damit auch `E_LOCKED` nie verrät, ob ein Benutzer
   existiert.
+- **TOTP** (RFC 6238, SHA1, 6 Ziffern, 30 s, dazu je ein Zeitschritt davor und danach): Jeder
+  Zeitschritt gilt je Benutzer nur einmal, bei der Anmeldung wie bei `cd.desktop/totp-confirm`
+  und `totp-off`. Die API merkt sich den Schritt, zu dem der Code gehört (nicht den von jetzt),
+  mit `dbapi.OnceTOTP` (Wert: Benutzer-ID und Schritt als 8 Byte big endian) bis zum Ende des
+  Fensters, in dem er gilt, `(Schritt + 2) · 30`. Ein schon benutzter Code ist ein falscher
+  Code: gleiche Antwort, gleiche Sperre. Prüfwerte: `totp.json`.
+- **Benutzerzeile** (`dbapi.User`): Nichts wird ganz aus einem früheren `UserGet` zurückgeschrieben,
+  sonst setzte ein gleichzeitiger Schreiber das TOTP zurück. Die Anmeldung schreibt mit
+  `dbapi.Store.UserLogin` alles außer TOTP. TOTP ändert nur `dbapi.Store.UserSetTOTP` und nur von
+  dem Wert aus, den der Aufrufer gelesen hat (sonst `dbapi.ErrUsed`). Bleibt: Eine Anmeldung, die
+  die Zeile vor dem Einschalten las, kommt noch ohne Code durch; das ist kein verlorenes Update.
 - Cookie `cd_session` (`session.CookieName`): base64url von 32 Zufallsbytes, dazu
   `Path=/api/; Secure; HttpOnly; SameSite=Strict` (`session.CookieAttributes`), ohne `Domain` und
   ohne `Max-Age`; die Datenbank kennt nur `session.TokenHash` der 32 Bytes. Abmelden löscht es mit
