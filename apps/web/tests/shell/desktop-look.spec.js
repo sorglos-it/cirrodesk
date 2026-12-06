@@ -20,6 +20,10 @@ async function enter(shell) {
   }
   await desktopWorld(shell);
   await signIn(shell, { standIn: false });
+  // On the real session the app list comes over the link a moment after the
+  // band stands, and a case that reads the dock at once read it empty
+  // (measured: webkit, 1 of 174). So the list has to have arrived first.
+  await expect(shell.locator('#dock .dapp[data-app="org.sorglos.terminal"]')).toBeVisible();
 }
 
 test.beforeEach(async ({ shell }) => {

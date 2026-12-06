@@ -33,6 +33,9 @@ test.beforeEach(async ({ shell }, info) => {
   } else {
     await desktopWorld(shell);
     await signIn(shell, { standIn: false });
+    // The app list comes over the link a moment after the band stands; see
+    // enter() in desktop-look.spec.js for the measurement.
+    await expect(shell.locator('#dock .dapp[data-app="org.sorglos.terminal"]')).toBeVisible();
   }
   await expectDesktop(shell);
 });
