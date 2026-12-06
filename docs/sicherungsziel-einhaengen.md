@@ -91,8 +91,10 @@ Gruppe). *Die genauen Rechte sind noch mit `cd-ulh` abzugleichen, der die Ordner
 
 - **root** muss in `/var/backups/cd` schreiben können; die Sicherung schreibt als root.
 - Der Benutzer von `cd-api` braucht Schreibrecht auf `api/`. Auf einer NFS-Freigabe heißt das:
-  die Freigabe darf root nicht auf „nobody" abbilden (`no_root_squash`) oder muss diesen
-  Benutzer kennen. Auf SMB setze `uid=` und `gid=` dieses Benutzers statt `0`.
+  Exportiere mit `root_squash` und bilde root über `anonuid=` und `anongid=` auf einen **eigenen
+  Benutzer** ab, dem der Exportordner auf dem NAS gehört. Die Dateien sind ohnehin verschlüsselt,
+  und `no_root_squash` gäbe dem Rechner root auf dem NAS. Nimm `no_root_squash` nur als
+  Notlösung. Auf SMB setze `uid=` und `gid=` dieses Benutzers statt `0`.
 - Die Dienste öffnen den Ordner beim Start. Wer das Gerät **danach** einhängt, startet sie neu; bis
 dahin lehnen Sicherung und Liste mit „backup folder was mounted or replaced after the start;
 restart the service" ab, statt in den verdeckten Ordner auf der Systemplatte zu schreiben:
