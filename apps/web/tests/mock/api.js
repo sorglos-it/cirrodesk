@@ -586,6 +586,11 @@ class Conn {
     this.state = state;          // the logged-in session: client cert and keys
     this.transport = null;
     this.channels = new Map();
+    // Numbers whose CLOSE has come from the client. The contract says what a
+    // side does with a frame that is still under way for one of them: drop it
+    // without an answer (shared/wire, "Closing"). Not knowing the number is
+    // a different case and stays an error.
+    this.gone = new Set();
     this.queue = Promise.resolve();   // one chain, so no two seals overlap
     this.dead = false;
   }
@@ -660,6 +665,7 @@ class Conn {
     }
     if (frame.type === wire.TYPE_OPEN) { await this.onOpen(frame); return; }
     const ch = this.channels.get(frame.channel);
+    if (ch === undefined && this.gone.has(frame.channel)) return;
     if (ch === undefined) throw new Error("mock: unknown channel");
     if (frame.type === wire.TYPE_GRANT) { ch.addCredit(wire.parseGrant(frame.payload).credit); return; }
     if (frame.type === wire.TYPE_DATA) { await this.onData(ch, frame.payload); return; }
@@ -670,6 +676,7 @@ class Conn {
       ch.closed = true;
       ch.addCredit(0);
       this.channels.delete(ch.number);
+      this.gone.add(ch.number);
       return;
     }
     throw new Error("mock: frame");
@@ -690,6 +697,7 @@ class Conn {
     if (this.channels.size >= wire.MAX_SESSION_CHANNELS) throw new Error("mock: too many channels");
     const open = wire.parseOpen(frame.payload);
     if (this.channels.has(frame.channel)) throw new Error("mock: channel in use");
+    this.gone.delete(frame.channel);
     const ch = new MockChannel(this, frame.channel, open);
     this.channels.set(frame.channel, ch);
     if (wire.CORE_APP(open.app)) {
@@ -788,7 +796,10 @@ class Conn {
     await ch.data(await ch.transport.seal(wire.e2e(wire.E2E_END, body)));
     await ch.eof();
     await ch.ok();
-    this.channels.delete(ch.number);
+    // The channel stays until the client's CLOSE comes: its EOF and its CLOSE
+    // are on their way, and the mock that forgot the number here took them for
+    // a protocol error and shut the whole socket - a race the client loses
+    // whenever it is slower than the mock.
   }
 
   // EOF from the client is what starts a call: its input is complete.
