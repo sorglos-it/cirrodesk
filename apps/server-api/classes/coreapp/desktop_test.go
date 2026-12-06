@@ -11,6 +11,8 @@ import (
 	"github.com/pquerna/otp/totp"
 
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/controllers"
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/lock"
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/reason"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/rights"
 	"github.com/sorglos-it/cirrodesk/shared/core"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
@@ -473,7 +475,121 @@ func TestTOTPOffWithoutTheFactorIsRefused(t *testing.T) {
 	}
 }
 
+// TestTOTPBeginIsRefusedWhileTOTPIsOn holds that a factor that is on is not
+// replaced without a code of it: begin and confirm would otherwise swap the
+// authenticator of whoever holds the session.
+func TestTOTPBeginIsRefusedWhileTOTPIsOn(t *testing.T) {
+	fx := newFixture(t)
+	fx.totpOn(t)
+	before := fx.totpOf(t)
+	c := fx.Open(t, wire.Open{App: core.AppDesktop, Service: core.ServiceAPI,
+		Action: core.ActTOTPBegin, Window: wire.MinWindow})
+	if cl := c.closed(t); cl.Code != wire.CodeForbidden || cl.Message != string(reason.FactorOn) {
+		t.Fatalf("close %+v", cl)
+	}
+	if !bytes.Equal(fx.totpOf(t), before) {
+		t.Fatal("a refused begin changed the factor")
+	}
+}
+
+// TestTOTPConfirmIsRefusedWhenTOTPCameOnMeanwhile holds the same rule where
+// the row is written: a secret begun while the factor was off does not land
+// over one switched on since.
+func TestTOTPConfirmIsRefusedWhenTOTPCameOnMeanwhile(t *testing.T) {
+	fx := newFixture(t)
+	var begin core.TOTPBegin
+	if err := json.Unmarshal(fx.call(t, core.ActTOTPBegin, ""), &begin); err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	row, err := fx.S.DB.UserGet(ctx, fx.AdminID)
+	if err != nil {
+		t.Fatalf("user: %v", err)
+	}
+	row.TOTP = []byte("sealed elsewhere")
+	if err := fx.S.DB.UserPut(ctx, row); err != nil {
+		t.Fatalf("put: %v", err)
+	}
+	c := fx.Open(t, wire.Open{App: core.AppDesktop, Service: core.ServiceAPI,
+		Action: core.ActTOTPConfirm, Window: wire.MinWindow,
+		Params: json.RawMessage(`{"code":"` + totpCode(t, begin.Secret) + `"}`)})
+	if cl := c.closed(t); cl.Code != wire.CodeForbidden || cl.Message != string(reason.FactorOn) {
+		t.Fatalf("close %+v", cl)
+	}
+	if string(fx.totpOf(t)) != "sealed elsewhere" {
+		t.Fatal("confirm wrote over a factor that is on")
+	}
+}
+
+func TestAWrongCodeForTOTPOffChangesNothing(t *testing.T) {
+	fx := newFixture(t)
+	fx.totpOn(t)
+	before := fx.totpOf(t)
+	if cl := fx.totpOff(t, "000000"); cl.Code != wire.CodeForbidden {
+		t.Fatalf("close %+v", cl)
+	}
+	if !bytes.Equal(fx.totpOf(t), before) {
+		t.Fatal("a wrong code changed the factor")
+	}
+}
+
+// TestTOTPOffLocksAfterWrongCodes holds that totp-off counts like a login:
+// after the two free failures the third counts, and then even the right code
+// waits, so six digits cannot be
+// guessed away one channel after the other.
+func TestTOTPOffLocksAfterWrongCodes(t *testing.T) {
+	fx := newFixture(t)
+	secret := fx.totpOn(t)
+	for i := range 3 {
+		if cl := fx.totpOff(t, "000000"); cl.Code != wire.CodeForbidden {
+			t.Fatalf("wrong code %d: close %+v", i, cl)
+		}
+	}
+	if cl := fx.totpOff(t, totpCode(t, secret)); cl.Code != wire.CodeLocked ||
+		cl.Message != string(reason.FactorLocked) {
+		t.Fatalf("close %+v", cl)
+	}
+	if fx.totpOf(t) == nil {
+		t.Fatal("a locked totp-off switched the factor off")
+	}
+}
+
+// TestTOTPOffSharesTheLoginCount holds that it is the same count as the
+// login's, one row per name: failures at login lock totp-off and the other
+// way round, so neither door doubles the guesses.
+func TestTOTPOffSharesTheLoginCount(t *testing.T) {
+	fx := newFixture(t)
+	secret := fx.totpOn(t)
+	for range 3 {
+		if err := lock.Fail(ctx, fx.S.DB, fx.AdminName, testNow); err != nil {
+			t.Fatalf("fail: %v", err)
+		}
+	}
+	if cl := fx.totpOff(t, totpCode(t, secret)); cl.Code != wire.CodeLocked {
+		t.Fatalf("close %+v", cl)
+	}
+}
+
 // --- helpers ---------------------------------------------------------------
+
+// totpOn switches TOTP on for the session's user and returns the secret.
+func (h *harness) totpOn(t *testing.T) string {
+	t.Helper()
+	var begin core.TOTPBegin
+	if err := json.Unmarshal(h.call(t, core.ActTOTPBegin, ""), &begin); err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	h.call(t, core.ActTOTPConfirm, `{"code":"`+totpCode(t, begin.Secret)+`"}`)
+	return begin.Secret
+}
+
+// totpOff tries totp-off with code and returns how the channel closed.
+func (h *harness) totpOff(t *testing.T, code string) wire.Close {
+	t.Helper()
+	c := h.Open(t, wire.Open{App: core.AppDesktop, Service: core.ServiceAPI,
+		Action: core.ActTOTPOff, Window: wire.MinWindow,
+		Params: json.RawMessage(`{"code":"` + code + `"}`)})
+	return c.closed(t)
+}
 
 // totpOf returns the sealed secret of the session's user, nil for none.
 func (h *harness) totpOf(t *testing.T) []byte {

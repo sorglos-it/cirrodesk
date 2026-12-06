@@ -441,7 +441,12 @@ gegenseitig aus (MAC über das Angebot der API und über Fassung 1).
   sich an, und die API kennt nur dessen öffentlichen Teil.
 - Der Passwortschlüssel übernimmt die Rolle des Passkeys: Er unterschreibt das
   Sitzungszertifikat, die Root-Aufgaben und die Vertrauensliste. Eine übernommene API kann also
-  auch mit Passwort keine Root-Aufgaben fälschen und kein Passwort mitschneiden.
+  keine Root-Aufgaben fälschen und kein Passwort mitschneiden. Das gilt voll für Admins mit
+  Passkey, für Admins mit Passwort nur, solange das Passwort nicht zu raten ist: Wer es errät,
+  hat den Schlüssel und unterschreibt mit einer übernommenen API Root-Aufgaben und neue Fassungen
+  der Vertrauensliste. TOTP hilft dagegen nicht, denn es prüft nur die API; die Controller sehen
+  es nie. Die Admin-Doku empfiehlt deshalb für Admins einen Passkey (berichtigt am 06.12.2026,
+  U19).
 - TOTP prüft die API. Es schützt die Anmeldung, falls jemand das Passwort stiehlt. Das
   Geheimnis dafür liegt verschlüsselt in der Datenbank.
 - Nach Fehlversuchen werden weitere Versuche verzögert und das Konto kurz gesperrt.
