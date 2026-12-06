@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -1821,5 +1822,161 @@ func TestUnpackPartNamesItsFilesUnpack(t *testing.T) {
 	// params need it); the migrations call this directly.
 	if _, err := unpackPart(dir+"/rel.tar", trust.AutoAPI, t.TempDir(), nil); !errors.Is(err, ErrVerify) {
 		t.Fatalf("no checksum: %v, want ErrVerify", err)
+	}
+}
+
+// failingReader gives the first n bytes of b, then the error of a broken disk.
+type failingReader struct {
+	b []byte
+	n int
+}
+
+var errEIO = errors.New("input/output error")
+
+func (r *failingReader) Read(p []byte) (int, error) {
+	if r.n == 0 {
+		return 0, errEIO
+	}
+	k := copy(p[:min(len(p), r.n)], r.b)
+	r.b, r.n = r.b[k:], r.n-k
+	return k, nil
+}
+
+func TestUnpackTakesAReadErrorOfTheFileForTheDiskWhereverItComes(t *testing.T) {
+	// The same EIO inside the tar and behind its end blocks is the same
+	// fault of the disk, not once a refused archive and once a disk error.
+	archive := partArchive(t, trust.AutoAPI, newProgram)
+	// Bytes behind the end blocks belong to the file and are read for the sum.
+	padded := append(slices.Clone(archive), make([]byte, 1024)...)
+	for name, n := range map[string]int{
+		"inside cd-api":         512 + 20,
+		"behind the end blocks": len(archive) + 10,
+	} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			_, err := unpackFrom(&failingReader{b: padded, n: n}, trust.AutoAPI, dir, sha(padded))
+			if !errors.Is(err, ErrDisk) || errors.Is(err, ErrVerify) || !errors.Is(err, errEIO) {
+				t.Fatalf("%v, want ErrDisk with the EIO and not ErrVerify", err)
+			}
+			if left, _ := os.ReadDir(dir); len(left) != 0 {
+				t.Errorf("left behind: %v", left)
+			}
+		})
+	}
+}
+
+// peekReader calls peek once, when the read first reaches byte at: behind the
+// tar's end blocks every program is written and the sum not yet checked.
+type peekReader struct {
+	r    *bytes.Reader
+	at   int64
+	peek func()
+}
+
+func (p *peekReader) Read(b []byte) (int, error) {
+	if pos := p.r.Size() - int64(p.r.Len()); p.peek != nil && pos >= p.at {
+		p.peek()
+		p.peek = nil
+	}
+	return p.r.Read(b)
+}
+
+func TestUnpackMakesNothingExecutableBeforeTheSumHasPassed(t *testing.T) {
+	archive := partArchive(t, trust.AutoAPI, newProgram)
+	padded := append(slices.Clone(archive), make([]byte, 1024)...)
+	execs := func(dir string) []string {
+		var x []string
+		es, _ := os.ReadDir(dir)
+		for _, e := range es {
+			if fi, err := e.Info(); err == nil && fi.Mode().Perm()&0o111 != 0 {
+				x = append(x, e.Name())
+			}
+		}
+		return x
+	}
+	for name, sum := range map[string][]byte{"the right sum": sha(padded), "a wrong sum": sha(archive)} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			var before []string
+			peeked := false
+			src := &peekReader{r: bytes.NewReader(padded), at: int64(len(archive)), peek: func() {
+				peeked, before = true, execs(dir)
+			}}
+			got, err := unpackFrom(src, trust.AutoAPI, dir, sum)
+			if !peeked {
+				t.Fatal("the read never got behind the end blocks")
+			}
+			if len(before) != 0 {
+				t.Errorf("executable before the sum was checked: %v", before)
+			}
+			if name == "a wrong sum" {
+				if !errors.Is(err, ErrVerify) {
+					t.Fatalf("%v, want ErrVerify", err)
+				}
+				if left, _ := os.ReadDir(dir); len(left) != 0 {
+					t.Errorf("left behind: %v", left)
+				}
+				return
+			}
+			if err != nil || len(got) != 3 {
+				t.Fatalf("%v %v", got, err)
+			}
+			// Windows has no execute bit; there the check above is all there is.
+			if runtime.GOOS != "windows" {
+				if x := execs(dir); len(x) != 3 {
+					t.Errorf("executable after the check: %v, want all three", x)
+				}
+			}
+		})
+	}
+}
+
+func TestInstallTakesAShortArchiveForABrokenFileNotADiskFault(t *testing.T) {
+	// The archive ends inside the body of cd-api, and the row's checksum is
+	// the one of exactly these bytes. The read fails, not the disk: the
+	// answer is ErrVerify, and "could not store the update" would send the
+	// admin to look at a disk that is fine.
+	f := apiFixture(t)
+	archive := partArchive(t, trust.AutoAPI, newProgram)
+	short := archive[:512+20]
+	mustWrite(t, f.stage+"/"+trust.AutoAPI, short)
+	f.sha = sha(short)
+	st := f.st.staged[trust.AutoAPI]
+	st.SHA256 = f.sha
+	f.st.staged[trust.AutoAPI] = st
+	_, err := f.run()
+	if !errors.Is(err, ErrVerify) || errors.Is(err, ErrDisk) {
+		t.Fatalf("%v, want ErrVerify and not ErrDisk", err)
+	}
+	if f.whichProgram() != "old" || f.storeProgram() != "old" {
+		t.Fatalf("cd-api is %s, cd-store is %s, want both untouched", f.whichProgram(), f.storeProgram())
+	}
+	if n := f.leftovers(); len(n) != 0 {
+		t.Errorf("left behind in BinDir: %v", n)
+	}
+}
+
+func TestRollbackPutsBackTheOtherProgramsWhenOneWillNotGo(t *testing.T) {
+	// cd-api cannot be put back - something that is no file stands under its
+	// name - and the rollback goes on with cd-store anyway, then reports the
+	// failure. Stopping at the first would leave the cd-store of the new
+	// release beside the old cd-api.
+	f := apiFixture(t)
+	mustWrite(t, f.bin+"/"+trust.AutoAPI+".prev", oldProgram)
+	if err := os.Remove(f.bin + "/" + trust.AutoAPI); err != nil {
+		t.Fatal(err)
+	}
+	mustMkdir(t, f.bin+"/"+trust.AutoAPI)
+	mustWrite(t, f.bin+"/"+trust.AutoAPI+"/x", []byte("x"))
+	mustWrite(t, f.bin+"/cd-store.prev", oldStoreProg)
+	mustWrite(t, f.bin+"/cd-store", newStoreProg)
+	if err := New(f.deps).Rollback(context.Background(), trust.AutoAPI); !errors.Is(err, ErrDisk) {
+		t.Fatalf("%v, want ErrDisk", err)
+	}
+	if f.storeProgram() != "old" {
+		t.Fatalf("cd-store is %s, want the old one back", f.storeProgram())
+	}
+	if len(f.svc.restarts) != 0 {
+		t.Errorf("restarts %v, want none - cd-api is not back", f.svc.restarts)
 	}
 }

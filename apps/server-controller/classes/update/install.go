@@ -783,15 +783,25 @@ func (m *Manager) Rollback(ctx context.Context, target string) error {
 	// The part's own program has a .prev, so this is no first install. A
 	// program of the part without one was new with the update, and going
 	// back takes it away again.
+	// One program that will not go back does not stop the others, so as much
+	// of the old release as can be is back. If cd-api itself fails, the new
+	// cd-api stays beside the old cd-store. That does no harm as long as
+	// nothing starts them: there is no restart on a failure, and the running
+	// cd-api is the one already in memory. The first failure is the one
+	// reported.
+	var first error
 	for _, n := range installedFiles(target) {
 		f := m.partFile(n)
 		err := os.Rename(f+".prev", f)
 		if errors.Is(err, fs.ErrNotExist) && n != target {
 			err = os.Remove(f)
 		}
-		if err != nil && !errors.Is(err, fs.ErrNotExist) {
-			return asDisk(err)
+		if err != nil && !errors.Is(err, fs.ErrNotExist) && first == nil {
+			first = err
 		}
+	}
+	if first != nil {
+		return asDisk(first)
 	}
 	if err := m.d.Services.Restart(ctx, unit); err != nil {
 		return err
@@ -1026,9 +1036,25 @@ func (m *Manager) unpack(file, dir string) error {
 	return nil
 }
 
+// fileWriter keeps the file's own write error apart from the archive's read
+// error; io.Copy gives back either, and only the first is a disk failure.
+type fileWriter struct {
+	f   *os.File
+	err error
+}
+
+func (w *fileWriter) Write(p []byte) (int, error) {
+	n, err := w.f.Write(p)
+	if err != nil {
+		w.err = err
+	}
+	return n, err
+}
+
 // unpackPart unpacks the staged release archive of part (store.WalkRelease)
 // into dir, every program under a temporary name "unpack-*" of its own, mode
-// 0700, and returns the program names with their paths. Temporary and never
+// 0600 until the sum has passed and 0700 after, and returns the program names
+// with their paths. Temporary and never
 // the name of a program, for the same reason a staged file gets its name by a
 // rename (stage.go): nothing may be able to start a file that is still being
 // written. On any error nothing of it is left in dir.
@@ -1047,30 +1073,51 @@ func unpackPart(file, part, dir string, sum []byte) (map[string]string, error) {
 		return nil, asDisk(err)
 	}
 	defer f.Close()
+	return unpackFrom(f, part, dir, sum)
+}
+
+// fileReader keeps the release file's own read error, as fileWriter keeps the
+// write error: the tar reader turns it into a refused archive and the read
+// behind the end blocks did not, so one EIO got two answers.
+type fileReader struct {
+	r   io.Reader
+	err error
+}
+
+func (fr *fileReader) Read(p []byte) (int, error) {
+	n, err := fr.r.Read(p)
+	if err != nil && err != io.EOF {
+		fr.err = err
+	}
+	return n, err
+}
+
+// unpackFrom is unpackPart on the opened release file src.
+func unpackFrom(src io.Reader, part, dir string, sum []byte) (map[string]string, error) {
+	fr := &fileReader{r: src}
 	h := sha256.New()
-	r := io.TeeReader(f, h)
+	r := io.TeeReader(fr, h)
 	out := map[string]string{}
 	// A failure of the disk and a refused archive must not get the same
 	// answer; the disk's own error is kept and decides (as in unpack).
 	var diskErr error
-	err = store.WalkRelease(r, part, func(name string, _ int64, body io.Reader) error {
+	err := store.WalkRelease(r, part, func(name string, _ int64, body io.Reader) error {
 		w, err := os.CreateTemp(dir, "unpack-")
 		if err != nil {
 			diskErr = err
 			return err
 		}
 		out[name] = w.Name()
-		if _, err := io.Copy(w, body); err != nil {
+		fw := &fileWriter{f: w}
+		if _, err := io.Copy(fw, body); err != nil {
 			w.Close()
-			diskErr = err
+			// A short archive fails the read, not the disk: that is ErrVerify.
+			diskErr = fw.err
 			return err
 		}
+		// Still 0600 from CreateTemp: nothing is executable before the sum
+		// over the whole file has passed.
 		if err := w.Close(); err != nil {
-			diskErr = err
-			return err
-		}
-		// Root runs it from here (the migrations); nobody else needs to.
-		if err := os.Chmod(w.Name(), 0o700); err != nil {
 			diskErr = err
 			return err
 		}
@@ -1079,11 +1126,22 @@ func unpackPart(file, part, dir string, sum []byte) (map[string]string, error) {
 	if err == nil {
 		// The tar reader stops at the end blocks; what lies behind is part of
 		// the file the checksum covers.
-		if _, err = io.Copy(io.Discard, r); err != nil {
-			diskErr = err
-		} else if len(sum) == 0 || !bytes.Equal(h.Sum(nil), sum) {
+		if _, err = io.Copy(io.Discard, r); err == nil && (len(sum) == 0 || !bytes.Equal(h.Sum(nil), sum)) {
 			err = ErrVerify
 		}
+	}
+	if err == nil {
+		// Root runs it from here (the migrations); nobody else needs to.
+		for _, p := range out {
+			if err = os.Chmod(p, 0o700); err != nil {
+				diskErr = err
+				break
+			}
+		}
+	}
+	// A read error of the file is the disk's, wherever in the file it came.
+	if diskErr == nil {
+		diskErr = fr.err
 	}
 	if err != nil {
 		for _, p := range out {
