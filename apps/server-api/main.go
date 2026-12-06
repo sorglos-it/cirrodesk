@@ -207,7 +207,7 @@ func sicherungRun(ctx context.Context, path string) int {
 	}
 	run, msg, err := n.Run(ctx)
 	if err != nil {
-		slog.Error("die Sicherung ist fehlgeschlagen", "error", err)
+		slog.Error("die Sicherung ist fehlgeschlagen", "error", sbackup.Say(err))
 		return 1
 	}
 	fmt.Printf("Sicherung %s geschrieben: %s.\n", run, msg)

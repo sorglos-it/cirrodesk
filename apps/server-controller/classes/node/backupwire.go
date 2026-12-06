@@ -124,7 +124,7 @@ func sicherung(version, cfgPath string, args []string, stdout, stderr io.Writer)
 	}
 	run, msg, err := n.Run(ctx)
 	if err != nil {
-		fmt.Fprintf(stderr, "Die Sicherung ist fehlgeschlagen: %v\n", err)
+		fmt.Fprintf(stderr, "Die Sicherung ist fehlgeschlagen: %s\n", sbackup.Say(err))
 		return 1
 	}
 	fmt.Fprintf(stdout, "Sicherung %s geschrieben: %s.\n", run, msg)
@@ -186,7 +186,7 @@ func restoreRun(version, cfgPath string, args []string, stdout, stderr io.Writer
 		}
 	}
 	if err := n.RestoreMachine(ctx, args[0], m, stdout); err != nil {
-		fmt.Fprintf(stderr, "Das Zurückspielen ist fehlgeschlagen: %v\n", err)
+		fmt.Fprintf(stderr, "Das Zurückspielen ist fehlgeschlagen: %s\n", sbackup.Say(err))
 		return 1
 	}
 	return 0

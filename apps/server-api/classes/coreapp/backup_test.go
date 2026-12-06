@@ -2,6 +2,7 @@ package coreapp
 
 import (
 	"context"
+	"fmt"
 	"testing"
 
 	"github.com/sorglos-it/cirrodesk/shared/backup"
@@ -36,5 +37,12 @@ func TestBackupActionsOfTheAPI(t *testing.T) {
 	c := with.OpenAdmin(t, wire.Open{App: core.AppBackup, Service: core.ServiceAPI, Action: core.ActBackup, Window: wire.MinWindow})
 	if cl := c.closed(t); cl.Code != wire.CodeLimit {
 		t.Fatalf("busy: %+v", cl)
+	}
+	f.err = fmt.Errorf("lock: %w", backup.ErrMoved)
+	for _, a := range []string{core.ActBackup, core.ActList} {
+		c := with.OpenAdmin(t, wire.Open{App: core.AppBackup, Service: core.ServiceAPI, Action: a, Window: wire.MinWindow})
+		if cl := c.closed(t); cl.Code != wire.CodeInternal || cl.Message != backup.MovedText {
+			t.Fatalf("%s moved: %+v", a, cl)
+		}
 	}
 }

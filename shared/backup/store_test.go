@@ -3,6 +3,7 @@ package backup
 import (
 	"bytes"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
@@ -234,5 +235,14 @@ func TestAFolderReplacedAfterTheStartIsRefused(t *testing.T) {
 	}
 	if _, err := s.Complete(); !errors.Is(err, ErrMoved) {
 		t.Errorf("Complete: %v", err)
+	}
+}
+
+func TestSayGivesThePersonTheGermanSentence(t *testing.T) {
+	if got := Say(fmt.Errorf("lock: %w", ErrMoved)); got != MovedText {
+		t.Errorf("ErrMoved: %q", got)
+	}
+	if got := Say(errors.New("disk")); got != "disk" {
+		t.Errorf("another error: %q", got)
 	}
 }

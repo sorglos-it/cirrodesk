@@ -67,4 +67,15 @@ func TestBackupActions(t *testing.T) {
 			t.Errorf("%v: %v, want %s", err, cl, want)
 		}
 	}
+	// A folder mounted over after the start: E_INTERNAL, whose sentence the
+	// shell shows, and the sentence is German.
+	f.err = fmt.Errorf("lock: %w", backup.ErrMoved)
+	for _, act := range []func() *wire.Close{
+		func() *wire.Close { _, cl := s.backup(ctx, nil, access.Decision{}, nil); return cl },
+		func() *wire.Close { _, cl := s.backupList(ctx, nil, access.Decision{}, nil); return cl },
+	} {
+		if cl := act(); cl == nil || cl.Code != wire.CodeInternal || cl.Message != backup.MovedText {
+			t.Errorf("moved: %+v", cl)
+		}
+	}
 }
