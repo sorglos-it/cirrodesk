@@ -19,7 +19,6 @@ var notServedYet = map[string]string{
 	core.ActDeactivate: "cd-zaehler, ctl-entfernen",
 	core.ActUninstall:  "cd-zaehler, ctl-entfernen",
 	core.ActDeleteData: "cd-zaehler, ctl-entfernen",
-	core.ActLicense:    "cd-migrate, ctl-lizenz",
 }
 
 // TestEveryControllerActionOfTheContractIsServed holds every action of
