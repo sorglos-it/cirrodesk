@@ -591,14 +591,18 @@ test("encodeClose writes what Go marshals, and keeps the exit code 0", async ({ 
       zeroBack: zero.exitCode,
       noneBack: none.exitCode,
       errorClose: w.errorClose(w.CODES.LOCKED),
+      // E_WHAT stood here as refused until v1.3 (P10): a code of the right
+      // form that the shell does not know is now taken, so the refusal moved
+      // to a code outside the form, and E_WHAT is the last entry, taken.
       refuses: [
-        tries({ status: "maybe" }), tries({ status: "error", code: "E_WHAT" }),
+        tries({ status: "maybe" }), tries({ status: "error", code: "E_what" }),
         tries({ status: "error", code: "E_EXIT", exitCode: 256 }),
         tries({ status: "error", code: "E_EXIT", exitCode: -1 }),
         tries({ status: "error", code: "E_EXIT", exitCode: 1.5 }),
         tries({ status: "error", code: "E_EXIT", message: "Zeile\u0007" }),
         tries({ status: 5 }), tries(null), tries({}),
         tries({ status: "ok", exitCode: 5 }),
+        tries({ status: "error", code: "E_WHAT" }),
       ],
     };
   });
@@ -609,7 +613,7 @@ test("encodeClose writes what Go marshals, and keeps the exit code 0", async ({ 
   expect(got.noneBack).toBe(null);
   expect(got.errorClose).toEqual({ status: "error", code: "E_LOCKED",
     message: "Zu viele Fehlversuche. Bitte später erneut versuchen.", exitCode: null });
-  expect(got.refuses).toEqual([false, false, false, false, false, false, false, false, false, true]);
+  expect(got.refuses).toEqual([false, false, false, false, false, false, false, false, false, true, true]);
 });
 
 // The inner end-to-end messages: e2e builds what parseE2E reads back, at the

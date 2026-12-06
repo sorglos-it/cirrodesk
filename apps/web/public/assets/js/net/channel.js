@@ -59,7 +59,9 @@ export class ChannelError extends Error {
   constructor(code, serverText) {
     // The sentence in the browser's language. wire.message stays the German
     // mirror of Go's table: lang.js reaches wire.js, so it cannot ask lang.js.
-    super(t("code." + code) || t("code.E_PROTOCOL"));
+    // A code without a sentence came from a newer peer (wire.parseClose
+    // takes it): its CLOSE was fine, only the reason is unknown here.
+    super(t("code." + code) || t("code.unknown"));
     this.name = "ChannelError";
     this.code = code;
     const own = this.message;

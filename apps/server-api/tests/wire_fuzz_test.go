@@ -77,11 +77,13 @@ func FuzzWireParseOpen(f *testing.F) {
 }
 
 // FuzzWireParseClose feeds a CLOSE payload. An accepted CLOSE must survive
-// Validate again, and a status error must carry a code the contract knows:
-// a close reason nobody can read is how a channel ends without a reason.
+// Validate again, and a status error must carry a code: a close without one
+// is how a channel ends without a reason. Since v1.3 (P10) that code may be
+// one this build does not know, as long as it has the form of a code.
 func FuzzWireParseClose(f *testing.F) {
 	f.Add([]byte(`{"status":"ok"}`))
 	f.Add([]byte(`{"status":"ok","code":"E_LIMIT"}`))
+	f.Add([]byte(`{"status":"error","code":"E_WHAT"}`))
 	f.Add([]byte("{}"))
 
 	f.Fuzz(func(t *testing.T, p []byte) {
@@ -94,6 +96,9 @@ func FuzzWireParseClose(f *testing.F) {
 		}
 		if c.Status == wire.StatusOK && c.Code != "" {
 			t.Fatalf("ok with code %q", c.Code)
+		}
+		if c.Status == wire.StatusError && (c.Code == "" || len(c.Code) > wire.MaxCode) {
+			t.Fatalf("error with code %q", c.Code)
 		}
 	})
 }

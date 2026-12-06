@@ -78,6 +78,7 @@ export const MAX_BROWSER_OPEN = 16 << 10;
 export const MAX_CLOSE_PAYLOAD = 4 << 10;
 export const MAX_PARAMS = 8 << 10;
 export const MAX_MESSAGE_TEXT = 256;
+export const MAX_CODE = 32;
 export const HANDSHAKE_SIZE = 48;
 export const MAX_E2E_PLAINTEXT = MAX_PAYLOAD - 16;
 export const MAX_CALL_RESULT = 8 << 20;
@@ -495,11 +496,9 @@ export const CODES = Object.freeze({
 
 // The messages are a Map and not an object. Go's messages is a map[Code]string
 // and holds these fifteen names and nothing else; an object holds everything
-// Object.prototype holds as well, and both places that ask it would answer
-// wrongly: message("constructor") would give back a function instead of "",
-// and the check of a CLOSE below, which asks whether the code is in the table
-// at all, would take {"status":"error","code":"toString"} - a CLOSE Go
-// refuses, measured. A Map answers only for a key that was put into it.
+// Object.prototype holds as well, and message("constructor") would give back
+// a function instead of "". A Map answers only for a key that was put into
+// it. The check of a CLOSE no longer asks this table at all (CODE_FORM).
 const MESSAGES = new Map([
   ["E_FORBIDDEN", "Keine Berechtigung."],
   ["E_UNREACHABLE", "Dienst nicht erreichbar."],
@@ -519,8 +518,16 @@ const MESSAGES = new Map([
 ]);
 
 // message returns the German text shown to users, and "" for a code that is
-// none (Go: Code.Message, which reads a map and gives the zero string).
+// none or that this shell does not know (Go: Code.Message, which reads a map
+// and gives the zero string).
 export const message = (code) => MESSAGES.get(code) ?? "";
+
+// CODE_FORM is the form of every code, known or not (Go: codePattern, at most
+// MaxCode bytes). parseClose takes a code of this form that is not in
+// MESSAGES: the list grows with later versions, the shell is updated after
+// the API, so such a code comes from a newer peer and is an unknown error,
+// not a broken frame. Only ASCII matches, so length counts bytes here.
+const CODE_FORM = /^E_[A-Z0-9]+(?:_[A-Z0-9]+)*$/;
 
 // GENERAL are the codes whose text above says WHAT went wrong and nothing
 // about what to do: for them, and only for them, a sentence the server sent
@@ -567,7 +574,7 @@ export function parseClose(p) {
   if (c.status === "ok") {
     if (c.code !== "") throw new BadFrame("close");
   } else if (c.status === "error") {
-    if (!MESSAGES.has(c.code)) throw new BadFrame("close");
+    if (c.code.length > MAX_CODE || !CODE_FORM.test(c.code)) throw new BadFrame("close");
   } else {
     throw new BadFrame("close");
   }
