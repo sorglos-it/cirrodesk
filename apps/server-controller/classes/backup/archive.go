@@ -15,39 +15,18 @@ import (
 	"path"
 	"path/filepath"
 	"slices"
-	"strings"
 )
 
-// PodmanStore are the paths in the data directory of an app that are podman's
-// own store: the home of the app's user is its data directory, and rootless
-// podman keeps its images and container objects under $HOME. They are never
-// packed and never written by a restore. On 24.10.2026 an app restored from a tar
-// of its running data dir did not start (crun: devpts); the store copied while it
-// ran is the likely cause, not a proven one (docs/sicherung-und-weg-zurueck.md,
-// "Was nicht zurückkam"). A container is made anew from its image, never restored.
-var PodmanStore = []string{".local/share/containers", ".config/containers"}
-
 // ErrEntry reports an entry of an archive that a restore does not write: a name
-// that leaves the folder, podman's store, or a kind of file no backup holds.
+// that leaves the folder, or a kind of file no backup holds.
 var ErrEntry = errors.New("backup: the archive holds an entry that is not written")
 
-// inStore reports whether rel (slash separated, clean) is podman's store or
-// lies below it.
-func inStore(rel string) bool {
-	for _, p := range PodmanStore {
-		if rel == p || strings.HasPrefix(rel, p+"/") {
-			return true
-		}
-	}
-	return false
-}
-
 // Pack writes the tree under dir as a tar into w: folders, files and links, with
-// their numeric owners and modes. Podman's store is left out where skipStore is
-// set, and so is anything that holds no data (sockets, pipes, devices). A file
+// their numeric owners and modes. The names of a restore's swap at the top are
+// left out, and so is anything that holds no data (sockets, pipes, devices). A file
 // that changes while it is read is cut or padded to the size it had when it was
 // found: a backup of a running app is a snapshot of each file, not of the app.
-func Pack(dir string, skipStore bool, w io.Writer) error {
+func Pack(dir string, w io.Writer) error {
 	tw := tar.NewWriter(w)
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
@@ -64,8 +43,7 @@ func Pack(dir string, skipStore bool, w io.Writer) error {
 		if rel == "." {
 			return nil
 		}
-		// The names of a restore's swap are never the app's data either.
-		if skipStore && (inStore(rel) || reserved(rel)) {
+		if reserved(rel) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}
@@ -141,8 +119,7 @@ type Owner func(uid, gid int) (int, int)
 // Unpack writes the tar in r into root, which is an empty folder. Everything
 // goes through root, so neither a name nor a link of the archive leads out of
 // it: a link to /etc is written as a link, and a later entry through it is
-// refused by os.Root. Only folders, files and links are written, never a name
-// in podman's store. With chown set (root on Linux) every entry gets the owner
+// refused by os.Root. Only folders, files and links are written. With chown set (root on Linux) every entry gets the owner
 // own maps it to. Modes of folders are set last, so a folder without write
 // permission still gets its content.
 func Unpack(r io.Reader, root *os.Root, own Owner, chown bool) error {
@@ -161,7 +138,7 @@ func Unpack(r io.Reader, root *os.Root, own Owner, chown bool) error {
 			return err
 		}
 		name := path.Clean(hdr.Name)
-		if !filepath.IsLocal(name) || name == "." || inStore(name) {
+		if !filepath.IsLocal(name) || name == "." {
 			return fmt.Errorf("%w: %q", ErrEntry, hdr.Name)
 		}
 		perm := fs.FileMode(hdr.Mode) & fs.ModePerm

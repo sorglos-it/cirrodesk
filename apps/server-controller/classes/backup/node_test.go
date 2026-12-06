@@ -71,7 +71,6 @@ func newNode(t *testing.T, version string) *stand {
 		Now: func() time.Time { clock = clock.Add(time.Second); return clock },
 	}
 	write(t, filepath.Join(s.data, app, "notes.txt"), "alt")
-	write(t, filepath.Join(s.data, app, ".local", "share", "containers", "x"), "Lager")
 	return s
 }
 
@@ -123,14 +122,27 @@ func TestBackupAndRestoreAnApp(t *testing.T) {
 
 	write(t, filepath.Join(s.data, app, "notes.txt"), "kaputt")
 	write(t, filepath.Join(s.data, app, "neu.txt"), "kaputt")
+	// The data folder is what the container gets as /data, checked before it
+	// starts (runtime.checkDataSub): its content is swapped, never the folder.
+	if err := os.Chmod(filepath.Join(s.data, app), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	before, err := os.Stat(filepath.Join(s.data, app))
+	if err != nil {
+		t.Fatal(err)
+	}
 	if err := s.n.RestoreApp(ctx, run, app); err != nil {
 		t.Fatal(err)
 	}
 	if j := wait(t, s.n); j.State != core.JobOK || j.App != app {
 		t.Fatalf("%+v", j)
 	}
+	after, err := os.Stat(filepath.Join(s.data, app))
+	if err != nil || !os.SameFile(before, after) || after.Mode() != before.Mode() {
+		t.Fatalf("the data folder itself changed: %v, %v -> %v", err, before.Mode(), after.Mode())
+	}
 	got := content(t, filepath.Join(s.data, app))
-	same(t, "restored", got, map[string]string{"notes.txt": "alt", ".local/share/containers/x": "Lager"})
+	same(t, "restored", got, map[string]string{"notes.txt": "alt"})
 	if len(s.stopped) != 1 || len(s.started) != 1 {
 		t.Fatalf("stopped %v, started %v", s.stopped, s.started)
 	}

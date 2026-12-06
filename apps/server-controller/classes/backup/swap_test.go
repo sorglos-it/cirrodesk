@@ -8,16 +8,14 @@ import (
 	"testing"
 )
 
-// dataDir makes the data directory of an app with old content, podman's store,
-// and the new content unpacked into newDir.
+// dataDir makes the data folder of an app with old content and the new
+// content unpacked into newDir.
 func dataDir(t *testing.T) (string, *os.Root) {
 	t.Helper()
 	d := t.TempDir()
 	write(t, filepath.Join(d, "notes.txt"), "alt")
 	write(t, filepath.Join(d, "sub", "a"), "alt")
 	write(t, filepath.Join(d, ".local", "share", "app.db"), "alt")
-	write(t, filepath.Join(d, ".local", "share", "containers", "storage", "x"), "Lager")
-	write(t, filepath.Join(d, ".config", "containers", "storage.conf"), "Lager")
 	write(t, filepath.Join(d, newDir, "notes.txt"), "neu")
 	write(t, filepath.Join(d, newDir, "neu", "b"), "neu")
 	write(t, filepath.Join(d, newDir, ".local", "share", "app.db"), "neu")
@@ -40,24 +38,9 @@ func content(t *testing.T, d string) map[string]string {
 }
 
 var (
-	podman = map[string]string{
-		".local/share/containers/storage/x": "Lager",
-		".config/containers/storage.conf":   "Lager",
-	}
-	oldContent = with(podman, map[string]string{"notes.txt": "alt", "sub/a": "alt", ".local/share/app.db": "alt"})
-	newContent = with(podman, map[string]string{"notes.txt": "neu", "neu/b": "neu", ".local/share/app.db": "neu"})
+	oldContent = map[string]string{"notes.txt": "alt", "sub/a": "alt", ".local/share/app.db": "alt"}
+	newContent = map[string]string{"notes.txt": "neu", "neu/b": "neu", ".local/share/app.db": "neu"}
 )
-
-func with(a, b map[string]string) map[string]string {
-	m := map[string]string{}
-	for k, v := range a {
-		m[k] = v
-	}
-	for k, v := range b {
-		m[k] = v
-	}
-	return m
-}
 
 func same(t *testing.T, step string, got, want map[string]string) {
 	t.Helper()
@@ -86,8 +69,7 @@ func TestSwap(t *testing.T) {
 
 // TestACrashedSwapComesBack stops the swap at every step - as a crash or a
 // lost power would - and starts again: before the new content was complete,
-// the old one is back; after, the new one stays. Podman's store is never
-// touched.
+// the old one is back; after, the new one stays.
 func TestACrashedSwapComesBack(t *testing.T) {
 	for _, c := range []struct {
 		step string

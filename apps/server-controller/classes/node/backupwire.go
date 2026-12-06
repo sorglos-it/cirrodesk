@@ -51,7 +51,9 @@ func backupNode(version string, cfg *config.Controller, st *state.Store, engine 
 			u, g, su, sg, err := ctrlrt.IDsOf(app)
 			return cbackup.IDs{UID: u, GID: g, SubUID: su, SubGID: sg}, err
 		},
-		DataDir: ctrlrt.DataDirOf,
+		// Only the folder the container gets as /data is the app's (#302); the
+		// rest of the data directory is the home of its user, podman's store.
+		DataDir: func(app string) string { return ctrlrt.DataDirOf(app) + "/" + ctrlrt.DataSub },
 		Stop: func(ctx context.Context, app string) error {
 			name := ctrlrt.UserName(app)
 			up, err := engine.Running(ctx, name)

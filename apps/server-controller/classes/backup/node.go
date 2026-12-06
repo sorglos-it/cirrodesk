@@ -203,7 +203,7 @@ func (n *Node) write(ctx context.Context, run string, apps []dbapi.App) (msg str
 		dir := n.DataDir(a.ID)
 		if err := r.Part(backup.Header{Node: node, Part: backup.AppPart(a.ID), AppVersion: a.Version},
 			backup.Part{UID: ids.UID, GID: ids.GID, SubUID: ids.SubUID, SubGID: ids.SubGID},
-			func(w io.Writer) error { return Pack(dir, true, w) }); err != nil {
+			func(w io.Writer) error { return Pack(dir, w) }); err != nil {
 			return "", fmt.Errorf("%s: %w", a.ID, err)
 		}
 		parts++
@@ -214,7 +214,7 @@ func (n *Node) write(ctx context.Context, run string, apps []dbapi.App) (msg str
 			return "", err
 		}
 		if err := r.Part(backup.Header{Node: node, Part: backup.PartMariaDB}, backup.Part{},
-			func(w io.Writer) error { return Pack(dir, false, w) }); err != nil {
+			func(w io.Writer) error { return Pack(dir, w) }); err != nil {
 			return "", err
 		}
 		parts++

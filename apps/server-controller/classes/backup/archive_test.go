@@ -64,14 +64,17 @@ func file(name, body string) entry {
 	return entry{h: tar.Header{Name: name, Typeflag: tar.TypeReg, Mode: 0o644}, body: body}
 }
 
-func TestPackLeavesPodmansStoreOut(t *testing.T) {
+// Since the container gets only the data folder (runtime.DataSub), all of it
+// is the app's: a folder named like podman's store is packed like any other.
+// Left out are only the names of a restore's swap.
+func TestPackLeavesTheSwapOut(t *testing.T) {
 	src := t.TempDir()
 	write(t, filepath.Join(src, "notes", "a.txt"), "Daten der App")
-	write(t, filepath.Join(src, ".local", "share", "containers", "storage", "x"), "Lager")
-	write(t, filepath.Join(src, ".config", "containers", "storage.conf"), "Lager")
-	write(t, filepath.Join(src, ".local", "share", "other"), "bleibt")
+	write(t, filepath.Join(src, ".local", "share", "containers", "x"), "auch der App")
+	write(t, filepath.Join(src, oldDir, "alt"), "Tausch")
+	write(t, filepath.Join(src, marker), "old")
 	var b bytes.Buffer
-	if err := Pack(src, true, &b); err != nil {
+	if err := Pack(src, &b); err != nil {
 		t.Fatal(err)
 	}
 	tr := tar.NewReader(bytes.NewReader(b.Bytes()))
@@ -86,22 +89,12 @@ func TestPackLeavesPodmansStoreOut(t *testing.T) {
 		if h.Uname != "" || h.Gname != "" {
 			t.Errorf("%s carries names %q %q", h.Name, h.Uname, h.Gname)
 		}
-		if inStore(filepath.ToSlash(filepath.Clean(h.Name))) {
-			t.Errorf("podman's store is packed: %s", h.Name)
-		}
 	}
 	dst := t.TempDir()
 	if err := Unpack(bytes.NewReader(b.Bytes()), openRoot(t, dst), nil, false); err != nil {
 		t.Fatal(err)
 	}
-	for _, f := range []string{"notes/a.txt", ".local/share/other"} {
-		if got, err := os.ReadFile(filepath.Join(dst, f)); err != nil || len(got) == 0 {
-			t.Errorf("%s did not come back: %v", f, err)
-		}
-	}
-	if _, err := os.Stat(filepath.Join(dst, ".config", "containers")); !os.IsNotExist(err) {
-		t.Errorf("podman's store came back: %v", err)
-	}
+	same(t, "packed", content(t, dst), map[string]string{"notes/a.txt": "Daten der App", ".local/share/containers/x": "auch der App"})
 }
 
 // TestUnpackNeverWritesOutside: a link to /etc in the app data, then a file
@@ -124,7 +117,6 @@ func TestUnpackNeverWritesOutside(t *testing.T) {
 		{"folder through a link", tarOf(t, link("d", "../etc"), entry{h: tar.Header{Name: "d/sub/", Typeflag: tar.TypeDir, Mode: 0o755}}), false},
 		{"dot dot", tarOf(t, file("../etc/passwd", "x")), true},
 		{"absolute", tarOf(t, file("/etc/cd-backup-test", "x")), true},
-		{"into the store", tarOf(t, file(".local/share/containers/storage/x", "x")), true},
 		{"a device", tarOf(t, entry{h: tar.Header{Name: "dev", Typeflag: tar.TypeChar, Mode: 0o644}}), true},
 		{"a hard link", tarOf(t, entry{h: tar.Header{Name: "hard", Typeflag: tar.TypeLink, Linkname: "/etc/shadow", Mode: 0o644}}), true},
 	}
@@ -205,7 +197,7 @@ func FuzzUnpack(f *testing.F) {
 	write2(filepath.Join(src, "a", "b", "c"), "Daten")
 	os.Symlink("b/c", filepath.Join(src, "a", "l"))
 	var b bytes.Buffer
-	if err := Pack(src, true, &b); err != nil {
+	if err := Pack(src, &b); err != nil {
 		f.Fatal(err)
 	}
 	f.Add(b.Bytes())
