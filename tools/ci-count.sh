@@ -116,15 +116,17 @@ awk -v title="$title" -v floor="$floor" -v must="$must" '
 		# Kept for every case, because which one fails is known only at the
 		# end. One run of this repo is a few MB of text; that is the price of
 		# being able to say why.
-		if ($0 ~ /"Action":"output"/ && t != "") said[t] = said[t] outtext()
+		# Keyed by package AND name: two packages may own a test of the same name,
+		# and under the name alone the reason of one would print the lines of the other.
+		if ($0 ~ /"Action":"output"/ && t != "") said[p, t] = said[p, t] outtext()
 		# One result per case and package, for the list of cases that must run.
 		if (t != "" && $0 ~ /"Action":"(pass|fail|skip)"/) {
 			match($0, /"Action":"[a-z]*"/)
 			res[p "\t" t] = substr($0, RSTART + 10, RLENGTH - 11)
 		}
 		if ($0 ~ /"Action":"pass"/)  { if (t == "") { pkgok++ }   else { pass++;  if (top) toppass++ } }
-		if ($0 ~ /"Action":"fail"/)  { if (t == "") { pkgbad++; badpkg[p] = 1 } else { fail++; k = t "  (" p ")"; failed[k] = 1; failtext[k] = said[t] } }
-		if ($0 ~ /"Action":"skip"/)  { if (t == "") { pkgnone++ } else { skip++; if (top) topskip++; k = t "  (" p ")"; skipped[k] = 1; skiptext[k] = said[t] } }
+		if ($0 ~ /"Action":"fail"/)  { if (t == "") { pkgbad++; badpkg[p] = 1 } else { fail++; k = t "  (" p ")"; failed[k] = 1; failtext[k] = said[p, t] } }
+		if ($0 ~ /"Action":"skip"/)  { if (t == "") { pkgnone++ } else { skip++; if (top) topskip++; k = t "  (" p ")"; skipped[k] = 1; skiptext[k] = said[p, t] } }
 	}
 	END {
 		ran = pass + fail

@@ -143,6 +143,65 @@ printf '# nothing
 printf 'classes/serve
 ' >"$work/must-broken.txt"
 
+# dup: the same test name in several packages. Packages are listed in path
+# order and go test prints them in that order, so p1 (passes, and says
+# something) comes before p2 (skips with a reason of its own) before p3 (fails
+# with a message of its own). Under a key made of the NAME alone the skip of p2
+# would print the line of p1, and the failure of p3 the line of p1 and the
+# reason of p2.
+d=$(fixture dup)
+mkdir -p "$d/classes/p1" "$d/classes/p2" "$d/classes/p3"
+cat >"$d/classes/p1/a_test.go" <<'GOEOF'
+package p1
+
+import "testing"
+
+func TestSame(t *testing.T) { t.Log("the line of p1") }
+func TestPad(t *testing.T)  {}
+GOEOF
+cat >"$d/classes/p2/a_test.go" <<'GOEOF'
+package p2
+
+import "testing"
+
+func TestSame(t *testing.T) { t.Skip("NOT MEASURED: the reason of p2") }
+GOEOF
+cat >"$d/classes/p3/a_test.go" <<'GOEOF'
+package p3
+
+import "testing"
+
+func TestSame(t *testing.T) { t.Fatal("the failure of p3") }
+GOEOF
+( cd "$d" && go test -count=1 -json ./... >"$work/dup.json" 2>&1 || true )
+[ -s "$work/dup.json" ] || { echo "fixture: the stream for dup came out empty" >&2; exit 1; }
+
+# dupmust: the skipped case comes FIRST, the passed one of the same name after
+# it. A result kept by name alone would end on the pass, and a list that names
+# the skipped one would go green on the strength of a case in another package.
+e=$(fixture dupmust)
+mkdir -p "$e/classes/q1" "$e/classes/q2"
+cat >"$e/classes/q1/a_test.go" <<'GOEOF'
+package q1
+
+import "testing"
+
+func TestSame(t *testing.T) { t.Skip("NOT MEASURED: q1 did not run") }
+func TestPad(t *testing.T)  {}
+GOEOF
+cat >"$e/classes/q2/a_test.go" <<'GOEOF'
+package q2
+
+import "testing"
+
+func TestSame(t *testing.T) {}
+func TestPad(t *testing.T)  {}
+GOEOF
+( cd "$e" && go test -count=1 -json ./... >"$work/dupmust.json" 2>&1 || true )
+[ -s "$work/dupmust.json" ] || { echo "fixture: the stream for dupmust came out empty" >&2; exit 1; }
+printf 'classes/q1 TestSame\n' >"$work/dup-q1.txt"
+printf 'classes/q2 TestSame\n' >"$work/dup-q2.txt"
+
 # The floor is 200 in CI because this repo has thousands of cases; the fixtures
 # have five, so it is lowered for them. It is NOT switched off: claim 2 below
 # proves the floor and the empty bolt still bite.
@@ -254,8 +313,36 @@ claim_nolist() { # without the variable the run is counted as before
 	return 0
 }
 
+claim_dup_output() { # two packages with one test name: each reason is printed under its own case
+	local rc=0
+	bash "$1" "$work/dup.json" "test" >"$work/out" 2>&1 || rc=$?
+	[ "$rc" != 0 ] || return 1 # p3 fails, so the run is red
+	local sk fl
+	sk=$(sed -n '/^SKIPPED -/,$p' "$work/out")
+	fl=$(sed -n '/^FAILED -/,/^SKIPPED -/p' "$work/out")
+	# The skip says its own reason and nothing of the passing neighbour.
+	grep -q 'the reason of p2' <<<"$sk" || return 1
+	if grep -q 'the line of p1' <<<"$sk"; then return 1; fi
+	# The failure says its own message and neither the line of p1 nor the skip of p2.
+	grep -q 'the failure of p3' <<<"$fl" || return 1
+	if grep -q 'the line of p1' <<<"$fl"; then return 1; fi
+	if grep -q 'the reason of p2' <<<"$fl"; then return 1; fi
+	return 0
+}
+
+claim_dup_must() { # a listed case that skipped is not stood in for by a pass of the same name elsewhere
+	local rc=0
+	CD_MUST_RUN=$work/dup-q1.txt bash "$1" "$work/dupmust.json" "test" >"$work/out" 2>&1 || rc=$?
+	[ "$rc" != 0 ] || return 1
+	grep -q 'MUST RUN, but it was SKIPPED: TestSame  (ccounttest/dupmust/classes/q1)' "$work/out" || return 1
+	# And the other package's own case is green: the list is not red for any name.
+	CD_MUST_RUN=$work/dup-q2.txt bash "$1" "$work/dupmust.json" "test" >"$work/out" 2>&1 || return 1
+	grep -q 'must run: 1 listed, 0 did not pass' "$work/out" || return 1
+	return 0
+}
+
 echo "== the claims, against the script in the tree =="
-for c in claim_green claim_red claim_nothing claim_empty claim_missing claim_must_ok claim_must_skip claim_must_gone claim_must_bound claim_must_unusable claim_reason claim_nolist; do
+for c in claim_green claim_red claim_nothing claim_empty claim_missing claim_must_ok claim_must_skip claim_must_gone claim_must_bound claim_must_unusable claim_reason claim_nolist claim_dup_output claim_dup_must; do
 	if $c "$count"; then ok "$c"; else bad "$c"; sed 's/^/       | /' "$work/out"; fi
 done
 
@@ -346,6 +433,15 @@ dies empty-list-passes claim_must_unusable 's/if (nmust == 0) {/if (0) {/'
 # rule alone would still hold the colour (the same redundancy as M1).
 dies unreadable-list-passes claim_must_unusable 's/if (nmust == 0) {/if (0) {/; s/^if \[ -n "\$must" \] \&\& \[ ! -r "\$must" \]; then/if false; then/'
 
+# M14 - the output of a case kept under its NAME alone: the skip of one package
+# prints the lines of a same-named case of another.
+dies output-by-name claim_dup_output 's/said\[p, t\]/said[t]/g'
+# M15 - the result of a case kept under its name alone, and the package no
+# longer compared: a pass of the same name in another package stands in for the
+# listed case that was skipped. Both edits at once, which is what "by name
+# alone" means.
+dies result-by-name claim_dup_must 's/res\[p "\\t" t\]/res["\\t" t]/; /if (pk != f\[1\]/d'
+
 # The control: a local name inside the awk program, renamed everywhere it
 # occurs. It changes nothing the script decides, so it MUST live. If it dies,
 # this harness is reacting to the act of editing rather than to the change, and
@@ -375,4 +471,4 @@ if [ "$fails" != 0 ]; then
 	exit 1
 fi
 # The proof is this printed line, never the exit code alone.
-echo "ci-count-test: ok (12 claims, 5 halves, 13 mutants dead, 1 control alive)"
+echo "ci-count-test: ok (14 claims, 5 halves, 15 mutants dead, 1 control alive)"
