@@ -54,8 +54,14 @@ var ErrVersion = errors.New("cd-store: the version must be MAJOR.MINOR.PATCH or 
 // the one of the release already in the directory, or a release there that
 // cannot be read. A sentinel of its own, because ErrSeq names the catalog and
 // the user running cd-store release is not looking at one.
+//
+// The second cause names both reasons a release.json there cannot be read,
+// because the one this sentinel was made for, an old release.json without
+// "programs" (ngc 0.2.x), is signed with the right key: pointing at the key
+// alone would send the user the wrong way.
 var ErrReleaseSeq = errors.New("cd-store: the release needs a higher sequence number than the " +
-	"last one, or the release.json in the directory cannot be read with this key")
+	"last one, or the release.json already in the directory cannot be read: signed with another " +
+	"key, or written before cd (make the first cd release in a fresh directory)")
 
 // ErrPrograms reports a -programs value that does not name each of the five
 // programs of a release exactly once with a version (store.Programs).

@@ -231,8 +231,14 @@ func TestReleaseRefusesAnOldReleaseBesideIt(t *testing.T) {
 	}
 	write(t, filepath.Join(f.dir, ReleaseFile), b)
 	for _, seq := range []uint64{1, 4, 1000} {
-		if _, err := Release(f.dir, f.keyFile, releaseOpts(seq, "")); !errors.Is(err, ErrReleaseSeq) {
+		_, err := Release(f.dir, f.keyFile, releaseOpts(seq, ""))
+		if !errors.Is(err, ErrReleaseSeq) {
 			t.Errorf("seq %d beside an old release: %v, want %v", seq, err, ErrReleaseSeq)
+		}
+		// The old file is signed with the right key, so the message must not
+		// stop at the key: it has to name the way out.
+		if err != nil && !strings.Contains(err.Error(), "fresh directory") {
+			t.Errorf("seq %d beside an old release: the message %q names no fresh directory", seq, err)
 		}
 	}
 	// The same release.json with "programs" back in opens the way again, so
