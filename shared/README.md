@@ -198,6 +198,7 @@ Sie kommt als Vertragsänderung nach der Freigabe der Verträge und vor den Plä
 | `ulh/` | `host.sh` (von Hand) prüft Hosts wie die ulh-Skripte, getestet von `TestHostScript` | von Hand |
 | `session.json` | Client- und API-Zertifikat, dazu abgelehnte (`apiRejects`, `clientRejects`); `login`: `key` (`config.API.ChallengeKey` der Installation), `totpShare`, `maxLifetime`, `built` (Antworten von `session.Challenge`: für `carol` aus `trust`, erfunden für drei unbekannte Namen, `mallory` zweimal – nur `nonce` und `now` dürfen sich unterscheiden) und `cases` (Antworten für `session.ParseLoginChallenge`, gültige und ungültige: die gültige nennt beide Passkeys von `carol` mit `credId` und `kid`, dazu ihr `kdf`; abgelehnt werden unter anderem ein Eintrag ohne `kid`, mit falscher Länge, ohne base64url, doppelt, mit unbekanntem Feld daneben, dazu ein `rp.id`, das kein DNS-Name ist, `now` von 0 und `maxLifetime` von 0); `setup`: Einmal-Code, getippte Formen (`typed`), Angebote (`offers`, darunter eines, dessen Knotenadresse keine Tunnel-Adresse ist) und Anfragen (`requests`) der Ersteinrichtung, gültige und ungültige | `session`: `TestVectors` |
 | `task.json` | Root-Aufgabe (`deactivate`) und erneute Bestätigung | `task`: `TestVectors` |
+| `totp.json` | RFC 6238, Anhang B, HMAC-SHA1, Schlüssel `12345678901234567890`: sechs Zeitpunkte mit Zeitschritt, achtstelligem Code der RFC und dessen letzten sechs Ziffern | von Hand (RFC); geprüft von `login`: `TestMatchStepKnowsTheVectorsOfRFC6238` |
 | `wire.json` | `frames`, `badFrames`, `grants`, `opens`, `closes`, `e2e` (innere Nachrichten), `controls` (`wire.ControlAllowed`) | `wire`: `TestVectors` |
 | `noise.json` | ein Ende-zu-Ende-Handschlag mit festen Schlüsseln und Transportnachrichten; `prologues`: je ein OPEN mit seinen `params`- und `task`-Bytes (base64url, leer, wenn das Feld fehlt), Prolog und Nachricht 1 | `noisep`: `TestVectors` |
 | `tunnel.json` | Kopplungscode (mit `tls`) mit MAC und Fingerabdruck, `pairCheck` (`tunnel.PairCode.Check`), `join` (Beitrittscode und Anfrage mit `node`, `tls`, `url`, MAC nach `tunnel.JoinMAC` und `fingerprint` nach `tunnel.JoinFingerprint`), `tlsPin` (Fingerabdruck von `tls/api.pem`) | `tunnel`: `TestVectors` |
@@ -358,6 +359,17 @@ erreichbar).
   oder abgelaufene Sitzung. `E_LOCKED` kommt mit `Retry-After` in Sekunden. Die Sperre gilt je
   Anmeldename, auch für Namen, die es nicht gibt, damit auch `E_LOCKED` nie verrät, ob ein Benutzer
   existiert.
+- **TOTP** (RFC 6238, SHA1, 6 Ziffern, 30 s, dazu je ein Zeitschritt davor und danach): Jeder
+  Zeitschritt gilt je Benutzer nur einmal, bei der Anmeldung wie bei `cd.desktop/totp-confirm`
+  und `totp-off`. Die API merkt sich den Schritt, zu dem der Code gehört (nicht den von jetzt),
+  mit `dbapi.OnceTOTP` (Wert: Benutzer-ID und Schritt als 8 Byte big endian) bis zum Ende des
+  Fensters, in dem er gilt, `(Schritt + 2) · 30`. Ein schon benutzter Code ist ein falscher
+  Code: gleiche Antwort, gleiche Sperre. Prüfwerte: `totp.json`.
+- **Benutzerzeile** (`dbapi.User`): Nichts wird ganz aus einem früheren `UserGet` zurückgeschrieben,
+  sonst setzte ein gleichzeitiger Schreiber das TOTP zurück. Die Anmeldung schreibt mit
+  `dbapi.Store.UserLogin` alles außer TOTP. TOTP ändert nur `dbapi.Store.UserSetTOTP` und nur von
+  dem Wert aus, den der Aufrufer gelesen hat (sonst `dbapi.ErrUsed`). Bleibt: Eine Anmeldung, die
+  die Zeile vor dem Einschalten las, kommt noch ohne Code durch; das ist kein verlorenes Update.
 - Cookie `cd_session` (`session.CookieName`): base64url von 32 Zufallsbytes, dazu
   `Path=/api/; Secure; HttpOnly; SameSite=Strict` (`session.CookieAttributes`), ohne `Domain` und
   ohne `Max-Age`; die Datenbank kennt nur `session.TokenHash` der 32 Bytes. Abmelden löscht es mit

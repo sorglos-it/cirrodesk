@@ -92,6 +92,9 @@ const (
 	FactorBusy   Reason = "Es laufen zu viele Einrichtungen des zweiten Faktors."
 	FactorOn     Reason = "Der zweite Faktor ist schon eingeschaltet; zuerst mit einem Code ausschalten."
 	FactorLocked Reason = "Zu viele falsche Codes für den zweiten Faktor; bitte später erneut versuchen."
+	// FactorMoved: the factor was changed by another session between reading
+	// and writing; what this one decided rests on what no longer holds.
+	FactorMoved  Reason = "Der zweite Faktor wurde inzwischen anders geändert; bitte neu laden."
 	TrustRefused Reason = "Die neue Vertrauensliste wurde nicht angenommen."
 
 	// Of a store, a licence or a controller.
@@ -126,7 +129,7 @@ var all = []Reason{Trust, Defect, Link, DB, Result, Deliver, OwnTask, OwnProof,
 	ActionUnknown, ActionUnserved, Params, TooLarge,
 	AdminOnly, ShellClosed, NoRight, AppUnknown, NotRoot, NoTask, NoConfirm, BadTask,
 	TaskSpent, WithParams,
-	UserUnknown, RoleUnknown, RowGone, ProofGone, Factor, FactorBusy, FactorOn, FactorLocked, TrustRefused,
+	UserUnknown, RoleUnknown, RowGone, ProofGone, Factor, FactorBusy, FactorOn, FactorLocked, FactorMoved, TrustRefused,
 	StoreAnswer, Signature, License, NodeAway, NodeRefused, PairProof, JoinProof,
 	JoinWaits, BackupMoved, InsideAPI, InsideNode}
 
