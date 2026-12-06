@@ -456,14 +456,20 @@ func (d *Dispatcher) pendingAPI(ctx context.Context, rq *Call) ([]byte, error) {
 	return result(out)
 }
 
-// nodes answers cd.users/nodes: one row per controller of the trust list, so
-// an admin can pick the target of an activation and see what is up. API nodes
-// are no row: nobody runs a task on one.
+// nodes answers cd.users/nodes: one row per controller and per API server of
+// the trust list, so an admin can pick the target of an activation and see
+// which part is missing (A8a).
 //
-// Nothing here is signed beyond the node ID: Online is what this API sees of
-// its own tunnels, and Roles, Version and Arch are what the controller last
-// said in its hello. A controller refuses a task it cannot carry out, so a
-// hello that lied can mislead an admin's choice and never widen a right.
+// A controller is online while it has a tunnel to this API, and that is read
+// now, not at the last round. An API is online while its heartbeat moved in
+// the last minute round; this API itself always is. Since comes from the
+// minute round and is set only while a part is offline, so a controller
+// whose tunnel came back since the round is online and not missing.
+//
+// Nothing here is signed beyond the node ID: Roles, Version and Arch are what
+// the controller last said in its hello. A controller refuses a task it
+// cannot carry out, so a hello that lied can mislead an admin's choice and
+// never widen a right.
 func (d *Dispatcher) nodes(ctx context.Context, rq *Call) ([]byte, error) {
 	v, err := rq.S.Trust(ctx)
 	if err != nil {
@@ -471,13 +477,25 @@ func (d *Dispatcher) nodes(ctx context.Context, rq *Call) ([]byte, error) {
 	}
 	out := make([]core.NodeInfo, 0, len(v.List.Nodes))
 	for _, n := range v.List.Nodes {
-		if n.Kind != trust.NodeController {
+		row := core.NodeInfo{Node: n.ID, Kind: string(n.Kind)}
+		var up bool
+		var since int64
+		if d.Parts != nil {
+			up, since = d.Parts.Part(n.ID)
+		}
+		switch n.Kind {
+		case trust.NodeController:
+			if t, ok := d.Tunnels.Get(n.ID); ok && t != nil {
+				h := t.Hello()
+				row.Online, row.Roles, row.Version, row.Arch = true, h.Roles, h.Version, h.Arch
+			}
+		case trust.NodeAPI:
+			row.Online = up || n.ID == rq.S.Cfg.Node
+		default:
 			continue
 		}
-		row := core.NodeInfo{Node: n.ID}
-		if t, ok := d.Tunnels.Get(n.ID); ok && t != nil {
-			h := t.Hello()
-			row.Online, row.Roles, row.Version, row.Arch = true, h.Roles, h.Version, h.Arch
+		if !row.Online {
+			row.Since = since
 		}
 		out = append(out, row)
 	}

@@ -821,36 +821,88 @@ func TestPendingAPIShowsWaitingServers(t *testing.T) {
 }
 
 // TestNodesShowsOnlineAndVersion holds cd.users/nodes: one row per
-// CONTROLLER of the trust list -- the API node of the list is none -- and
-// Online out of the tunnels this API has right now.
+// controller and per API server of the trust list, with its kind; a
+// controller online out of the tunnels this API has right now, and this API
+// itself always online.
 //
 // Roles, Version and Arch are not measured here: they come out of
 // controllers.Tunnel.Hello(), and no case of this package can set a hello
 // (fakeTunnels says why).
 func TestNodesShowsOnlineAndVersion(t *testing.T) {
 	fx := usersFixture(t)
-	if len(fx.List.Nodes) < 2 {
-		t.Fatalf("the fixture's list holds %d nodes, so this case cannot tell kinds apart",
-			len(fx.List.Nodes))
+	rows := func() map[string]core.NodeInfo {
+		t.Helper()
+		body, _ := fx.userCall(t, core.ActNodes, nil)
+		var list []core.NodeInfo
+		if err := json.Unmarshal(body, &list); err != nil {
+			t.Fatalf("nodes %s: %v", body, err)
+		}
+		by := map[string]core.NodeInfo{}
+		for _, n := range list {
+			by[n.Node] = n
+		}
+		if len(list) != 2 || len(by) != 2 {
+			t.Fatalf("nodes %s", body)
+		}
+		return by
 	}
-	body, _ := fx.userCall(t, core.ActNodes, nil)
-	var list []core.NodeInfo
-	if err := json.Unmarshal(body, &list); err != nil {
-		t.Fatalf("nodes %s: %v", body, err)
+	by := rows()
+	if c := by[ctlNode]; c.Kind != string(trust.NodeController) || c.Online || c.Since != 0 {
+		t.Fatalf("a controller without a tunnel and without a round: %+v", c)
 	}
-	if len(list) != 1 || list[0].Node != ctlNode {
-		t.Fatalf("nodes %s", body)
-	}
-	if list[0].Online {
-		t.Fatalf("a controller without a tunnel is online: %s", body)
+	if a := by[fx.S.Cfg.Node]; a.Kind != string(trust.NodeAPI) || !a.Online || a.Since != 0 {
+		t.Fatalf("this API about itself: %+v", a)
 	}
 	fx.Tunnels.by[ctlNode] = &controllers.Tunnel{Node: ctlNode}
-	body, _ = fx.userCall(t, core.ActNodes, nil)
-	if err := json.Unmarshal(body, &list); err != nil {
-		t.Fatalf("nodes %s: %v", body, err)
+	if c := rows()[ctlNode]; !c.Online {
+		t.Fatalf("a controller with a tunnel is not online: %+v", c)
 	}
-	if len(list) != 1 || !list[0].Online {
-		t.Fatalf("a controller with a tunnel is not online: %s", body)
+}
+
+// fakeParts stands in for the minute round of server/missing.go.
+type fakeParts map[string]int64
+
+func (f fakeParts) Part(node string) (bool, int64) { return f[node] == 0, f[node] }
+
+// TestNodesSayWhatIsMissing holds A8a: a part the minute round counts as
+// missing carries since, and a controller whose tunnel came back after the
+// round is online and carries none -- the tunnel is read now, the round was
+// a minute ago.
+func TestNodesSayWhatIsMissing(t *testing.T) {
+	fx := usersFixture(t)
+	l := withNodes(t, nextVersion(t, fx.harness), trust.Node{ID: "api-2", Kind: trust.NodeAPI, Name: "api-2",
+		Noise: bytes.Repeat([]byte{1}, 32), Sign: bytes.Repeat([]byte{2}, 32), TLS: bytes.Repeat([]byte{3}, 32),
+		URL: "wss://api-2.test:7443/tunnel"})
+	if _, _, code := fx.sendTrust(t, fx.Admin.Sign(t, l)); code != "" {
+		t.Fatalf("the version was refused with %q", code)
+	}
+	fx.D.Parts = fakeParts{ctlNode: 1790000000, "api-2": 1790000060, fx.S.Cfg.Node: 1790000120}
+	read := func() map[string]core.NodeInfo {
+		body, _ := fx.userCall(t, core.ActNodes, nil)
+		var list []core.NodeInfo
+		if err := json.Unmarshal(body, &list); err != nil {
+			t.Fatalf("nodes %s: %v", body, err)
+		}
+		by := map[string]core.NodeInfo{}
+		for _, n := range list {
+			by[n.Node] = n
+		}
+		return by
+	}
+	by := read()
+	if c := by[ctlNode]; c.Online || c.Since != 1790000000 {
+		t.Fatalf("missing controller: %+v", c)
+	}
+	if a := by["api-2"]; a.Kind != string(trust.NodeAPI) || a.Online || a.Since != 1790000060 {
+		t.Fatalf("missing API: %+v", a)
+	}
+	// This API answers, so it is there, whatever a round said.
+	if a := by[fx.S.Cfg.Node]; !a.Online || a.Since != 0 {
+		t.Fatalf("this API: %+v", a)
+	}
+	fx.Tunnels.by[ctlNode] = &controllers.Tunnel{Node: ctlNode}
+	if c := read()[ctlNode]; !c.Online || c.Since != 0 {
+		t.Fatalf("a controller back since the round: %+v", c)
 	}
 }
 
