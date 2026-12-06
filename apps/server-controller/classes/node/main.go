@@ -12,6 +12,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"slices"
 	"strings"
 	"syscall"
@@ -98,6 +99,12 @@ const (
 	msgWorked   = "Die Kopplung hat geklappt"
 	msgNotSaved = msgWorked + ", aber die Konfiguration ließ sich nicht speichern. Bitte mit einem neuen Kopplungscode wiederholen."
 	msgNoAnchor = msgWorked + ", aber der Anker ließ sich nicht speichern. Bitte Platz und Rechte auf dem Server prüfen und mit einem neuen Kopplungscode wiederholen."
+	// A server with an API keeps a newer anchor file (only forward), and the
+	// anchor printed below is then not the one the browsers get. Said where the
+	// admin looks, with the way back, because the file may be left over from an
+	// installation that is gone (A23: the old /etc/cd laid down on purpose).
+	// The path is config.AnchorFile and never anything typed.
+	msgAnchorKept = "Hinweis: %s nennt Fassung %d, neuer als der Kopplungscode (Fassung %d), und bleibt so, weil die API dieses Servers den Anker vorrückt. Stammt die Datei von einer früheren Anlage: sie als root löschen und mit einem neuen Kopplungscode noch einmal koppeln."
 	// The code no longer stands in the arguments. Whoever still gives the old
 	// flag is told where it goes now; the value behind it is never repeated,
 	// because that value is the code.
@@ -284,11 +291,23 @@ func pair(cfgPath, anchorPath string, args []string, stdin io.Reader, stdout, st
 		fmt.Fprintln(stderr, msgNotSaved)
 		return 1
 	}
-	// Only forward: on a server with an API, that API may have moved this file
+	// Only forward where an API writes this file too: it may have moved the pin
 	// past the version the code names, and a pairing must not pull it back.
-	if err := config.AdvanceAnchor(anchorPath, res.Anchor); err != nil {
+	// Without an API the pairing is the only writer, and it overwrites, as it
+	// always did: a newer file there can only be left over from an installation
+	// that is gone, and keeping it would lock every browser out of the new one.
+	held := res.Anchor
+	if _, statErr := os.Stat(filepath.Join(filepath.Dir(anchorPath), filepath.Base(config.APIFile))); statErr == nil {
+		held, err = config.AdvanceAnchor(anchorPath, res.Anchor)
+	} else {
+		err = config.SaveAnchor(anchorPath, res.Anchor)
+	}
+	if err != nil {
 		fmt.Fprintln(stderr, msgNoAnchor)
 		return 1
+	}
+	if held.Seq != res.Anchor.Seq {
+		fmt.Fprintf(stderr, msgAnchorKept+"\n", anchorPath, held.Seq, res.Anchor.Seq)
 	}
 	// The store is born here and nowhere else (A2): the service refuses to
 	// start without it, so a file that is gone later is a lost one. A store

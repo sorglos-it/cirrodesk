@@ -1007,8 +1007,13 @@ func TestAdvanceAnchorOnlyMovesForward(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		if err := AdvanceAnchor(path, c.give); err != nil {
+		held, err := AdvanceAnchor(path, c.give)
+		if err != nil {
 			t.Fatalf("%s: %v", c.name, err)
+		}
+		// What it answers is what the file holds now.
+		if held.Seq != c.want || !bytes.Equal(held.Hash, h(c.wantHB)) {
+			t.Errorf("%s: answered %+v, want seq %d", c.name, held, c.want)
 		}
 		got, err := LoadAnchor(path)
 		if err != nil || got.Seq != c.want || !bytes.Equal(got.Hash, h(c.wantHB)) {
@@ -1016,7 +1021,7 @@ func TestAdvanceAnchorOnlyMovesForward(t *testing.T) {
 		}
 	}
 	path := filepath.Join(t.TempDir(), "trust-anchor.json")
-	if err := AdvanceAnchor(path, trust.Anchor{Seq: 0, Hash: h(1)}); err != ErrConfig {
+	if _, err := AdvanceAnchor(path, trust.Anchor{Seq: 0, Hash: h(1)}); err != ErrConfig {
 		t.Errorf("seq 0: %v, want ErrConfig", err)
 	}
 	if _, err := os.Stat(path); !os.IsNotExist(err) {
