@@ -757,10 +757,15 @@ export async function fakeWorld() {
     // begun secret right or wrong, and off counts wrong codes like a login -
     // two are free, from the third on even the right code is E_LOCKED. The one
     // code that counts is window.__cdTOTPCode; nobody here computes a TOTP.
-    "cd.desktop/me": async () => enc.encode(JSON.stringify({
-      id: admin.id, name: admin.name, roles: admin.roles, admin: true, passwordLogin: true,
-      totp: factor.on, level,
-    })),
+    // Test hook factor.meDown: "who am I" fails from then on, so a case can
+    // take the answer away that totp.js asks for after a refused off.
+    "cd.desktop/me": async () => {
+      if (factor.meDown === true) throw new ChannelError(CODES.UNREACHABLE, "");
+      return enc.encode(JSON.stringify({
+        id: admin.id, name: admin.name, roles: admin.roles, admin: true, passwordLogin: true,
+        totp: factor.on, level,
+      }));
+    },
     "cd.desktop/totp-begin": async () => {
       // Knob totpBeginHeld: the answer waits until a case calls
       // window.__cdTOTPGo(), so the window can be closed while begin runs.

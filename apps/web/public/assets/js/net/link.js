@@ -44,6 +44,9 @@ export class Link {
     this.inbox = [];
     this.pumping = false;
     this.dead = false;
+    // The socket has closed but the link has not been told so yet: what
+    // arrived before the close is still in the inbox (onSocketClose).
+    this.ended = false;
   }
 
   // channelCount counts every number that is not free again, closing ones
@@ -114,7 +117,7 @@ export class Link {
     this.inbox.push(...handshake);
     ws.onmessage = (e) => this.take(e.data);
     ws.onerror = () => {};
-    ws.onclose = () => this.fail(wire.CODES.UNREACHABLE);
+    ws.onclose = () => this.onSocketClose();
     this.pump();
     return this;
   }
@@ -124,6 +127,19 @@ export class Link {
   take(data) {
     this.inbox.push(data);
     this.pump();
+  }
+
+  // onSocketClose is what the end of the socket does to the link. A message
+  // that arrived BEFORE the close is an answer the API really gave - a CLOSE
+  // "ok" among them - and failing every channel here would turn an action that
+  // succeeded into "unreachable" whenever the API closes right behind its last
+  // frame (an update, a restart). So the link only notes the end, and the pump
+  // fails what is still open once the messages that were already in hand are
+  // read. Nothing is queued beyond them: a closed socket delivers no more.
+  onSocketClose() {
+    if (this.dead) return;
+    this.ended = true;
+    if (!this.pumping) this.fail(wire.CODES.UNREACHABLE);
   }
 
   async pump() {
@@ -143,6 +159,7 @@ export class Link {
       }
     } finally {
       this.pumping = false;
+      if (this.ended) this.fail(wire.CODES.UNREACHABLE);
     }
   }
 
@@ -217,17 +234,40 @@ export class Link {
 
   // send puts one frame on the link. Everything goes through this one chain,
   // so the sending cipher state is never entered twice at once.
+  //
+  // Once the socket has closed (ended) nothing goes out, whatever the pump is
+  // still answering (afterEnd says what the caller hears).
   send(frame) {
     if (this.dead || this.ws === null) return Promise.reject(new ChannelError(wire.CODES.UNREACHABLE));
+    if (this.ended) return this.afterEnd(frame);
     const b = wire.encodeFrame(frame);
     const run = this.sendQueue.then(async () => {
       if (this.dead || this.ws === null) throw new ChannelError(wire.CODES.UNREACHABLE);
+      if (this.ended) return this.afterEnd(frame);
       this.ws.send(await this.transport.seal(b));
     });
     // The chain must not break on one failed send, or every later send waits
     // on a rejected promise.
     this.sendQueue = run.catch(() => {});
     return run;
+  }
+
+  // afterEnd answers a send once the socket has closed. Nothing reaches the
+  // socket. A GRANT for a channel this side still holds is the pump topping up
+  // the window of data it is reading out of the inbox: that costs nothing and
+  // is dropped without an error. A GRANT for a number held in neither table is
+  // the shell's own fault and says so (E_INTERNAL). What the app sends - DATA,
+  // EOF - and a CLOSE are refused like on a dead link (E_UNREACHABLE), never
+  // swallowed: an app that wrote after the end has to hear that it did not
+  // arrive. The CLOSE needs no number check: the answer to the other side's CLOSE
+  // is sent for a number held in neither table (handOver), and before the end
+  // there is no check at all.
+  afterEnd(frame) {
+    if (frame.type === wire.TYPE_GRANT) {
+      if (this.channels.has(frame.channel) || this.closing.has(frame.channel)) return Promise.resolve();
+      return Promise.reject(new ChannelError(wire.CODES.INTERNAL));
+    }
+    return Promise.reject(new ChannelError(wire.CODES.UNREACHABLE));
   }
 
   // openNumber picks a free number and keeps the shell from ever going over

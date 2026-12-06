@@ -174,6 +174,7 @@ export const BUILT_IN = Object.freeze({
   "totp.done.off": "The second factor is off.",
   "totp.already": "The second factor is already on. Switch it off with a code first, then set it up again.",
   "totp.wrong": "The code is not right.",
+  "totp.moved": "The second factor has been switched off elsewhere in the meantime.",
   "totp.expired": "The setup has expired. Please start again.",
   "totp.notrust": "This cannot be changed without a verified trust list.",
   "totp.nosign": "This could not be signed. Nothing was changed.",

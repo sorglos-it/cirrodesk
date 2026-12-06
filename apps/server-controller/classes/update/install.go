@@ -88,12 +88,17 @@ const aliveDefault = 30 * time.Second
 type Services interface {
 	Restart(ctx context.Context, unit string) error
 	Running(ctx context.Context, unit string) (bool, error)
+	// Invocation is the InvocationID of the unit: systemd gives every start
+	// of a unit a new one, an automatic restart (Restart=on-failure)
+	// included. Empty is an answer here and not an error; healthy refuses it.
+	Invocation(ctx context.Context, unit string) (string, error)
 }
 
 // Systemd is the Services of operation: /usr/bin/systemctl with an argument
 // list, never a shell (CLAUDE.md, "Programme ohne Shell starten"). NOT
-// measured: this machine has no systemd, so the cases run against a stand-in
-// and these two methods are written and compiled, not executed.
+// measured: the cases run against a stand-in, so these methods are written
+// and compiled, not executed. What systemctl itself answers to the commands
+// they run was measured by hand in a WSL with systemd 257 (healthy).
 type Systemd struct {
 	// Bin is systemctl; empty is /usr/bin/systemctl.
 	Bin string
@@ -122,6 +127,18 @@ func (s Systemd) Running(ctx context.Context, unit string) (bool, error) {
 		return false, err
 	}
 	return strings.TrimSpace(string(out)) == "active", nil
+}
+
+// Invocation asks systemctl for the InvocationID of the unit. For a unit
+// systemd does not know, show ends with code 0 and prints nothing (measured
+// with systemd 257), so an empty answer is passed on as it is and the caller
+// decides about it.
+func (s Systemd) Invocation(ctx context.Context, unit string) (string, error) {
+	out, err := exec.CommandContext(ctx, s.bin(), "show", "-p", "InvocationID", "--value", unit).Output()
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimSpace(string(out)), nil
 }
 
 // VersionOf is the Deps.Health of operation: it runs the program itself with
@@ -677,11 +694,26 @@ func (m *Manager) installPart(ctx context.Context, target string, st state.Stage
 
 // healthy restarts the unit and makes sure the new program is the one that
 // answers: it has to name the staged version, and the service has to be up
-// still after Alive. A version the program does not confirm is not this
-// update, whatever the file is called.
+// still after Alive - in the same start of the unit as right after the
+// restart. A version the program does not confirm is not this update,
+// whatever the file is called.
+//
+// "active" after Alive alone is not enough. The units run with
+// Restart=on-failure and RestartSec=5, and a program that dies after a
+// moment is "active" again for a while after every automatic restart:
+// measured with systemd 257, a unit dying after 0.3 s gave 12 of 150 samples
+// "active" over 15 s. So one sample confirmed a crash loop that often. Every
+// start gets a new InvocationID (4 IDs in the same run, every one of them
+// seen while "active"), so an ID that changed during Alive is a restart that
+// nobody here asked for. An ID that cannot be read, or is empty, proves
+// nothing and counts as not healthy.
 func (m *Manager) healthy(ctx context.Context, target, unit, version string) error {
 	if err := m.d.Services.Restart(ctx, unit); err != nil {
 		return errors.Join(ErrHealth, err)
+	}
+	before, err := m.invocation(ctx, unit)
+	if err != nil {
+		return err
 	}
 	got, err := m.d.Health(ctx, m.partFile(target))
 	if err != nil {
@@ -698,7 +730,49 @@ func (m *Manager) healthy(ctx context.Context, target, unit, version string) err
 	if !running {
 		return ErrHealth
 	}
+	after, err := m.invocation(ctx, unit)
+	if err != nil {
+		return err
+	}
+	if after != before {
+		return errors.Join(ErrHealth, errRestarted)
+	}
 	return nil
+}
+
+// errRestarted says the unit was started again by systemd during Alive.
+var errRestarted = errors.New("update: the unit was restarted while it had to stay up")
+
+// errNoInvocation says systemctl named no InvocationID for the unit.
+var errNoInvocation = errors.New("update: systemd names no invocation of the unit")
+
+// invocation is the InvocationID of the unit, or ErrHealth when there is none
+// to compare.
+func (m *Manager) invocation(ctx context.Context, unit string) (string, error) {
+	id, err := m.d.Services.Invocation(ctx, unit)
+	if err != nil {
+		return "", errors.Join(ErrHealth, err)
+	}
+	if !validInvocation(id) {
+		return "", errors.Join(ErrHealth, errNoInvocation)
+	}
+	return id, nil
+}
+
+// validInvocation holds the form systemctl prints an InvocationID in: an
+// sd_id128, 32 lowercase hex digits (measured with systemd 257). Anything
+// else - nothing, several lines, an error text on stdout, a cut ID - is no
+// ID, and the same one of it before and after Alive would prove nothing.
+func validInvocation(id string) bool {
+	if len(id) != 32 {
+		return false
+	}
+	for _, c := range id {
+		if (c < '0' || c > '9') && (c < 'a' || c > 'f') {
+			return false
+		}
+	}
+	return true
 }
 
 // sleep waits. Deps.Sleep lets a case run without the wait; nil is the real

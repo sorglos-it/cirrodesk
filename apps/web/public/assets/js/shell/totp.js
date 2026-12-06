@@ -169,13 +169,30 @@ class TOTP {
     try {
       await this.send(core.ACT_TOTP_OFF, { code });
     } catch (e) {
-      btn.disabled = false;
       input.value = "";
+      if (e?.code === CODES.FORBIDDEN && await this.goneOff()) {
+        this.say("info", t("totp.moved"));
+        this.showOff();
+        return;
+      }
+      btn.disabled = false;
       this.say("error", this.why(e, core.ACT_TOTP_OFF));
       return;
     }
     this.say("info", t("totp.done.off"));
     this.showOff();
+  }
+
+  // goneOff asks me again after a refused off: E_FORBIDDEN is also the answer
+  // when another session switched the factor off in between (reason.FactorMoved),
+  // and that sentence never reaches the shell. Only a fresh "off" from the API
+  // says so; anything else stays a wrong code.
+  async goneOff() {
+    try {
+      return (await this.send(core.ACT_ME, null, false)).totp === false;
+    } catch {
+      return false;
+    }
   }
 
   codeField() {
