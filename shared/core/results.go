@@ -226,6 +226,30 @@ type LicenseResult struct {
 	State string `json:"state"`
 }
 
+// MaxLicenseResult bounds a LicenseResult while it is decoded: an app ID of
+// wire.ValidAppID written out in \u escapes still fits.
+const MaxLicenseResult = 1024
+
+// ErrLicenseResult reports a malformed LicenseResult.
+var ErrLicenseResult = errors.New("core: malformed licence result")
+
+// ParseLicenseResult checks the answer of cd.store/controller/license: at
+// most MaxLicenseResult bytes of strict JSON (enc.Budget), App a valid
+// non-core app ID, State one of LicenseNone, LicenseValid, LicenseGrace and
+// LicenseExpired - what the web mirror (contracts/core.js) takes as well.
+// Every failure is ErrLicenseResult.
+func ParseLicenseResult(b []byte) (LicenseResult, error) {
+	var r LicenseResult
+	if (enc.Budget{Size: MaxLicenseResult}).Decode(b, &r) != nil || !validApp(r.App) {
+		return LicenseResult{}, ErrLicenseResult
+	}
+	switch r.State {
+	case LicenseNone, LicenseValid, LicenseGrace, LicenseExpired:
+		return r, nil
+	}
+	return LicenseResult{}, ErrLicenseResult
+}
+
 // InstallKey answers cd.store/install-key; the admin gives it to the shop when buying.
 type InstallKey struct {
 	Installation string    `json:"installation"`
