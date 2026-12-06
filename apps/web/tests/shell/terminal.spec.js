@@ -567,11 +567,15 @@ test("keys that are no character go out as an xterm sends them", async ({ shell 
 
 test("a program that asks for application cursor keys gets them", async ({ shell }) => {
   // vi and less switch the cursor keys to ESC O; the app follows what the
-  // program asked for, not a fixed table.
-  await shell.evaluate(() => { window.__cdTest.terminalOutput = "\x1b[?1h"; });
+  // program asked for, not a fixed table. The key is pressed once the marker
+  // after the switch stands on the screen: feed() takes the switch before it
+  // draws what follows, so then the mode holds (run 47682162613 pressed it
+  // before the answer had arrived and got "\x1b[A").
+  await shell.evaluate(() => { window.__cdTest.terminalOutput = "\x1b[?1hbereit"; });
   const t = await terminal(shell);
   await ready(t);
   await t.input.press("Enter");
+  await expect(t.out).toContainText("bereit");
   await t.input.press("ArrowUp");
   await expect.poll(async () => (await keysOf(shell)).at(-1)).toBe("\x1bOA");
 });
