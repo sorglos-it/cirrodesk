@@ -165,6 +165,15 @@ func (r *Run) Part(h Header, p Part, fill func(io.Writer) error) error {
 	return nil
 }
 
+// ReadmeFile is the note of a run for the person who finds the folder: what is
+// in it and the way back. It holds no secret and nothing reads it.
+const ReadmeFile = "LIESMICH.txt"
+
+// Readme writes ReadmeFile into the run.
+func (r *Run) Readme(text string) error {
+	return r.s.root.WriteFile(r.name+"/"+ReadmeFile, []byte(text), 0o600)
+}
+
 // Finish writes the index, last: under a temporary name, synced, then renamed.
 // Only now is the run complete.
 func (r *Run) Finish(node, program string) error {
