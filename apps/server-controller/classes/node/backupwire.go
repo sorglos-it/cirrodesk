@@ -51,9 +51,7 @@ func backupNode(version string, cfg *config.Controller, st *state.Store, engine 
 			u, g, su, sg, err := ctrlrt.IDsOf(app)
 			return cbackup.IDs{UID: u, GID: g, SubUID: su, SubGID: sg}, err
 		},
-		// Only the folder the container gets as /data is the app's (#302); the
-		// rest of the data directory is the home of its user, podman's store.
-		DataDir: func(app string) string { return ctrlrt.DataDirOf(app) + "/" + ctrlrt.DataSub },
+		DataDir: appData,
 		Stop: func(ctx context.Context, app string) error {
 			name := ctrlrt.UserName(app)
 			up, err := engine.Running(ctx, name)
@@ -81,6 +79,12 @@ func backupNode(version string, cfg *config.Controller, st *state.Store, engine 
 	}
 	return n
 }
+
+// appData is what a backup packs and a restore swaps: only the folder the
+// container gets as /data is the app's (#302); the rest of the data directory
+// is the home of its user with podman's store, which a restore must never put
+// back.
+func appData(app string) string { return ctrlrt.DataDirOf(app) + "/" + ctrlrt.DataSub }
 
 const (
 	usageSicherung = "Aufruf: cd-controller sicherung\n" +

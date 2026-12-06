@@ -71,6 +71,7 @@ func TestPackLeavesTheSwapOut(t *testing.T) {
 	src := t.TempDir()
 	write(t, filepath.Join(src, "notes", "a.txt"), "Daten der App")
 	write(t, filepath.Join(src, ".local", "share", "containers", "x"), "auch der App")
+	write(t, filepath.Join(src, ".config", "containers", "storage.conf"), "auch der App")
 	write(t, filepath.Join(src, oldDir, "alt"), "Tausch")
 	write(t, filepath.Join(src, marker), "old")
 	var b bytes.Buffer
@@ -94,7 +95,8 @@ func TestPackLeavesTheSwapOut(t *testing.T) {
 	if err := Unpack(bytes.NewReader(b.Bytes()), openRoot(t, dst), nil, false); err != nil {
 		t.Fatal(err)
 	}
-	same(t, "packed", content(t, dst), map[string]string{"notes/a.txt": "Daten der App", ".local/share/containers/x": "auch der App"})
+	same(t, "packed", content(t, dst), map[string]string{"notes/a.txt": "Daten der App",
+		".local/share/containers/x": "auch der App", ".config/containers/storage.conf": "auch der App"})
 }
 
 // TestUnpackNeverWritesOutside: a link to /etc in the app data, then a file
@@ -139,6 +141,19 @@ func TestUnpackNeverWritesOutside(t *testing.T) {
 	if runtime.GOOS == "windows" {
 		t.Log("Windows makes no symlinks without the right to: the link cases end at the link")
 	}
+}
+
+// Into the store: once a restore refused names of podman's store. Since the
+// container gets only the data folder, a name like that inside it is the app's
+// and comes back like any other; no exception for the store may come back.
+func TestUnpackWritesANameOfTheStoreLikeAnyData(t *testing.T) {
+	dst := t.TempDir()
+	b := tarOf(t, file(".local/share/containers/storage/x", "x"), file(".config/containers/storage.conf", "y"))
+	if err := Unpack(bytes.NewReader(b), openRoot(t, dst), nil, false); err != nil {
+		t.Fatal(err)
+	}
+	same(t, "into the store", content(t, dst), map[string]string{
+		".local/share/containers/storage/x": "x", ".config/containers/storage.conf": "y"})
 }
 
 func TestMapperWithOtherNumbers(t *testing.T) {
