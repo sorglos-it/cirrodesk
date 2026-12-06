@@ -8,5 +8,11 @@
   "users.nochange": "Non è stato modificato nulla.",
   "users.unreadable": "Un dato di questo server è illeggibile ({what}).",
   "users.addr.aria": "Indirizzo {addr}",
-  "users.right.use": "usare"
+  "users.right.use": "usare",
+  "users.col.kind": "Tipo",
+  "users.col.since": "Manca dal",
+  "users.kind.controller": "Controller",
+  "users.kind.api": "Server API",
+  "users.kind.db": "Database",
+  "users.missing": "Manca una parte: {kind} «{name}» non è raggiungibile dal {when}."
 }

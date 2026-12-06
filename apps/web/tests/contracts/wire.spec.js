@@ -60,10 +60,11 @@ test("every error code carries its German message", async ({ shell }) => {
     E_LOGIN: "Anmeldung fehlgeschlagen.",
     E_LOCKED: "Zu viele Fehlversuche. Bitte später erneut versuchen.",
     E_NOT_SET_UP: "CirroDesk ist noch nicht eingerichtet.",
+    E_IDLE: "Nach langer Untätigkeit beendet.",
   });
 });
 
-// The 15 codes are the whole list, and a table of them is an object whoever
+// The 16 codes are the whole list, and a table of them is an object whoever
 // runs on the page can also reach through Object.prototype. Measured against
 // shared/wire: Go's map answers "" for toString, constructor, hasOwnProperty,
 // __proto__ and valueOf, and ParseClose refuses a CLOSE that names one of
@@ -872,7 +873,7 @@ test("the code table carries only its own names and cannot be written over", asy
   expect(got.exit).toBe("E_EXIT");
   expect(got.names).toEqual([
     "FORBIDDEN", "UNREACHABLE", "EXIT", "TIMEOUT", "LIMIT", "PROTOCOL", "CONFIRM", "LICENSE",
-    "NOTFOUND", "VERIFY", "INTERNAL", "TOOLARGE", "LOGIN", "LOCKED", "NOT_SET_UP",
+    "NOTFOUND", "VERIFY", "INTERNAL", "TOOLARGE", "LOGIN", "LOCKED", "NOT_SET_UP", "IDLE",
   ]);
 });
 
