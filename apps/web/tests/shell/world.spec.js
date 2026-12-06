@@ -1,4 +1,4 @@
-import { test, expect, signIn, skipWithoutLogin, skipWithoutSessionKeys, skipWithoutSignatures }
+import { test, expect, signIn, expectDesktop, skipWithoutLogin, skipWithoutSessionKeys, skipWithoutSignatures }
   from "../fixtures/page.js";
 import { vectors } from "../fixtures/vectors.js";
 import { PASSWORD, USER_NAME } from "../fixtures/logins.js";
@@ -1283,4 +1283,22 @@ test.describe("the boot", () => {
         await tellMock(shell, "break=");
       }
     });
+});
+
+// A release does not carry shell/fake-link.js (A31: tools/pack-release.sh,
+// apps/cli/classes/web.go), so the shell has to come up and sign in on the
+// real way without it. Here the file does not answer at all: a static import
+// of it would take shell/main.js down with it, and the desktop never stands.
+// And the real way must not even ask for it.
+test("the shell signs in on the real way without shell/fake-link.js", async ({ page }) => {
+  let asked = 0;
+  await page.route("**/assets/js/shell/fake-link.js", (r) => {
+    asked++;
+    return r.abort();
+  });
+  await page.goto("/");
+  await skipWithoutLogin(page);
+  await signIn(page, { standIn: false });
+  await expectDesktop(page);
+  expect(asked).toBe(0);
 });

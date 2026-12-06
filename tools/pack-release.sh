@@ -51,7 +51,7 @@
 #                         to do nothing here; a configuration line that has no
 #                         effect reads like a proof to the next person.
 #
-# WHAT IS LEFT OUT, and both exclusions have a measurement behind them:
+# WHAT IS LEFT OUT, and every exclusion has a measurement behind it:
 #   tests/
 #     templates/apache-vhost.conf says it itself: "tests/ the browser tests,
 #     with node_modules/ in them. A release does not carry them."
@@ -68,6 +68,13 @@
 #     tools/release/extra-web.txt, because a line there owes a reason and the
 #     only reason available would have been invented. The pathspec names the one
 #     FILE: public/assets/js/net/ holds shipped code as well.
+#   public/assets/js/shell/fake-link.js
+#     The stand-in world the browser tests still sign into (A31). The shell
+#     loads it only in the standIn() branch of shell/main.js, by a name kept in
+#     a constant so the reference graph does not count it as an edge of a
+#     release; in operation nothing sets __cdStandIn. Everything it imports is
+#     imported by shipped code as well, so leaving it out makes no orphan. The
+#     pathspec names the one FILE: public/assets/js/shell/ is the shell itself.
 set -eu
 LC_ALL=C
 TZ=UTC
@@ -214,7 +221,7 @@ esac
 mkdir -p -- "$work/web" || die "cannot create $work/web"
 git -c core.autocrlf=false archive --format=tar --mtime="@$stamp" \
 	"$commit:apps/web" ':(exclude)tests' \
-	':(exclude)public/assets/js/net/testlink.js' >"$work/web.tar" ||
+	':(exclude)public/assets/js/net/testlink.js' 	':(exclude)public/assets/js/shell/fake-link.js' >"$work/web.tar" ||
 	die "git archive failed"
 (cd -- "$work" && tar -xf web.tar -C web) || die "the git archive cannot be unpacked"
 
