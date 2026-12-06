@@ -1,7 +1,6 @@
 package join
 
 import (
-	"bytes"
 	"context"
 	"crypto/ecdh"
 	"crypto/ed25519"
@@ -221,7 +220,14 @@ func Run(ctx context.Context, cfg JoinConfig) error {
 	if err := writeSecret(path, body); err != nil {
 		return ErrJoinSecret
 	}
-	anchorFromCode(cfg.AnchorFile, code.Anchor)
+	if held := anchorFromCode(cfg.AnchorFile, code.Anchor); held.Seq > code.Anchor.Seq {
+		// A newer file is right when a controller on this machine paired after
+		// the code was made, and wrong when it is left over from an earlier
+		// installation; only the admin knows which, so he hears it.
+		fmt.Fprintf(out, "Hinweis: Der Vertrauensanker auf diesem Server nennt schon Fassung %d, "+
+			"neuer als der Beitrittscode; er bleibt. Stammt er von einer früheren Anlage, "+
+			"nach dem Start als root: cd-api anchor\n", held.Seq)
+	}
 	return nil
 }
 
@@ -238,23 +244,25 @@ func Run(ctx context.Context, cfg JoinConfig) error {
 // pin. A file at the same number with another hash, an older one or an
 // unreadable one is replaced: the code is the newer word.
 //
+// The rule is config.AdvanceAnchor, the one the controller's pairing keeps
+// too, so both sides of one machine agree on what "forward" means. It returns
+// the anchor that now stands, zero if nothing could be written.
+//
 // It never fails the join. The admin has listed this server by now and the
 // shared keys are written; a join that ended here in an error would send him
 // to a second request under a name the API turns away while the first one
 // stands. What it costs is said, with the step that mends it: cd-api anchor
 // makes the file from the database (state.ResetAnchor, E).
-func anchorFromCode(path string, a trust.Anchor) {
+func anchorFromCode(path string, a trust.Anchor) trust.Anchor {
 	if path == "" {
 		path = config.AnchorFile
 	}
-	if cur, err := config.LoadAnchor(path); err == nil &&
-		(cur.Seq > a.Seq || cur.Seq == a.Seq && bytes.Equal(cur.Hash, a.Hash)) {
-		return
-	}
-	if err := config.SaveAnchor(path, a); err != nil {
+	held, err := config.AdvanceAnchor(path, a)
+	if err != nil {
 		slog.Error("der Vertrauensanker des Beitrittscodes ließ sich nicht schreiben; "+
 			"nach dem Start legt ihn cd-api anchor (als root) an", "file", path)
 	}
+	return held
 }
 
 // ownKeys builds this server's two key pairs out of the private halves api.json
