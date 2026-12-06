@@ -365,7 +365,7 @@ func (p *Podman) Create(ctx context.Context, c Container) error {
 	// environment, only the names, paths and numbers of createArgs.
 	var said bytes.Buffer
 	if _, err := p.run(ctx, u, nil, args, nil, nil, &said); err != nil {
-		return errors.Join(err, errors.New(trimSaid(said.String())))
+		return errors.Join(err, &Said{Text: trimSaid(said.String())})
 	}
 	return nil
 }
@@ -407,7 +407,7 @@ func (p *Podman) Start(ctx context.Context, name string, l Limits) error {
 	// secret.
 	var said bytes.Buffer
 	if _, err := p.run(ctx, u, cg, []string{"start", name}, nil, nil, &said); err != nil {
-		return errors.Join(err, errors.New(trimSaid(said.String())))
+		return errors.Join(err, &Said{Text: trimSaid(said.String())})
 	}
 	// The container is up. Is it up inside the ceiling? A cgroup of this app
 	// that holds no task means the start went past it, and then the app runs
@@ -418,7 +418,7 @@ func (p *Podman) Start(ctx context.Context, name string, l Limits) error {
 		_ = p.Stop(ctx, name)
 		return errors.Join(ErrCgroupDropped,
 			errors.New("the container of "+name+" started outside its cgroup"),
-			errors.New(trimSaid(said.String())))
+			&Said{Text: trimSaid(said.String())})
 	}
 	return nil
 }
@@ -433,6 +433,14 @@ func (p *Podman) Start(ctx context.Context, name string, l Limits) error {
 // first and the warnings follow as their bare sentences (ownLines) - still in
 // the error, because where a start went past its cgroup they are what names
 // the fault.
+// Said is what podman wrote on the stderr of a call that failed, cut by
+// trimSaid, as an error of its own kind: a caller finds it with errors.As and
+// writes it where its own rules allow (install.why, A11) without parsing the
+// text of an error.
+type Said struct{ Text string }
+
+func (s *Said) Error() string { return s.Text }
+
 func trimSaid(s string) string {
 	var own, rest strings.Builder
 	o := &ownLines{said: &own, rest: &rest}
@@ -619,7 +627,7 @@ func (p *Podman) EndSurplus(ctx context.Context, name string) (int, error) {
 	var out, said bytes.Buffer
 	if _, err := p.run(ctx, u, nil,
 		[]string{"inspect", "-f", "{{.State.Pid}}", name}, nil, &out, &said); err != nil {
-		return 0, errors.Join(ErrSurplus, err, errors.New(trimSaid(said.String())))
+		return 0, errors.Join(ErrSurplus, err, &Said{Text: trimSaid(said.String())})
 	}
 	pid, err := pidFromInspect(out.String())
 	if err != nil {

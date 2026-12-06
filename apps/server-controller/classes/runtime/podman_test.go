@@ -1442,4 +1442,9 @@ func TestACreatePodmanRefusedSaysWhy(t *testing.T) {
 	if !strings.Contains(err.Error(), want) {
 		t.Fatalf("err = %q, want it to carry %q", err.Error(), want)
 	}
+	// As a Said, or install.why cannot find it for the journal.
+	var said *Said
+	if !errors.As(err, &said) || said.Text != want {
+		t.Fatalf("err = %q carries no Said of %q", err.Error(), want)
+	}
 }
