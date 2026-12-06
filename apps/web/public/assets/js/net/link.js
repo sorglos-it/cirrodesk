@@ -236,18 +236,38 @@ export class Link {
   // so the sending cipher state is never entered twice at once.
   //
   // Once the socket has closed (ended) nothing goes out, whatever the pump is
-  // still answering: no grant, no CLOSE, no bye.
+  // still answering (afterEnd says what the caller hears).
   send(frame) {
-    if (this.dead || this.ended || this.ws === null) return Promise.reject(new ChannelError(wire.CODES.UNREACHABLE));
+    if (this.dead || this.ws === null) return Promise.reject(new ChannelError(wire.CODES.UNREACHABLE));
+    if (this.ended) return this.afterEnd(frame);
     const b = wire.encodeFrame(frame);
     const run = this.sendQueue.then(async () => {
-      if (this.dead || this.ended || this.ws === null) throw new ChannelError(wire.CODES.UNREACHABLE);
+      if (this.dead || this.ws === null) throw new ChannelError(wire.CODES.UNREACHABLE);
+      if (this.ended) return this.afterEnd(frame);
       this.ws.send(await this.transport.seal(b));
     });
     // The chain must not break on one failed send, or every later send waits
     // on a rejected promise.
     this.sendQueue = run.catch(() => {});
     return run;
+  }
+
+  // afterEnd answers a send once the socket has closed. Nothing reaches the
+  // socket. A GRANT for a channel this side still holds is the pump topping up
+  // the window of data it is reading out of the inbox: that costs nothing and
+  // is dropped without an error. A GRANT for a number held in neither table is
+  // the shell's own fault and says so (E_INTERNAL). What the app sends - DATA,
+  // EOF - and a CLOSE are refused like on a dead link (E_UNREACHABLE), never
+  // swallowed: an app that wrote after the end has to hear that it did not
+  // arrive. The CLOSE needs no number check: the answer to the other side's CLOSE
+  // is sent for a number held in neither table (handOver), and before the end
+  // there is no check at all.
+  afterEnd(frame) {
+    if (frame.type === wire.TYPE_GRANT) {
+      if (this.channels.has(frame.channel) || this.closing.has(frame.channel)) return Promise.resolve();
+      return Promise.reject(new ChannelError(wire.CODES.INTERNAL));
+    }
+    return Promise.reject(new ChannelError(wire.CODES.UNREACHABLE));
   }
 
   // openNumber picks a free number and keeps the shell from ever going over

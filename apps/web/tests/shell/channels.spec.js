@@ -277,10 +277,8 @@ test("a socket that closes in the middle of a channel fails it with E_UNREACHABL
 // THE GRANT THE PUMP WOULD SEND. Reading a DATA frame tops the window up once
 // half of it is used, and that top-up is a GRANT on the wire. With the socket
 // gone it cannot be sent and costs nothing - the channel it belongs to is a
-// real, open one whose data is still being delivered. Any OTHER reason for a
-// grant to fail ends that channel as before (Channel.receive turns a throw into
-// E_PROTOCOL for the one channel and leaves the link): swallowing every failed
-// grant would hide it. The window is set so that the echo of 150 bytes is the
+// real, open one whose data is still being delivered - so Link.send drops it
+// without an error. The window is set so that the echo of 150 bytes is the
 // frame that tops it up.
 test("a grant the closed socket cannot carry is dropped, and the answer still arrives", async ({ shell }) => {
   const out = await shell.evaluate(async () => {
@@ -308,29 +306,52 @@ test("a grant the closed socket cannot carry is dropped, and the answer still ar
   expect(out.result).toBe(150);
 });
 
-test("a grant that fails on a link that is still open still ends its channel", async ({ shell }) => {
+// WHAT STILL ANSWERS AFTER THE END. The socket closes in the middle of an open
+// channel and the link is still reading what it had. From then on a send is
+// answered by Link.afterEnd: a GRANT for a number the link holds is dropped
+// quietly (the pump's own top-up); a GRANT for a number held nowhere is the
+// shell's own fault and says so; what the app sends - DATA, EOF - is refused
+// like on a dead link, never swallowed, because an app that wrote after the end
+// has to hear that its bytes did not arrive.
+test("after the socket has closed a send is dropped only for a grant the link holds", async ({ shell }) => {
   const out = await shell.evaluate(async () => {
     const { connectForTest } = await import("/assets/js/net/testlink.js");
+    const wire = await import("/assets/js/contracts/wire.js");
     const link = await connectForTest();
+    const ws = link.link.ws;
+    let closed = false;
+    ws.addEventListener("close", () => { closed = true; });
+    await link.tellMock({ closeAfter: "data" });
     const ch = await link.openE2E("org.sorglos.terminal", "terminal", "shell", { cols: 80, rows: 24 });
-    ch.recvWindow = 240;
-    ch.recvLeft = 240;
-    const realSend = link.link.send.bind(link.link);
-    link.link.send = (frame) => (frame.type === 5
-      ? Promise.reject(new Error("test: a grant that cannot be sent"))
-      : realSend(frame));
-    let result = null, failed = null;
-    try {
-      await ch.write(new TextEncoder().encode("A".repeat(150)));
-      await ch.end();
-      result = (await ch.result(1 << 16)).length;
-    } catch (e) {
-      failed = e && e.code ? e.code : String(e);
-    }
+    // Reading slowed, so the link is still draining when it is asked.
+    const t = link.link.transport;
+    const realOpen = t.open.bind(t);
+    t.open = async (m) => { await new Promise((r) => setTimeout(r, 400)); return realOpen(m); };
+    const code = async (p) => {
+      try { await p; return null; } catch (e) { return e && e.code ? e.code : String(e); }
+    };
+    await ch.write(new TextEncoder().encode("AAAA"));
+    for (let i = 0; i < 100 && !closed; i++) await new Promise((r) => setTimeout(r, 10));
+    const grant = (number) => ({ type: wire.TYPE_GRANT, channel: number, payload: wire.grant(4096, null) });
+    const res = {
+      closed,
+      ended: link.link.ended,
+      dead: link.link.dead,
+      known: await code(link.link.send(grant(ch.number))),
+      unknown: await code(link.link.send(grant(4242))),
+      write: await code(ch.write(new TextEncoder().encode("BBBB"))),
+      end: await code(ch.end()),
+    };
     link.close();
-    return { result, failed };
+    return res;
   });
-  expect(out.failed).toBe("E_PROTOCOL");
+  expect(out.closed).toBe(true);
+  expect(out.ended, "the link has noted the end").toBe(true);
+  expect(out.dead, "and is still reading what it had").toBe(false);
+  expect(out.known).toBe(null);
+  expect(out.unknown).toBe("E_INTERNAL");
+  expect(out.write).toBe("E_UNREACHABLE");
+  expect(out.end).toBe("E_UNREACHABLE");
 });
 
 // W2. Channel.take() put every piece into this.chunks for a result() that
