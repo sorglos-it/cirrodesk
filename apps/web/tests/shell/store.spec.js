@@ -1067,3 +1067,71 @@ test("a size nobody measured gives a sentence with no size, and an installed app
   await expect(row.getByRole("alert")).not.toContainText("MiB");
   await expect(rowOf(page, "org.sorglos.terminal").getByRole("button", { name: /Aufgehobene Daten/ })).toHaveCount(0);
 });
+
+// The button belongs to a row with no version, not to a row with kept bytes: an
+// installed app that has bytes counted is still an app and gets the app buttons.
+test("an installed app with kept bytes counted is no kept-data row", async ({ page }) => {
+  await installedTab(page, { installed: [
+    { id: "org.sorglos.terminal", version: "1.0.0", store: "local", node: "pi-1", active: true,
+      state: "ok", license: "none", keptData: 5 * 1024 * 1024 },
+  ] });
+  const row = rowOf(page, "org.sorglos.terminal");
+  await expect(row.getByRole("button", { name: /Aufgehobene Daten/ })).toHaveCount(0);
+  await expect(row).not.toContainText("Nur noch aufgehobene Daten");
+  await expect(row.getByRole("button", { name: /deaktivieren/ })).toHaveCount(1);
+  await expect(row.getByRole("button", { name: /entfernen|Entfernen|Remove/ })).toHaveCount(1);
+});
+
+// The panel is drawn anew after every press, so the pressed button is gone and
+// the keyboard would start at the top again. These walk the same paths with the
+// keys only, and say where the focus is after each step.
+const WIPE = "Aufgehobene Daten von de.example.alt löschen";
+const WIPE_YES = "Aufgehobene Daten von de.example.alt endgültig löschen";
+
+test("the keyboard lands on Cancel when the question opens, and back on the button after it", async ({ page }) => {
+  await installedTab(page, SIZED);
+  const row = rowOf(page, "de.example.alt");
+  await row.getByRole("button", { name: WIPE }).focus();
+  await page.keyboard.press("Enter");
+  // Cancel, not the deletion: a second Enter must never be the one that deletes.
+  await expect(row.getByRole("button", { name: "Abbrechen", exact: true })).toBeFocused();
+  await page.keyboard.press("Enter");
+  expect(await names(page)).not.toContain("cd.store/delete-data");
+  await expect(row.getByRole("button", { name: WIPE })).toBeFocused();
+});
+
+test("after the data is deleted the keyboard is on the list again, not on the page", async ({ page }) => {
+  await installedTab(page, SIZED);
+  const row = rowOf(page, "de.example.alt");
+  await row.getByRole("button", { name: WIPE }).focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Shift+Tab");
+  await expect(row.getByRole("button", { name: WIPE_YES })).toBeFocused();
+  await page.keyboard.press("Enter");
+  const box = page.getByRole("dialog", { name: "Bitte bestätigen" });
+  if (await box.isVisible().catch(() => false)) await answerConfirm(page);
+  await expect(rowOf(page, "de.example.alt")).toHaveCount(0);
+  await expect(page.locator(".rows button").first()).toBeFocused();
+});
+
+test("a refused deletion leaves the keyboard on the row's button", async ({ page }) => {
+  await installedTab(page, { keptData: 0, refuseRoot: "E_FORBIDDEN" });
+  const row = rowOf(page, "de.example.alt");
+  await row.getByRole("button", { name: WIPE }).focus();
+  await page.keyboard.press("Enter");
+  await page.keyboard.press("Shift+Tab");
+  await page.keyboard.press("Enter");
+  const box = page.getByRole("dialog", { name: "Bitte bestätigen" });
+  if (await box.isVisible().catch(() => false)) await answerConfirm(page);
+  await expect(page.getByRole("alert")).toContainText("Systemrechte");
+  await expect(row.getByRole("button", { name: WIPE })).toBeFocused();
+});
+
+test("after switching an app off the keyboard stays in its row", async ({ page }) => {
+  await installedTab(page);
+  const row = rowOf(page, "org.sorglos.terminal");
+  await row.getByRole("button", { name: "org.sorglos.terminal deaktivieren" }).focus();
+  await page.keyboard.press("Enter");
+  await expect(row).toContainText("Ausgeschaltet");
+  await expect(row.getByRole("button", { name: /entfernen|Entfernen|Remove/ })).toBeFocused();
+});

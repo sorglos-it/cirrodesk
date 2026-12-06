@@ -154,6 +154,8 @@ class Store {
     this.turn = 0;
     // The app whose kept data the row is asking about (drawInstalled), "" if none.
     this.asking = "";
+    // Where the keyboard lands after the next drawing (see refocus), "" if nowhere.
+    this.want = "";
     this.at = TAB_APPS;
     this.source = "";
     // What the window takes down with it. A listener that outlived its window
@@ -278,7 +280,27 @@ class Store {
     if (n !== this.turn || this.abort.signal.aborted) return;
     clear(this.panel);
     this.panel.append(...parts);
+    this.refocus();
     this.fresh?.done();
+  }
+
+  // The panel is drawn anew, so the button that was pressed is gone and the
+  // keyboard would start again at the top of the page. A handler that knows
+  // where a person should land says so with this.want (a data-focus value);
+  // "list" and anything that is not on the page any more land on the first
+  // button of the list, or on the panel itself when the list is empty.
+  refocus() {
+    const want = this.want;
+    this.want = "";
+    if (!want) return;
+    const to = [...this.panel.querySelectorAll("[data-focus]")].find((b) => b.dataset.focus === want)
+      ?? this.panel.querySelector(".rows button");
+    if (to) {
+      to.focus();
+    } else {
+      this.panel.tabIndex = -1;
+      this.panel.focus();
+    }
   }
 
   say(level, txt) {
@@ -501,15 +523,21 @@ class Store {
         const yes = button("b", t("store.inst.wipe.yes"), t("store.inst.wipe.yes.for", { name: i.id }));
         yes.addEventListener("click", () => this.wipe(i));
         const no = button("b", t("store.inst.wipe.no"));
+        no.dataset.focus = "no:" + i.id;
         no.addEventListener("click", () => {
           this.asking = "";
+          this.want = "wipe:" + i.id;
           this.render();
         });
         side.append(q, yes, no);
       } else if (kept) {
         const w = button("b", t("store.inst.wipe"), t("store.inst.wipe.for", { name: i.id }));
+        w.dataset.focus = "wipe:" + i.id;
         w.addEventListener("click", () => {
           this.asking = i.id;
+          // The one thing that cannot be undone is the one to stay away from:
+          // the key that is pressed next (Enter, Space) must mean "no".
+          this.want = "no:" + i.id;
           this.render();
         });
         side.append(w);
@@ -520,6 +548,7 @@ class Store {
           side.append(d);
         }
         const b = button("b", t("store.inst.remove"), t("store.inst.remove.for", { name: i.id }));
+        b.dataset.focus = "remove:" + i.id;
         b.addEventListener("click", () => this.remove(i));
         side.append(b);
       }
@@ -540,6 +569,7 @@ class Store {
     if (ok) {
       this.cache.installed = undefined;
       this.ctx.changed?.tell(APPS);
+      this.want = "list";
       this.render();
     }
   }
@@ -552,6 +582,8 @@ class Store {
     if (ok) {
       this.cache.installed = undefined;
       this.ctx.changed?.tell(APPS);
+      // The button that was pressed is gone; the one beside it stays.
+      this.want = "remove:" + i.id;
       this.render();
     }
   }
@@ -563,6 +595,9 @@ class Store {
     this.asking = "";
     const ok = await this.rootTask(A.deleteData, { app: i.id }, i.node, t("store.inst.wiped"));
     if (ok) this.cache.installed = undefined;
+    // Gone: the list starts again at its first button. Refused: the row is
+    // still there and its button is where it was.
+    this.want = ok ? "list" : "wipe:" + i.id;
     this.render();
   }
 
