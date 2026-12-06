@@ -52,7 +52,11 @@
 #   proxmox-sechs-cd.sh api2      cd-api on api-2 (joining API)
 #   proxmox-sechs-cd.sh web       cd-web on web-api-1
 #   proxmox-sechs-cd.sh web2      cd-web on api-2, with the certificate of web-api-1
-#   proxmox-sechs-cd.sh messen    the distributed questions, changes nothing
+#   printf '%s' 'cd-pair:...' | proxmox-sechs-cd.sh controller <name>
+#                                 cd-controller on web-api-1, api-2, db-1, svc-1 or svc-2
+#
+# This file installs; it measures nothing. The distributed questions are asked
+# by tools/erstlauf-verteilt.sh (it changes the installation only with --laden-weg).
 set -euo pipefail
 
 if [ -z "${BASH_VERSION:-}" ]; then
@@ -181,7 +185,9 @@ store() {
 	# prints only its path, never its content. The sequence number counts up on
 	# every call, which is what the rollback guard of the API is about
 	# (store.VerifyRelease / ErrRollback): a catalog with a LOWER seq than the
-	# one already seen has to be refused, and "messen" asks exactly that.
+	# one already seen has to be refused. That is station D2 (Rueckdreh) of
+	# tools/erstlauf-verteilt.sh, and it is NOT measured yet: it needs a LOWER
+	# seq served from this machine, which is a run of its own.
 	auf "$STORE_IP" "cd /root/store && /usr/local/bin/cd-store catalog /var/www/store /root/store/store.key cd-sechs \$(( \$(cat /root/store/seq 2>/dev/null || echo 0) + 1 )) https://store.$ZONE > /root/store/catalog.log 2>&1 && echo \$(( \$(cat /root/store/seq 2>/dev/null || echo 0) + 1 )) > /root/store/seq" ||
 		fehler "the catalog could not be written: $(auf "$STORE_IP" "tail -3 /root/store/catalog.log")"
 	auf "$STORE_IP" "test -s /var/www/store/catalog.json" ||
@@ -552,7 +558,7 @@ api2) api 2 ;;
 web) web 1 ;;
 web2) web 2 ;;
 *)
-	sed -n '2,55p' "${BASH_SOURCE[0]}"
+	sed -n '2,59p' "${BASH_SOURCE[0]}"
 	exit 2
 	;;
 esac
