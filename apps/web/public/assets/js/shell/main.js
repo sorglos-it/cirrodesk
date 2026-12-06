@@ -17,7 +17,6 @@ import { fakeWorld } from "./fake-link.js";
 
 // The standing advice for somebody who got in with a password alone.
 const HINT = "boot.passkeyhint";
-const TOTP_HINT = "boot.totphint";
 
 // IT DOES THE WORK AND NOT A PREPARATION FOR IT - the same lesson
 // passwordLoginFits below was built on, paid for a second time one curve
@@ -403,13 +402,7 @@ async function showDesktop(root, config, anchor, world) {
   // two cases pin by that very count (desktop-keyboard.spec.js:
   // `getByRole("status")).toHaveCount(1)`, store.spec.js reads the one there
   // is). A live region is for news anyway; this is advice that stands there.
-  if (world.passwordHint) {
-    const hint = el("p", "passkeyhint", t(HINT));
-    // The same paragraph and not a second one: it is parked fixed in a corner,
-    // and a second box there would lie over the first.
-    if (world.totpHint) hint.append(el("br"), t(TOTP_HINT));
-    document.body.append(hint);
-  }
+  if (world.passwordHint) document.body.append(el("p", "passkeyhint", t(HINT)));
 }
 
 start().catch(() => {

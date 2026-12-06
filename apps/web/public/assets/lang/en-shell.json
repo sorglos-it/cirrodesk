@@ -25,7 +25,6 @@
   "boot.notsetup": "CirroDesk is not set up.",
   "boot.loadfailed": "CirroDesk could not be loaded. Please reload the page. If that does not help, CirroDesk is not running at the moment.",
   "boot.passkeyhint": "Switching to passkeys recommended",
-  "boot.totphint": "Two-step sign-in (TOTP) recommended",
   "desk.unreachable": "{name} cannot be reached.",
   "win.tab": "Window {title}",
   "win.msgclose": "Close message",

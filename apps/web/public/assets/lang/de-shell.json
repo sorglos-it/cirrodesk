@@ -25,7 +25,6 @@
   "boot.notsetup": "CirroDesk ist nicht eingerichtet.",
   "boot.loadfailed": "CirroDesk konnte nicht geladen werden. Bitte die Seite neu laden. Bleibt es dabei, läuft CirroDesk gerade nicht.",
   "boot.passkeyhint": "Umstellen auf Passkeys empfohlen",
-  "boot.totphint": "Anmeldung in zwei Schritten (TOTP) empfohlen",
   "desk.unreachable": "{name} ist nicht erreichbar.",
   "win.tab": "Fenster {title}",
   "win.msgclose": "Meldung schließen",

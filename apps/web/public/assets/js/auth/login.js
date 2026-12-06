@@ -244,10 +244,6 @@ export async function login({ name, password, totp, wantPasskey, openTrust }) {
     // (apps/store.js, approvalKey).
     releaseKey: null,
     passwordHint: result.passwordHint === true,
-    // A password login whose challenge asked for no code: this account has
-    // no second factor, and its password key is readable by every session
-    // (U19), so the advice to add one stands beside the one to passkeys.
-    totpHint: result.passwordHint === true && challenge.totp !== true,
   };
 }
 

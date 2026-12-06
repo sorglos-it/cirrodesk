@@ -57,15 +57,13 @@ test("both refusals are said in all five languages", async ({ shell }) => {
     const out = {};
     for (const l of LANGS) {
       const base = await (await fetch(`/assets/lang/${l}.json`, { cache: "no-store" })).json();
-      const sh = await (await fetch(`/assets/lang/${l}-shell.json`, { cache: "no-store" })).json();
-      out[l] = [base["password.short"], base["password.name"], sh["boot.totphint"]];
+      out[l] = [base["password.short"], base["password.name"]];
     }
     return out;
   });
   expect(Object.keys(got)).toHaveLength(5);
-  for (const [l, [short, name, hint]] of Object.entries(got)) {
+  for (const [l, [short, name]] of Object.entries(got)) {
     expect(short, l).toContain("{min}");
     expect(name, l).toBeTruthy();
-    expect(hint, l).toContain("TOTP");
   }
 });

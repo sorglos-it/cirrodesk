@@ -429,8 +429,7 @@ Einmal-Code eintippen, `Weiter`.
   Passkey oder TOTP**, sobald es geht. TOTP lässt sich in der Oberfläche heute noch nicht
   einschalten (Stand 06.12.2026), der Passkey schon (`Benutzer & Rechte`).
 - **Geht:** der **Schreibtisch**. Startleiste mit `Start`, Uhr, die Kacheln **App-Store** und
-  **Benutzer & Rechte**, Hinweis „Umstellen auf Passkeys empfohlen" und darunter „Anmeldung in
-  zwei Schritten (TOTP) empfohlen". Die Sitzung liegt in
+  **Benutzer & Rechte**, Hinweis „Umstellen auf Passkeys empfohlen". Die Sitzung liegt in
   **einem** Keks: `cd_session`, `httpOnly` und `secure` (Punkt 59).
 - **Geht nicht, `/api/v1/setup` gibt 404:** der Einmal-Code ist verbraucht, die Einrichtung
   ist schon gelaufen. Wer dann einen Code eintippt, bekommt: „Diese Anlage ist noch nicht
