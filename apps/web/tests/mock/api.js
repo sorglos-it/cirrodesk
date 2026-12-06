@@ -661,9 +661,19 @@ class Conn {
     if (frame.type === wire.TYPE_OPEN) { await this.onOpen(frame); return; }
     const ch = this.channels.get(frame.channel);
     if (ch === undefined) throw new Error("mock: unknown channel");
+    // After its own CLOSE a side drops what is still under way for the channel
+    // without an answer; the other side's CLOSE among it still counts
+    // (shared/wire, "Closing").
+    if (ch.sentClose && frame.type !== wire.TYPE_CLOSE) return;
     if (frame.type === wire.TYPE_GRANT) { ch.addCredit(wire.parseGrant(frame.payload).credit); return; }
     if (frame.type === wire.TYPE_DATA) { await this.onData(ch, frame.payload); return; }
-    if (frame.type === wire.TYPE_EOF) { await this.onEOF(ch); return; }
+    if (frame.type === wire.TYPE_EOF) {
+      // holdEOF: the client's EOF is taken late, as on a slow link - frames
+      // stay in order, but the service has ended and said CLOSE by then.
+      if (ch.behaviour.holdEOF > 0) await new Promise((r) => setTimeout(r, ch.behaviour.holdEOF));
+      await this.onEOF(ch);
+      return;
+    }
     if (frame.type === wire.TYPE_CLOSE) {
       wire.parseClose(frame.payload);
       if (!ch.sentClose) { ch.sentClose = true; await this.send({ type: wire.TYPE_CLOSE, channel: ch.number, payload: frame.payload }); }
@@ -788,7 +798,10 @@ class Conn {
     await ch.data(await ch.transport.seal(wire.e2e(wire.E2E_END, body)));
     await ch.eof();
     await ch.ok();
-    this.channels.delete(ch.number);
+    // The channel stays until the client's CLOSE comes: its EOF and its CLOSE
+    // are on their way, and the mock that forgot the number here took them for
+    // a protocol error and shut the whole socket - a race the client loses
+    // whenever it is slower than the mock.
   }
 
   // EOF from the client is what starts a call: its input is complete.
@@ -1365,7 +1378,10 @@ export async function startMockAPI({ world, port, phpPort }) {
         if (setup === "1") startFresh(url.searchParams.get("offer") === "foreign");
         if (setup === "0") { fresh = null; restoreWorld(); }
         if (state !== undefined) {
-          state.behaviour = { failAfterData: url.searchParams.get("failAfterData") === "1" };
+          state.behaviour = {
+            failAfterData: url.searchParams.get("failAfterData") === "1",
+            holdEOF: Math.min(Number(url.searchParams.get("holdEOF")) || 0, 1000),
+          };
         }
         sendJSON(res, 200, utf8("{}"));
         return;
