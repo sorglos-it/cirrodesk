@@ -514,6 +514,10 @@ test("a password the shell does not echo stands nowhere on the page", async ({ s
   });
   const t = await terminal(shell);
   await ready(t);
+  // The keyboard of the page goes where the focus is, and WebKit puts it into
+  // the field a frame after the channel opens (#288): typed sooner, the first
+  // letters go nowhere (PR run of 668a3499: "", "im", "heim").
+  await expect(t.input).toBeFocused();
   await shell.keyboard.type("geheim");
   await shell.keyboard.press("Enter");
   await expect(t.out).toContainText("Passwort angenommen.");
