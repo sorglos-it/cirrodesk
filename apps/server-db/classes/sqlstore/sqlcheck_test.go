@@ -1470,7 +1470,9 @@ func hasOnceUse(p *pkgSource) bool {
 // and the index behind it is what holds the promise then.
 func TestTheNameCheckSitsInTheTransaction(t *testing.T) {
 	p := readPackage(t, ".")
-	lit, found := txBodyOf(p, "UserPut")
+	// userWrite holds the transaction of UserPut and of UserLogin, which
+	// both hand it on; the literal it gives write is the one read here.
+	lit, found := txBodyOf(p, "userWrite")
 	if !found {
 		t.Fatal("no UserPut was read at all, so this test measured nothing")
 	}

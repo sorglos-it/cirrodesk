@@ -1176,3 +1176,42 @@ func TestAFailedQuestionIsNotAFreeName(t *testing.T) {
 		t.Errorf("%d rows carry the name admin, want 1", n)
 	}
 }
+
+// TestLoginAndTOTPAnswerTheSameHoweverRowsAreCounted is the same pair of runs
+// for the two writes a login and the factor use (dbapi.Store.UserLogin,
+// UserSetTOTP). The line that needs the second run is "on, and on again":
+// was equal to next changes nothing, MariaDB counts that UPDATE as 0, and
+// UserSetTOTP would take it for a writer in between if it let the UPDATE
+// run. The same holds for a login that writes the row as it is.
+func TestLoginAndTOTPAnswerTheSameHoweverRowsAreCounted(t *testing.T) {
+	bob := dbapi.User{ID: "u-bob", Name: "bob", Roles: []string{"user"}, LastLogin: 1790000200}
+	want := []string{
+		"a login without a row: <nil>",
+		"the same login again: <nil>",
+		"on: <nil>",
+		"on, and on again: <nil>",
+		"on from off, while it is on: dbapi: value already used",
+		"a login while it is on: <nil>",
+		"off: <nil>",
+	}
+	for _, changedRows := range []bool{false, true} {
+		s, db := openDB(t)
+		if changedRows {
+			if _, err := db.ExecContext(ctx, countChangedRows); err != nil {
+				t.Fatalf("the trigger that turns the counting round: %v", err)
+			}
+		}
+		var said []string
+		say := func(what string, err error) { said = append(said, what+": "+fmt.Sprint(err)) }
+		say("a login without a row", s.UserLogin(ctx, bob))
+		say("the same login again", s.UserLogin(ctx, bob))
+		say("on", s.UserSetTOTP(ctx, bob.ID, nil, []byte("sealed")))
+		say("on, and on again", s.UserSetTOTP(ctx, bob.ID, []byte("sealed"), []byte("sealed")))
+		say("on from off, while it is on", s.UserSetTOTP(ctx, bob.ID, nil, []byte("other")))
+		say("a login while it is on", s.UserLogin(ctx, bob))
+		say("off", s.UserSetTOTP(ctx, bob.ID, []byte("sealed"), nil))
+		if strings.Join(said, "\n") != strings.Join(want, "\n") {
+			t.Errorf("rows changed %v:\n%s\nwant\n%s", changedRows, strings.Join(said, "\n"), strings.Join(want, "\n"))
+		}
+	}
+}

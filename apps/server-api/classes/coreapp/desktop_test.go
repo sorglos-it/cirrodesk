@@ -425,9 +425,78 @@ func TestTOTPGoesOnWithTheCodeOfTheSecretAndOffAgain(t *testing.T) {
 	if fx.totpOf(t) == nil {
 		t.Fatal("totp-confirm did not switch TOTP on")
 	}
-	fx.call(t, core.ActTOTPOff, `{"code":"`+totpCode(t, begin.Secret)+`"}`)
+	// The code of the next step: the one of testNow was spent by confirm.
+	fx.call(t, core.ActTOTPOff, `{"code":"`+totpCodeAt(t, begin.Secret, testNow+session.TOTPPeriod)+`"}`)
 	if fx.totpOf(t) != nil {
 		t.Fatal("totp-off did not switch TOTP off")
+	}
+}
+
+// TestATOTPCodeCountsOnce: the code that switched the factor on does not
+// switch it off again in the same 90 seconds, and it is answered and counted
+// like a wrong code -- three times it and the right code of the next step
+// waits, as in TestTOTPOffLocksAfterWrongCodes.
+func TestATOTPCodeCountsOnce(t *testing.T) {
+	fx := newFixture(t)
+	secret := fx.totpOn(t)
+	used := totpCode(t, secret)
+	for i := range 3 {
+		if cl := fx.totpOff(t, used); cl.Code != wire.CodeForbidden || cl.Message != string(reason.Factor) {
+			t.Fatalf("the used code, try %d: close %+v", i, cl)
+		}
+	}
+	if fx.totpOf(t) == nil {
+		t.Fatal("a used code switched the factor off")
+	}
+	if cl := fx.totpOff(t, totpCodeAt(t, secret, testNow+session.TOTPPeriod)); cl.Code != wire.CodeLocked {
+		t.Fatalf("after three used codes the right one answered %+v, want it to wait", cl)
+	}
+}
+
+// TestTOTPConfirmLosesToAFactorSwitchedOnInBetween: the row confirm read
+// still says off, and another session switched the factor on before confirm
+// writes. Written whole from the read, confirm would put its own secret over
+// that one; the write only from off refuses.
+func TestTOTPConfirmLosesToAFactorSwitchedOnInBetween(t *testing.T) {
+	fx := newFixture(t)
+	var begin core.TOTPBegin
+	if err := json.Unmarshal(fx.call(t, core.ActTOTPBegin, ""), &begin); err != nil {
+		t.Fatalf("begin: %v", err)
+	}
+	if err := fx.S.DB.UserSetTOTP(ctx, fx.AdminID, nil, []byte("sealed elsewhere")); err != nil {
+		t.Fatal(err)
+	}
+	fx.Lying.staleUser = func(u dbapi.User) dbapi.User { u.TOTP = nil; return u }
+	c := fx.Open(t, wire.Open{App: core.AppDesktop, Service: core.ServiceAPI,
+		Action: core.ActTOTPConfirm, Window: wire.MinWindow,
+		Params: json.RawMessage(`{"code":"` + totpCode(t, begin.Secret) + `"}`)})
+	if cl := c.closed(t); cl.Code != wire.CodeForbidden || cl.Message != string(reason.FactorOn) {
+		t.Fatalf("close %+v", cl)
+	}
+	fx.Lying.staleUser = nil
+	if string(fx.totpOf(t)) != "sealed elsewhere" {
+		t.Fatal("confirm wrote over a factor switched on in between")
+	}
+}
+
+// TestTOTPOffLosesToAFactorChangedInBetween: off checked the code against the
+// secret it read, and another session put a different one in before off
+// writes. The code says nothing about that one, so it stays.
+func TestTOTPOffLosesToAFactorChangedInBetween(t *testing.T) {
+	fx := newFixture(t)
+	secret := fx.totpOn(t)
+	read := fx.totpOf(t)
+	if err := fx.S.DB.UserSetTOTP(ctx, fx.AdminID, read, []byte("sealed elsewhere")); err != nil {
+		t.Fatal(err)
+	}
+	fx.Lying.staleUser = func(u dbapi.User) dbapi.User { u.TOTP = read; return u }
+	cl := fx.totpOff(t, totpCodeAt(t, secret, testNow+session.TOTPPeriod))
+	fx.Lying.staleUser = nil
+	if cl.Code != wire.CodeForbidden || cl.Message != string(reason.FactorMoved) {
+		t.Fatalf("close %+v", cl)
+	}
+	if string(fx.totpOf(t)) != "sealed elsewhere" {
+		t.Fatal("off switched off a factor it never saw")
 	}
 }
 
@@ -608,7 +677,13 @@ func (h *harness) totpOf(t *testing.T) []byte {
 // would show it.
 func totpCode(t *testing.T, secret string) string {
 	t.Helper()
-	code, err := totp.GenerateCodeCustom(secret, time.Unix(testNow, 0).UTC(), totp.ValidateOpts{
+	return totpCodeAt(t, secret, testNow)
+}
+
+// totpCodeAt is the code of secret at the time at.
+func totpCodeAt(t *testing.T, secret string, at int64) string {
+	t.Helper()
+	code, err := totp.GenerateCodeCustom(secret, time.Unix(at, 0).UTC(), totp.ValidateOpts{
 		Period: session.TOTPPeriod, Skew: 1, Digits: otp.Digits(session.TOTPDigits),
 		Algorithm: otp.AlgorithmSHA1})
 	if err != nil {

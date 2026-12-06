@@ -98,6 +98,17 @@ var testClient = &http.Client{Transport: &http.Transport{
 type lyingStore struct {
 	dbapi.Store
 	swapFrom, swapTo string
+	// staleUser, if set, bends what UserGet answers: the row as another
+	// session would have read it before a change that is in the store now.
+	staleUser func(dbapi.User) dbapi.User
+}
+
+func (s *lyingStore) UserGet(ctx context.Context, id string) (dbapi.User, error) {
+	u, err := s.Store.UserGet(ctx, id)
+	if err == nil && s.staleUser != nil {
+		u = s.staleUser(u)
+	}
+	return u, err
 }
 
 func (s *lyingStore) AppGet(ctx context.Context, id string) (dbapi.App, error) {
