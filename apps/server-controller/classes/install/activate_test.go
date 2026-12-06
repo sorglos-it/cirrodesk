@@ -1457,6 +1457,31 @@ func TestACatalogueBelowTheFloorIsRefused(t *testing.T) {
 	}
 }
 
+// While a restore holds the data of the app, an activation changes nothing and
+// says so; once it is released, the same activation goes through.
+func TestActivateWaitsForARestore(t *testing.T) {
+	s := newStand(t)
+	held := true
+	var asked []string
+	s.deps.Guard = func(app string) (func(), bool) {
+		asked = append(asked, app)
+		return func() {}, !held
+	}
+	if _, err := s.activate(); !errors.Is(err, ErrBusy) {
+		t.Fatalf("Activate = %v, want ErrBusy", err)
+	}
+	if calls := s.eng.log(); len(calls) != 0 || s.apps.puts != 0 {
+		t.Fatalf("a held app was touched: engine %v, rows %d", calls, s.apps.puts)
+	}
+	held = false
+	if _, err := s.activate(); err != nil {
+		t.Fatalf("Activate after the restore: %v", err)
+	}
+	if !slices.Equal(asked, []string{testApp, testApp}) {
+		t.Fatalf("asked for %v", asked)
+	}
+}
+
 // THE IMAGE OF THE ROW (P5). An activation writes down the reference of the
 // image it loaded, and once it stands whole it takes the image of the version
 // before out of the store of the app - by the reference that version's row

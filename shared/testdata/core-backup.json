@@ -1,0 +1,54 @@
+{
+  "cd.backup/api/list": {
+    "keyId": "0123456789abcdef",
+    "free": 1073741824,
+    "runs": [
+      {
+        "run": "2026-12-06T121000Z",
+        "program": "cd-api 1.2.3",
+        "parts": [
+          {
+            "part": "api",
+            "size": 8192
+          }
+        ]
+      }
+    ]
+  },
+  "cd.backup/controller/backup": {
+    "run": "2026-12-06T121000Z"
+  },
+  "cd.backup/controller/list": {
+    "keyId": "b23e9df0d7bf7b72",
+    "sameDevice": true,
+    "free": 21474836480,
+    "job": {
+      "kind": "backup",
+      "run": "2026-12-06T121000Z",
+      "state": "ok",
+      "started": 1796558600,
+      "ended": 1796558700
+    },
+    "runs": [
+      {
+        "run": "2026-12-06T121000Z",
+        "program": "cd-controller 1.2.3",
+        "parts": [
+          {
+            "part": "state",
+            "size": 4096
+          },
+          {
+            "part": "app:org.sorglos.terminal",
+            "size": 1048576,
+            "appVersion": "1.0.0"
+          }
+        ]
+      }
+    ]
+  },
+  "cd.backup/controller/restore-app": {
+    "run": "2026-12-06T121000Z",
+    "app": "org.sorglos.terminal"
+  }
+}

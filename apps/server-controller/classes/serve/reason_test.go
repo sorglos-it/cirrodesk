@@ -385,13 +385,13 @@ func TestEveryReasonIsFromTheClosedList(t *testing.T) {
 	// the code and not to the list falls here; the cases above are what says
 	// that the right one of them reaches the journal.
 	for _, r := range []string{ReasonPlan, ReasonRunDir, ReasonContainer, ReasonTooLarge,
-		ReasonCut, ReasonService, ReasonInternal, ReasonLicense, ReasonLicenseIO} {
+		ReasonCut, ReasonService, ReasonInternal, ReasonLicense, ReasonLicenseIO, ReasonRestoring} {
 		if !slices.Contains(reasons, r) {
 			t.Errorf("the reason %q is used but not in the list", r)
 		}
 	}
-	if len(reasons) != 9 {
-		t.Errorf("the list holds %d reasons, want the 9 this case names", len(reasons))
+	if len(reasons) != 10 {
+		t.Errorf("the list holds %d reasons, want the 10 this case names", len(reasons))
 	}
 }
 
@@ -435,5 +435,36 @@ func TestAnAppWithoutALicenceReachesNoContainer(t *testing.T) {
 				t.Errorf("grund = %q, want %q", r["grund"], c.reason)
 			}
 		})
+	}
+}
+
+// While a restore holds the data of an app, a channel to it starts nothing:
+// the container would run on the data being swapped (classes/backup, swap.go).
+func TestAHeldAppIsNotStarted(t *testing.T) {
+	envHere(t)
+	w := newWorld(t)
+	l := &lines{}
+	w.rebuild(func(d *Deps) {
+		d.Log = slog.New(l)
+		d.Guard = func(string) (func(), bool) { return nil, false }
+	})
+	payload, hs := w.appOpen(t, nil)
+	ended := w.tunnel(t, func(a *apiSide) {
+		sh := start(t, a, 1, payload, hs)
+		sh.inner(wire.E2EEnd, nil)
+		_, end := sh.out()
+		wantCode(t, end, wire.CodeUnreachable)
+		wantOK(t, sh.rest(), "the CLOSE of the channel")
+		a.shut(1)
+		a.bye()
+	})
+	if err := waitFor(t, ended); err != nil {
+		t.Fatalf("Run = %v, want an orderly end after bye", err)
+	}
+	if n := w.eng.starts.Load(); n != 0 {
+		t.Errorf("the container was started %d times while held", n)
+	}
+	if r := onlyCut(t, l); r["grund"] != ReasonRestoring {
+		t.Errorf("grund = %q, want %q", r["grund"], ReasonRestoring)
 	}
 }

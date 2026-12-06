@@ -32,7 +32,7 @@ var notServedYet = map[string]string{
 // notServedYet. An exception that is served by now, or that names no
 // controller action, fails too, so the list cannot outlive its reason.
 func TestEveryControllerActionOfTheContractIsServed(t *testing.T) {
-	s := New(Deps{Installer: &fakeInstaller{}, Updater: &fakeUpdater{}})
+	s := New(Deps{Installer: &fakeInstaller{}, Updater: &fakeUpdater{}, Backup: &fakeBackup{}})
 	controller := map[string]bool{}
 	for _, a := range core.All() {
 		if a.Service != core.ServiceController {
