@@ -116,6 +116,10 @@ const APPS = [
     width: 760, height: 520, actions: [], state: "ok", core: true, node: "",
   },
   {
+    id: "cd.backup", name: "Sicherung", version: "1.0.0", icon: "", entry: "",
+    width: 760, height: 520, actions: [], state: "ok", core: true, node: "",
+  },
+  {
     id: TERMINAL, name: "Terminal", version: VERSION, icon: "", entry: "index.html",
     width: 600, height: 360, actions: ["shell"], state: "ok", core: false, node: "pi-1",
   },
@@ -544,6 +548,12 @@ const NODES = [
   { node: "pi-2", kind: "controller", online: false, roles: ["services"], version: "1.0.0", arch: "arm64" },
   { node: "api-1", kind: "controller", online: true, roles: ["api"], version: "1.0.0", arch: "amd64" },
 ];
+// The runs of this world (cd.backup), as core-backup.json has them: the API
+// with its own database, and pi-1 with its state and the terminal's data.
+const RUN = "2026-12-06T121000Z";
+const backupList = (program, parts) => ({
+  keyId: "b23e9df0d7bf7b72", free: 21474836480, runs: [{ run: RUN, program, parts }],
+});
 const UPDATES = [
   { target: "cd-web", node: "web-1", installed: "1.0.0", available: "1.1.0",
     sha256: b64encode(new Uint8Array(32).fill(6)), key: "", mode: "semi", window: "", state: "downloaded" },
@@ -745,8 +755,58 @@ export async function fakeWorld() {
     }
   };
 
+  // cd.backup. knob backupRefuse: the code backup and restore-app of a
+  // controller are refused with, knob listRefuse the code of its list, knob
+  // backupSaid the sentence under either (only a general code lets it
+  // through, as at the real channel); knob backupRunning keeps a job running
+  // for the next n lists; knob apiBackupNone is an API on MariaDB, which has
+  // nothing of its own to back up. window.__cdBackup holds the job and every
+  // list asked for (node and time), so a case can see what was asked and when.
+  const backup = { lists: [], job: null, running: Number.isInteger(knobs.backupRunning) ? knobs.backupRunning : 0 };
+  window.__cdBackup = backup;
+  const refuseBackup = (code) => {
+    if (typeof code === "string" && code !== "") {
+      throw new ChannelError(code, typeof knobs.backupSaid === "string" ? knobs.backupSaid : "");
+    }
+  };
+  const taskParams = (taskBytes) => {
+    try {
+      return JSON.parse(fromUtf8(parseTask(parseEnvelope(taskBytes, MAX_TASK).payload).params));
+    } catch {
+      return {};
+    }
+  };
+
   const results = {
     __proto__: null,
+    "cd.backup/api/list": async () => {
+      if (knobs.apiBackupNone === true) throw new ChannelError(CODES.NOTFOUND, "");
+      return enc.encode(JSON.stringify(backupList("cd-api 1.0.0", [{ part: "api", size: 8192 }])));
+    },
+    "cd.backup/api/backup": async () => enc.encode(JSON.stringify({ run: RUN })),
+    "cd.backup/controller/list": async (_body, _params, taskBytes) => {
+      backup.lists.push({ node: parseTask(parseEnvelope(taskBytes, MAX_TASK).payload).node, at: Date.now() });
+      refuseBackup(knobs.listRefuse);
+      const l = backupList("cd-controller 1.0.0", [{ part: "state", size: 4096 },
+        { part: "app:" + TERMINAL, size: 1048576, appVersion: VERSION }]);
+      if (backup.job !== null) {
+        if (backup.running > 0) backup.running--;
+        else backup.job.state = "ok";
+        l.job = { ...backup.job };
+      }
+      return enc.encode(JSON.stringify(l));
+    },
+    "cd.backup/controller/backup": async () => {
+      refuseBackup(knobs.backupRefuse);
+      backup.job = { kind: "backup", run: RUN, state: "running", started: 1796558600 };
+      return enc.encode(JSON.stringify({ run: RUN }));
+    },
+    "cd.backup/controller/restore-app": async (_body, _params, taskBytes) => {
+      refuseBackup(knobs.backupRefuse);
+      const p = taskParams(taskBytes);
+      backup.job = { kind: "restore-app", run: p.run, app: p.app, state: "running", started: 1796558600 };
+      return enc.encode(JSON.stringify({ run: p.run }));
+    },
     "cd.desktop/apps": async () => enc.encode(JSON.stringify(APPS)),
     "cd.desktop/ui-proof": async (_body, params) => await proofFor(appOf(params), uiHashes()),
     // The second factor of this world's admin, with the API's three rules
@@ -952,7 +1012,7 @@ export async function fakeWorld() {
         body: b64encode(body),
       });
       if (refused !== null) throw refused;
-      const make = results[`${app}/${name}`];
+      const make = results[`${app}/${service}/${name}`] ?? results[`${app}/${name}`];
       if (make === undefined) throw new Error(`fake-link: nothing for ${app}/${service}/${name}`);
       return await make(body, params, o.taskBytes);
     },

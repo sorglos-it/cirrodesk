@@ -108,6 +108,11 @@ public/assets/lang/en-setup.json
 public/assets/lang/es-setup.json
 public/assets/lang/fr-setup.json
 public/assets/lang/it-setup.json
+public/assets/lang/de-backup.json
+public/assets/lang/en-backup.json
+public/assets/lang/es-backup.json
+public/assets/lang/fr-backup.json
+public/assets/lang/it-backup.json
 
 # The licence of the vendored Inter font. It must travel with the font it
 # covers, and a LICENSE is named by nothing.
