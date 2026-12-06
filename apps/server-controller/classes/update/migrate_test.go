@@ -79,17 +79,25 @@ func (f *installFixture) migrate() error {
 	return err
 }
 
-// The way through: the program that runs is a copy of exactly the staged
-// file, 0700, gone afterwards; the account reaches it on its input in the
-// form cd-api reads, and the node goes with it. Nothing of cd-api is
-// installed here and the staged row is still there for an install.
+// The way through: the staged file is the release archive, and the program
+// that runs is cd-api OUT of it, 0700; every unpacked file is gone afterwards,
+// cd-store and cd-db as well. The account reaches it on its input in the form
+// cd-api reads, and the node goes with it. Nothing of cd-api is installed here
+// and the staged row is still there for an install.
+//
+// Against the copy of the whole staged file this replaced, the program that
+// ran was the archive and the case fails on it (exit 126 in operation).
 func TestMigrateRunsTheCheckedCopyWithTheAccountOnItsInput(t *testing.T) {
 	f, r := migrateFixture(t)
+	staged, err := os.ReadFile(f.stage + "/" + trust.AutoAPI)
+	if err != nil || bytes.Equal(staged, newProgram) {
+		t.Fatalf("the case did not stage an archive, so it measures nothing: %v", err)
+	}
 	if err := f.migrate(); err != nil {
 		t.Fatalf("Migrate: %v", err)
 	}
 	if r.calls != 1 || !bytes.Equal(r.program, newProgram) || r.node != "db-1" {
-		t.Fatalf("ran %d times, node %q, the staged program: %v", r.calls, r.node, bytes.Equal(r.program, newProgram))
+		t.Fatalf("ran %d times, node %q, cd-api out of the archive: %v", r.calls, r.node, bytes.Equal(r.program, newProgram))
 	}
 	if runtime.GOOS != "windows" && r.mode != 0o700 {
 		t.Errorf("the copy was started with mode %v", r.mode)
@@ -125,6 +133,17 @@ func TestMigrateRefusesBeforeAnythingRuns(t *testing.T) {
 		"no runner":          {func(f *installFixture) { f.deps.RunMigrate = nil }, ErrInternal},
 		"the file was changed after the stage": {func(f *installFixture) {
 			mustWrite(f.t, f.stage+"/"+trust.AutoAPI, oldProgram)
+		}, ErrVerify},
+		// The checksum is right, the archive is not one: cd-api twice and
+		// nothing else. The walk refuses it, and the first cd-api it had
+		// already written is gone again.
+		"a signed archive the walk refuses": {func(f *installFixture) {
+			bad := rawTar(f.t, "cd-api", "cd-api")
+			mustWrite(f.t, f.stage+"/"+trust.AutoAPI, bad)
+			f.sha = sha(bad)
+			st := f.st.staged[trust.AutoAPI]
+			st.SHA256 = f.sha
+			f.st.staged[trust.AutoAPI] = st
 		}, ErrVerify},
 	} {
 		f, r := migrateFixture(t)

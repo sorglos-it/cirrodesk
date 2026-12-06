@@ -15,10 +15,14 @@
 //	5 without a user: a standing approval for cd-api and the key that signed
 //	  the staged file, as for the install this comes before
 //	-- only now is anything on this machine touched -------------------------
-//	6 a copy of the staged file in BinDir, hashed while it is written and
-//	  held against the row: what runs is what was signed, byte for byte
-//	7 the copy 0700, started without a shell with an argument list, the
-//	  account on its standard input and nowhere else, then removed
+//	6 the staged release archive unpacked into BinDir by unpackPart, the
+//	  one unpacker of a program part on this server (install.go): every
+//	  program under a name of its own, 0700, and the checksum of the WHOLE
+//	  archive computed in the same reading and held against the row -- what
+//	  runs is out of what was signed, and nothing is left if it is not
+//	7 cd-api out of it started without a shell with an argument list, the
+//	  account on its standard input and nowhere else; then every unpacked
+//	  file removed, cd-store and cd-db as well
 //
 // There is NO "newer than installed" here, and that is deliberate: on a
 // server that is only a database server cd-api is not installed at all, so
@@ -35,9 +39,7 @@ package update
 import (
 	"bytes"
 	"context"
-	"crypto/sha256"
 	"errors"
-	"io"
 	"log/slog"
 	"os"
 	"os/exec"
@@ -111,11 +113,22 @@ func (m *Manager) Migrate(ctx context.Context, d access.Decision) ([]byte, error
 		return nil, ErrInternal
 	}
 	defer clear(in)
-	prog, err := checkedCopy(m.d.BinDir, st.File, st.SHA256)
+	// The staged file is the release archive (cd-api, cd-store, cd-db), not a
+	// program: started as it is, it dies with exit 126 (docs/release-weg.md,
+	// D3).
+	progs, err := unpackPart(st.File, store.ReleaseAPI, m.d.BinDir, st.SHA256)
 	if err != nil {
 		return nil, err
 	}
-	defer os.Remove(prog)
+	defer func() {
+		for _, p := range progs {
+			os.Remove(p)
+		}
+	}()
+	prog, ok := progs[trust.AutoAPI]
+	if !ok {
+		return nil, ErrVerify
+	}
 	out, err := m.d.RunMigrate(ctx, prog, m.d.Node, in)
 	if err != nil {
 		// The output of cd-api names the failure and never the account: it
@@ -153,38 +166,6 @@ func (m *Manager) migrateParams(d access.Decision) (*core.InstallParams, error) 
 		return nil, ErrForbidden
 	}
 	return p, nil
-}
-
-// checkedCopy copies src into dir under a name of its own, hashes the bytes
-// while they are written, and keeps the copy only if they are sum. The copy
-// is 0700: it is started once, by root, and nobody else has to read it. The
-// staged file itself stays 0600 and is never started (stage.go).
-func checkedCopy(dir, src string, sum []byte) (string, error) {
-	in, err := os.Open(src)
-	if err != nil {
-		return "", asDisk(err)
-	}
-	defer in.Close()
-	out, err := os.CreateTemp(dir, "migrate-")
-	if err != nil {
-		return "", asDisk(err)
-	}
-	name := out.Name()
-	h := sha256.New()
-	_, err = io.Copy(io.MultiWriter(out, h), in)
-	if err = errors.Join(err, out.Close()); err != nil {
-		os.Remove(name)
-		return "", asDisk(err)
-	}
-	if !bytes.Equal(h.Sum(nil), sum) {
-		os.Remove(name)
-		return "", ErrVerify
-	}
-	if err := os.Chmod(name, 0o700); err != nil {
-		os.Remove(name)
-		return "", asDisk(err)
-	}
-	return name, nil
 }
 
 // RunMigrate is the Deps.RunMigrate of operation: it runs "<file> migrate

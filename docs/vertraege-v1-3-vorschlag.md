@@ -640,9 +640,11 @@ abweicht, steht der Grund dabei:
 - **Controller** (`update.Migrate`): nur mit `migrate` in `controller.json` (Rolle `db`); Ziel
   nur cd-api; die bereitgelegte Zeile muss `downloaded` sein, Version und SHA-256 der Parameter
   genau die der Zeile; ohne Benutzer die Dauerfreigabe für cd-api mit dem Schlüssel, der die
-  Datei unterschrieben hat. Dann eine Kopie in `BinDir`, beim Schreiben gehasht und gegen die
-  Zeile geprüft, `0700`, gestartet ohne Shell mit Argumentliste und leerer Umgebung, höchstens
-  20 Minuten, danach gelöscht. Höchstens 4 KiB der Ausgabe gehen ins Journal. Es gibt **keine**
+  Datei unterschrieben hat. Dann wird das bereitgelegte Release-Archiv nach `BinDir` ausgepackt
+  (`unpackPart`, dasselbe Auspacken wie bei `install`, #283): jedes Programm unter eigenem Namen,
+  `0700`, die SHA-256 des ganzen Archivs in derselben Lesung gegen die Zeile geprüft; stimmt sie
+  nicht, bleibt nichts liegen. `cd-api` daraus läuft ohne Shell mit Argumentliste und leerer
+  Umgebung, höchstens 20 Minuten; danach wird alles Ausgepackte gelöscht. Höchstens 4 KiB der Ausgabe gehen ins Journal. Es gibt **keine**
   Prüfung „neuer als eingebaut": auf einem reinen db-Knoten ist cd-api nicht eingebaut, und
   Migrationen fügen nur hinzu.
 - **API** (`updates.Rollout`): nur bei MariaDB, und zwar unmittelbar vor dem ersten Einbau von

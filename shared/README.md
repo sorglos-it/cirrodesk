@@ -617,10 +617,12 @@ aus der Vertrauensliste. Die Shell findet den Controller in `core.DesktopApp` (F
   `cd-api`, `version` und `sha256` der bereitgelegten Datei. Nur ein Controller mit Rolle `db`
   (`config.Controller.Migrate`) führt sie aus, mit denselben Wänden wie `install` (ohne Benutzer
   nur mit Dauerfreigabe für `cd-api` und den Schlüssel, der die Datei signiert hat), aber ohne
-  Versionsvergleich: `cd-api` muss auf einem Datenbankserver nicht installiert sein. Er prüft die
-  SHA-256 der Kopie, die er startet, gegen die signierte Zeile, startet sie ohne Shell als
-  `cd-api migrate -node <Knoten>` und gibt den Zugang `migrate` nur über die Standardeingabe
-  (`config.MarshalMigrate`, gelesen mit `config.ParseMigrate`). Die API mit `dbapi.LockUpdate`
+  Versionsvergleich: `cd-api` muss auf einem Datenbankserver nicht installiert sein. Er packt
+  `cd-api` aus dem bereitgelegten Release-Archiv aus (dasselbe Auspacken wie `install`, mit der
+  SHA-256 des ganzen Archivs gegen die signierte Zeile in derselben Lesung), startet es ohne
+  Shell als `cd-api migrate -node <Knoten>`, löscht danach alles Ausgepackte und gibt den Zugang
+  `migrate` nur über die Standardeingabe (`config.MarshalMigrate`, gelesen mit
+  `config.ParseMigrate`). Die API mit `dbapi.LockUpdate`
   schickt `migrate` vor jeder Installation von `cd-api`; scheitert sie, wird keine API angefasst.
 - **Updates per Klick, Dauerfreigaben:** `cd.store/updates` hat eine Zeile je Ziel und Controller
   (`core.UpdateInfo`). Ein Update per Klick ist je Controller eine Root-Aufgabe `install` mit
