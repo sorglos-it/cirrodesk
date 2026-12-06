@@ -94,9 +94,16 @@ func newRealApp(t *testing.T, ctx context.Context, p *Podman, app string) *realA
 		// Rootless podman leaves a pause process of the user behind, and
 		// userdel refuses a user that still runs anything.
 		_ = exec.Command("pkill", "-KILL", "-u", name).Run()
+		// A Stop that failed leaves the container's tasks in its cgroup, and
+		// DropUser refuses while the cgroup holds one (ErrUserBusy).
+		if HasCgroup(name) {
+			_ = KillCgroup(name)
+		}
 		_ = DropCgroup(name)
 		_ = DropRun(name)
-		_ = DropUser(bg, app)
+		if err := DropUser(bg, app); err != nil {
+			t.Errorf("cleanup: the user %s of this case stays on this machine: %v", name, err)
+		}
 		_ = os.RemoveAll(DataDirOf(app))
 	})
 	home := DataDirOf(app)

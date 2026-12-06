@@ -16,7 +16,9 @@ import (
 
 // holdHelper is the program the case puts in place of cd-controller at
 // /cd/cd-hold: "hold" keeps the container up, "write" writes a file the way an
-// app writes into /data, "env" prints the environment the container got.
+// app writes into /data, "env" prints the environment the container got,
+// "stat" prints the permission bits of a file in octal and its size, as the
+// container sees them.
 const holdHelper = `package main
 
 import (
@@ -46,6 +48,13 @@ func main() {
 		for _, e := range os.Environ() {
 			fmt.Println(e)
 		}
+	case "stat":
+		st, err := os.Stat(os.Args[2])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("%o %d\n", st.Mode().Perm(), st.Size())
 	}
 }
 `
