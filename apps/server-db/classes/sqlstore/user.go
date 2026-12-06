@@ -33,6 +33,19 @@ const (
 	// userSetTOTP holds its condition in the statement as well as in Go: the
 	// UPDATE judges the row as it is when it writes, the SELECT before it as
 	// it was when it read.
+	//
+	// Today "AND totp = ?" decides nothing, and no case sees it: cd-tools'
+	// mutant without it stayed green against MariaDB 11.8 on 06.12.2026.
+	// Read from the code, not measured across nodes: on one MariaDB node the
+	// read holds the row (userTOTPOfLocked); between Galera nodes the second
+	// of two writers is aborted at certification with error 1213, which Retry
+	// repeats from the read; SQLite takes its write lock when the transaction
+	// begins (_txlock=immediate, classes/sqlite), against other programs on
+	// the file as well. It stays because it is the one guard that does not
+	// depend on the read holding the row: should that read ever not (a
+	// dialect whose RowLock is false on a database with writers in parallel,
+	// or the held branch lost), the UPDATE matches nothing and the answer is
+	// ErrUsed instead of a factor written over somebody else's.
 	userSetTOTP = "UPDATE cd_user SET totp = ? WHERE id = ? AND totp = ?"
 	userList    = "SELECT id, name, roles, totp, locked, failures, last_login FROM cd_user ORDER BY name"
 	userDelete  = "DELETE FROM cd_user WHERE id = ?"
@@ -288,7 +301,7 @@ func (s *store) UserSetTOTP(ctx context.Context, id string, was, next []byte) er
 			return err
 		}
 		if n == 0 {
-			return dbapi.ErrUsed // changed between the SELECT and the UPDATE
+			return dbapi.ErrUsed // changed between the SELECT and the UPDATE; no case reaches this today, see userSetTOTP
 		}
 		return nil
 	})
