@@ -433,3 +433,43 @@ jobs:
           bash tools/release-gate.sh shared/testdata/release | tee "${{ runner.temp }}/gate.txt"
           # The printed line is the proof, not the exit code.
           grep -qx 'release-gate: partial ok (steps 0 3 5 6 only) - NOT the release gate' "${{ runner.temp }}/gate.txt"
+
+  # ---------------------------------------------------------------- shellcheck
+  # Only the findings of level ERROR, over every tracked shell script. The 74
+  # lower ones (measured 6.12.2026: 20 warnings, 53 infos, in 29 scripts) are
+  # cleaned script by script by whoever owns the script, and switching them on
+  # here now would make this job red for reasons that have nothing to do with
+  # the change. What this job does is the one thing that can be done today: no
+  # NEW error gets in. The last one, SC1087 in tools/erstlauf.sh, was fixed with
+  # the commit that added this job, so the job starts green.
+  #
+  # tools/release-gate.sh step 4 is the same tool at full strength and stays out
+  # of the "release-gate" job above until the 74 are gone.
+  shellcheck:
+    name: shellcheck (errors only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: shellcheck nennen
+        run: shellcheck --version | sed -n 2p
+      # A check that was only ever seen green has not been seen: shellcheck must
+      # call a real error an error, here and on this runner's version.
+      - name: shellcheck selbst pruefen
+        run: |
+          printf '#!/bin/bash\na=1\necho $a[1]\n' > "${{ runner.temp }}/fehler.sh"
+          if shellcheck --severity=error "${{ runner.temp }}/fehler.sh" >/dev/null; then
+            echo "shellcheck found nothing in a script with SC1087 - the check below is blind"
+            exit 1
+          fi
+      - name: alle Skripte
+        run: |
+          set -o pipefail
+          git ls-files '*.sh' | grep -v '^vendor/' > "${{ runner.temp }}/skripte.txt"
+          n=$(wc -l < "${{ runner.temp }}/skripte.txt")
+          # A list that comes back nearly empty is a failed list: 51 on 6.12.2026.
+          [ "$n" -ge 40 ] || { echo "only $n scripts listed - the list failed"; exit 1; }
+          xargs shellcheck --severity=error < "${{ runner.temp }}/skripte.txt"
+          echo "shellcheck: $n scripts, no error"

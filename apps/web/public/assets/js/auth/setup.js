@@ -40,6 +40,7 @@ import * as wire from "../contracts/wire.js";
 import * as http from "../net/http.js";
 import { rememberAnchor, openerFor, NOT_SET_UP } from "../shell/trustlist.js";
 import { proveWithPassword } from "./keys.js";
+import { MIN_PASSWORD, passwordProblem } from "./password.js";
 import { login, loginView } from "./login.js";
 
 // THE SENTENCES. Every one of them says what to DO, because the person
@@ -493,6 +494,8 @@ export function setupView(root, { config, onDone } = {}) {
         if (!validLoginName(who)) { text(said, NO_NAME()); return; }
         if (typed === "") { text(said, NO_PASSWORD()); return; }
         if (typed !== repeated) { text(said, DIFFERENT()); return; }
+        const bad = passwordProblem(typed, who);
+        if (bad !== "") { text(said, t("password." + bad, { min: MIN_PASSWORD })); return; }
         // Emptied now, with no await between the last read and this line:
         // from here the two typed passwords are in two variables of this
         // closure and nowhere on the page. The same promise login.js keeps.

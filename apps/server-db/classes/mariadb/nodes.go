@@ -161,7 +161,7 @@ func (b *balancer) Connect(ctx context.Context) (driver.Conn, error) {
 		cancel()
 		if err == nil {
 			b.pick.works(i)
-			return conn, nil
+			return watch(conn), nil
 		}
 		b.pick.failed(i, b.now())
 		// The driver's own text goes to the debug log, once for every node

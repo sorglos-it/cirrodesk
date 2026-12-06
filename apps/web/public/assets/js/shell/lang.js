@@ -116,6 +116,8 @@ export const BUILT_IN = Object.freeze({
   "setup.name.bad": "A login name may hold only lower-case letters, digits and . _ - and must begin with a letter or a digit.",
   "setup.password.missing": "Please choose a password.",
   "setup.password.different": "The two passwords are not the same.",
+  "password.short": "The password needs at least {min} characters.",
+  "password.name": "The password must not be the user name.",
   "setup.notready": "This installation is not ready to use yet. Its operator still has to finish the setup.",
   "setup.signin": "CirroDesk is set up. Please sign in now.",
   // The six accent colours of the start menu. They are in here and not only
@@ -539,6 +541,7 @@ export const BUILT_IN = Object.freeze({
   "code.E_LOGIN": "Login failed.",
   "code.E_LOCKED": "Too many failed attempts. Please try again later.",
   "code.E_NOT_SET_UP": "CirroDesk is not set up yet.",
+  "code.unknown": "Ended for a reason this version does not know.",
   "world.noaction": "CirroDesk does not know this request.",
   "world.wrongway": "This request cannot be made this way.",
   "world.nonode": "This app does not say which computer its service runs on.",

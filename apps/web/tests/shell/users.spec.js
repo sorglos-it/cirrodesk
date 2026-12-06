@@ -2138,6 +2138,24 @@ test("two first passwords that differ are refused before a key is derived",
     expect(await page.evaluate(() => window.__cdSent.length)).toBe(0);
   });
 
+// U19: a new user's first password is held to the rule of auth/password.js,
+// the same one the setup asks, before a key is derived or a question asked.
+test("a first password needs twelve characters and is not the login name",
+  async ({ page }) => {
+    await skipWithoutLogin(page);
+    await mount(page, { signable: true });
+    await openTab(page, "Benutzer");
+    for (const [pass, said] of [
+      ["elf-Zeichen", "Das Passwort braucht mindestens 12 Zeichen."],
+      ["Berta-Beispiel", "Das Passwort darf nicht der Benutzername sein."],
+    ]) {
+      await newUser(page, { login: "berta-beispiel", roles: ["admin"], pass });
+      await expect(app(page).locator(".panel.users .note")).toHaveText(said);
+    }
+    await expect(page.getByRole("dialog")).toHaveCount(0);
+    expect(await page.evaluate(() => window.__cdSent.length)).toBe(0);
+  });
+
 test("a login name that is already taken is refused by name", async ({ page }) => {
   await skipWithoutLogin(page);
   await mount(page, { signable: true });

@@ -30,8 +30,9 @@ import { effectiveTheme, onThemeChange } from "./theme.js";
 import { language, t } from "./lang.js";
 
 // The sentence of a code in the browser's language. Not wire.message: that
-// stays the German mirror of Go, and lang.js reaches wire.js.
-const codeMessage = (code) => t("code." + code);
+// stays the German mirror of Go, and lang.js reaches wire.js. A code from a
+// newer peer has no sentence here and is said to be unknown.
+const codeMessage = (code) => t("code." + code) || t("code.unknown");
 import { saveError, saveFile } from "./save.js";
 
 // Where an app window comes from. It is a document of this server and not a

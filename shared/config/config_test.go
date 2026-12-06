@@ -981,3 +981,50 @@ func FuzzParseCA(f *testing.F) {
 		}
 	})
 }
+
+// AdvanceAnchor moves the pin forward and never back: on a server with an API
+// and a controller, a pairing code that names an older version must not undo
+// what the API moved the pin to.
+func TestAdvanceAnchorOnlyMovesForward(t *testing.T) {
+	h := func(b byte) []byte { return bytes.Repeat([]byte{b}, 32) }
+	for _, c := range []struct {
+		name   string
+		file   string // what lies there before; "" for nothing
+		give   trust.Anchor
+		want   uint64
+		wantHB byte
+	}{
+		{"no file", "", trust.Anchor{Seq: 3, Hash: h(1)}, 3, 1},
+		{"an older pin", `{"seq":2,"hash":"` + enc.B64.EncodeToString(h(2)) + `"}`, trust.Anchor{Seq: 3, Hash: h(1)}, 3, 1},
+		{"a newer pin stays", `{"seq":5,"hash":"` + enc.B64.EncodeToString(h(5)) + `"}`, trust.Anchor{Seq: 3, Hash: h(1)}, 5, 5},
+		{"the same pin stays", `{"seq":3,"hash":"` + enc.B64.EncodeToString(h(1)) + `"}`, trust.Anchor{Seq: 3, Hash: h(1)}, 3, 1},
+		{"same number, other hash", `{"seq":3,"hash":"` + enc.B64.EncodeToString(h(7)) + `"}`, trust.Anchor{Seq: 3, Hash: h(1)}, 3, 1},
+		{"an unreadable file", "not json", trust.Anchor{Seq: 3, Hash: h(1)}, 3, 1},
+	} {
+		path := filepath.Join(t.TempDir(), "trust-anchor.json")
+		if c.file != "" {
+			if err := os.WriteFile(path, []byte(c.file), 0o644); err != nil {
+				t.Fatal(err)
+			}
+		}
+		held, err := AdvanceAnchor(path, c.give)
+		if err != nil {
+			t.Fatalf("%s: %v", c.name, err)
+		}
+		// What it answers is what the file holds now.
+		if held.Seq != c.want || !bytes.Equal(held.Hash, h(c.wantHB)) {
+			t.Errorf("%s: answered %+v, want seq %d", c.name, held, c.want)
+		}
+		got, err := LoadAnchor(path)
+		if err != nil || got.Seq != c.want || !bytes.Equal(got.Hash, h(c.wantHB)) {
+			t.Errorf("%s: pin %+v, %v; want seq %d", c.name, got, err, c.want)
+		}
+	}
+	path := filepath.Join(t.TempDir(), "trust-anchor.json")
+	if _, err := AdvanceAnchor(path, trust.Anchor{Seq: 0, Hash: h(1)}); err != ErrConfig {
+		t.Errorf("seq 0: %v, want ErrConfig", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Errorf("a refused anchor left a file: %v", err)
+	}
+}
