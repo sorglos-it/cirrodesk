@@ -117,7 +117,7 @@ func TestAJournalBesideIsRefused(t *testing.T) {
 		}
 		os.Remove(n.DBFile)
 		os.WriteFile(n.DBFile+j, []byte("fremd"), 0o600)
-		if err := n.Restore(run, io.Discard); !errors.Is(err, ErrJournal) {
+		if err := n.Restore(run, io.Discard); !errors.Is(err, sbackup.ErrJournal) {
 			t.Fatalf("%s: %v", j, err)
 		}
 		if _, err := os.Stat(n.DBFile); !os.IsNotExist(err) {

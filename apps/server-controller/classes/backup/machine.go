@@ -113,12 +113,7 @@ func (n *Node) putState(run string, idx backup.Index, file string, out io.Writer
 	case !errors.Is(err, fs.ErrNotExist):
 		return err
 	}
-	tmp := file + ".zurueck"
-	if err := os.WriteFile(tmp, b.Bytes(), 0o600); err != nil {
-		return err
-	}
-	if err := os.Rename(tmp, file); err != nil {
-		os.Remove(tmp)
+	if err := backup.PutDB(file, b.Bytes()); err != nil {
 		return err
 	}
 	fmt.Fprintf(out, "state.db nach %s zurückgelegt.\n", file)
