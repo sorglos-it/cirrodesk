@@ -703,6 +703,9 @@ export async function fakeWorld() {
       totp: factor.on, level,
     })),
     "cd.desktop/totp-begin": async () => {
+      // Knob totpBeginHeld: the answer waits until a case calls
+      // window.__cdTOTPGo(), so the window can be closed while begin runs.
+      if (knobs.totpBeginHeld === true) await new Promise((go) => { window.__cdTOTPGo = go; });
       if (factor.on) throw new ChannelError(CODES.FORBIDDEN, "");
       factor.begun = TOTP_SECRET;
       return enc.encode(JSON.stringify({

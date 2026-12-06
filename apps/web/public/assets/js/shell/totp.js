@@ -39,6 +39,10 @@ class Stop extends Error {
   }
 }
 
+// Closed is an answer that came back after the window went; the catch that
+// gets it writes into a panel nobody sees, which is harmless.
+class Closed extends Error {}
+
 class TOTP {
   constructor(win, ctx) {
     this.ctx = ctx ?? null;
@@ -207,6 +211,9 @@ class TOTP {
       }
     }
     const answer = await this.link.call(action.app, action.service, action.name, body, opts);
+    // An answer to a closed window is dropped: a begin that comes back late
+    // would otherwise put the key into a panel nobody sees, and keep it there.
+    if (this.abort.signal.aborted) throw new Closed();
     return core.parseResult(action, answer);
   }
 

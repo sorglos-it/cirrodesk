@@ -55,6 +55,24 @@ test("switching on shows the key in fours and the address, and a code switches i
   expect(await page.evaluate(() => window.__cdFactor.on)).toBe(true);
 });
 
+test("a begin that answers after the window closed leaves no key behind", async ({ page }) => {
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(e.message));
+  const win = await open(page, { totpBeginHeld: true });
+  // The panel is kept by hand: once the window is gone it is out of the
+  // document, and only this reference shows what the late answer did to it.
+  await win.evaluate((el) => { window.__cdTOTPPanel = el; });
+  await win.getByRole("button", { name: "Einschalten" }).click();
+  await page.waitForFunction(() => typeof window.__cdTOTPGo === "function");
+  await page.locator(".win", { has: win }).getByRole("button", { name: "Schließen", exact: true }).click();
+  await expect(win).toHaveCount(0);
+  await page.evaluate(() => window.__cdTOTPGo());
+  await page.evaluate(() => new Promise((r) => setTimeout(r, 200)));
+  expect(await page.evaluate(() => window.__cdTOTPPanel.textContent)).not.toContain("JBSW");
+  await expect(page.getByText(KEY)).toHaveCount(0);
+  expect(errors).toEqual([]);
+});
+
 test("a wrong code at confirm spends the key and starts over", async ({ page }) => {
   const win = await open(page);
   await win.getByRole("button", { name: "Einschalten" }).click();
