@@ -44,6 +44,27 @@ func OwnerOf(node string) string { return Owner + "/" + node }
 // ErrNoOpener reports that no part registered an opener.
 var ErrNoOpener = errors.New("dbopen: no database implementation registered")
 
+// ErrSchemaBehind reports that the database lacks migrations this program was
+// built with; SchemaBehind carries which. An API on such a schema would fail
+// every query on what is new with E_INTERNAL and say nothing, so it does not
+// start: cd-api migrate plays them in, run on the server with the role db
+// (apps/server-controller/classes/update, migrate.go), and the rollout does
+// that before it touches any API.
+var ErrSchemaBehind = errors.New("dbopen: the database schema is behind this program")
+
+// MigrateHint is the command that plays the migrations in, as the journal
+// line names it. main.go parses exactly this; TestTheSchemaHintIsTheRealCommand
+// holds the two together.
+const MigrateHint = "cd-api migrate -node <Knoten-ID>"
+
+// SchemaBehind is ErrSchemaBehind with the numbers of the missing migrations.
+type SchemaBehind struct{ Missing []int64 }
+
+func (e *SchemaBehind) Error() string { return ErrSchemaBehind.Error() }
+
+// Is lets errors.Is find ErrSchemaBehind in it.
+func (e *SchemaBehind) Is(target error) bool { return target == ErrSchemaBehind }
+
 var (
 	mu     sync.Mutex
 	opener Opener

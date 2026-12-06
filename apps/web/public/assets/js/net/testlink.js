@@ -145,7 +145,9 @@ class TestLink {
   // door, so a case can ask for an answer that goes wrong after its data.
   // Nothing of net/link.js or net/channel.js knows it exists.
   async tellMock(opts) {
-    const where = "/api/v1/mock?failAfterData=" + (opts.failAfterData === true ? "1" : "0");
+    let where = "/api/v1/mock?failAfterData=" + (opts.failAfterData === true ? "1" : "0");
+    // holdEOF: milliseconds the mock waits before it takes the client's EOF.
+    if (opts.holdEOF > 0) where += "&holdEOF=" + Math.floor(opts.holdEOF);
     await fetch(where, { method: "POST", cache: "no-store", credentials: "same-origin" });
   }
 }

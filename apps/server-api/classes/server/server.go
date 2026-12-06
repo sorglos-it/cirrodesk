@@ -20,6 +20,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
@@ -198,6 +199,13 @@ func Build(ctx context.Context, cfg *config.API, version string) (*Server, error
 	octx, ocancel := dbwait.Start(ctx)
 	db, err := dbopen.Open(octx, cfg.DB, dbopen.OwnerOf(cfg.Node))
 	ocancel()
+	if behind := (*dbopen.SchemaBehind)(nil); errors.As(err, &behind) {
+		// Its own sentence: the database answers, and what it lacks is
+		// played in from the server with the role db, not waited for.
+		return nil, fmt.Errorf("der Datenbank fehlen Migrationen dieser API (%s); einspielen mit %s "+
+			"auf dem Server mit der Rolle db, den Zugang migrate aus seiner controller.json auf der Standardeingabe",
+			versions(behind.Missing), dbopen.MigrateHint)
+	}
 	if err != nil {
 		return nil, errors.New("die Datenbank ist nicht erreichbar")
 	}
@@ -679,6 +687,12 @@ func (s *Server) minute(ctx context.Context) {
 				return ok
 			}))
 	}
+	// The database nodes under a round of their own: the probe gives each
+	// node the pool's connect deadline, and the heartbeat round above may
+	// have spent its own.
+	probe, cancelProbe := dbwait.Round(ctx)
+	defer cancelProbe()
+	s.missing.checkDB(dbopen.ProbeNodes(probe, s.Cfg.DB), time.Now().Unix())
 	guard.Report()
 	httpapi.Report()
 }
@@ -924,4 +938,13 @@ func licenceAnswer(app string, out []byte, code wire.Code) error {
 		return errors.New("server: the controller kept no licence")
 	}
 	return nil
+}
+
+// versions writes migration numbers as their files are named, 0003.
+func versions(v []int64) string {
+	out := make([]string, len(v))
+	for i, n := range v {
+		out[i] = fmt.Sprintf("%04d", n)
+	}
+	return strings.Join(out, ", ")
 }

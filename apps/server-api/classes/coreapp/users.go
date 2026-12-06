@@ -45,6 +45,7 @@ import (
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/guard"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/reason"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/rights"
+	"github.com/sorglos-it/cirrodesk/shared/config"
 	"github.com/sorglos-it/cirrodesk/shared/core"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
 	"github.com/sorglos-it/cirrodesk/shared/enc"
@@ -458,7 +459,8 @@ func (d *Dispatcher) pendingAPI(ctx context.Context, rq *Call) ([]byte, error) {
 
 // nodes answers cd.users/nodes: one row per controller and per API server of
 // the trust list, so an admin can pick the target of an activation and see
-// which part is missing (A8a).
+// which part is missing (A8a). The MariaDB nodes follow as Kind db, online
+// while the last minute round found them synced.
 //
 // A controller is online while it has a tunnel to this API, and that is read
 // now, not at the last round. An API is online while its heartbeat moved in
@@ -498,6 +500,22 @@ func (d *Dispatcher) nodes(ctx context.Context, rq *Call) ([]byte, error) {
 			row.Since = since
 		}
 		out = append(out, row)
+	}
+	// The database nodes are not on the trust list: their names are the
+	// host:port of cfg, and the minute round probes each (server/missing.go).
+	// SQLite lives in this API's own process and gets no row.
+	if rq.S.Cfg.DB.Driver == config.DriverMariaDB {
+		for _, addr := range rq.S.Cfg.DB.Nodes {
+			row := core.NodeInfo{Node: addr, Kind: core.PartDB}
+			var since int64
+			if d.Parts != nil {
+				row.Online, since = d.Parts.Part(addr)
+			}
+			if !row.Online {
+				row.Since = since
+			}
+			out = append(out, row)
+		}
 	}
 	return result(out)
 }

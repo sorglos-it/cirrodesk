@@ -14,7 +14,7 @@ import { decode, Budget, BadJSON, S, A, str, bool, int, uint, bytes, P } from ".
 import {
   validAppID, coreApp, validLogID, validLoginName, validName, validPath, validText, validTOTP, validVersion, validID,
 } from "./text.js";
-import { validStoreURL, validTunnelURL } from "./url.js";
+import { validHostPort, validStoreURL, validTunnelURL } from "./url.js";
 import * as proof from "./proof.js";
 import { envelopeShape, validateEnvelope, MAX_PAYLOAD } from "./sign.js";
 import * as trust from "./trust.js";
@@ -872,7 +872,9 @@ const checkPendingAPI = (v) => pendingAPIFault(v) === "";
 // list with it, and the window could only say that it got nothing
 // (docs/vertraege-v1.2.md, point 71).
 function nodeInfoFault(v) {
-  if (!validName(v.node)) return "node";
+  // A database node is named by its host:port (db.nodes), every other part by
+  // its trust list ID - and neither name passes under the other kind.
+  if (!(v.kind === PART_DB ? validHostPort(v.node) : validName(v.node))) return "node";
   if (!NODE_KINDS.has(v.kind)) return "kind";
   // since is set only while a part is missing, and a part that is online
   // is not missing: both at once is an answer nobody can show.
