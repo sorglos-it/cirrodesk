@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -743,5 +744,30 @@ func TestBuildKeepsTheReasonTheCodeCouldNotBeMade(t *testing.T) {
 	// And the reason is still in it, by its error and not by its wording.
 	if !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("the reason was thrown away: %v", err)
+	}
+}
+
+// TestBuildNamesTheMissingMigrations: an API on a schema behind it does not
+// start, and the line it leaves in the journal says which migrations are
+// missing and which command plays them in - not that the database is away.
+func TestBuildNamesTheMissingMigrations(t *testing.T) {
+	withDirs(t)
+	cfg := newConfig(t)
+	mustEnsure(t, cfg)
+	dbopen.Register(func(context.Context, config.DB, string) (dbapi.Store, error) {
+		return nil, fmt.Errorf("mariadb: %w", &dbopen.SchemaBehind{Missing: []int64{3, 4}})
+	})
+	t.Cleanup(func() { dbopen.Register(nil) })
+	srv, err := Build(ctx, cfg, "9.9.9")
+	if srv != nil || err == nil {
+		t.Fatal("Build went through on a schema behind it")
+	}
+	for _, want := range []string{"0003, 0004", dbopen.MigrateHint, "Rolle db"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("%q does not name %q", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "nicht erreichbar") {
+		t.Errorf("%q calls the database away", err)
 	}
 }
