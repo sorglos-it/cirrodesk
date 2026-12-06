@@ -392,6 +392,17 @@ Absender die Leitung. `trust` ist nur ein Hinweis: Die Fassungen holt die Shell 
 `GET /api/v1/trust?from=N` (`session.TrustChain`, seitenweise mit `more`); ein Controller bekommt
 sie über den Kanal `cd.users/controller/trust`.
 
+Die Kette geht an **jede Sitzung**, gleich welcher Rolle, ab jeder Nummer bis zurück zu Fassung 1:
+Jeder Browser prüft sie selbst ab seinem Anker (U18). Damit sieht jede Sitzung `pub` und `kdf`
+aller Passwortschlüssel (`proof.UserKey`), auch der alten, und die Unterschrift jeder Fassung.
+Jeder dieser Werte ist ein Prüfwert, mit dem sich das Passwort offline raten lässt: Ein
+geratenes Passwort ergibt über `proof.DeriveKey` einen Schlüssel, der zu `pub` passt oder nicht,
+und Ed25519 unterschreibt deterministisch. Eine Sperre greift dabei nicht. Schutz gibt nur ein
+Passwort, das sich nicht raten lässt (das Webinterface verlangt beim Setzen mindestens 12
+Codepunkte nach NFC, nicht gleich dem Anmeldenamen), ein Passkey statt des Passworts oder TOTP:
+Dessen Geheimnis steht nicht in der Liste, also hält es eine Anmeldung mit geratenem Passwort
+noch auf. Abwägung: `docs/superpowers/specs/2026-12-06-u19-pruefwerte.md`.
+
 ### Öffnen, Schließen, Freigabe
 
 - **Öffnen:** nur der Browser (Sitzung) bzw. die API (Tunnel), mit einer freien Nummer ab 1.

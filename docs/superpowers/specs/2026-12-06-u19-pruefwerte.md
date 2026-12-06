@@ -1,6 +1,11 @@
 # CirroDesk – Abwägung U19: Passwort-Prüfwerte in der Vertrauensliste
 
-**Stand:** 06.12.2026 · **Status:** Abwägung zur Entscheidung durch den Koordinator. Nichts davon ist gebaut.
+**Stand:** 06.12.2026 · **Status:** entschieden am 06.12.2026 vom Koordinator: **B + A**, C bis G abgelehnt
+mit den Gründen unten. Gebaut im selben Zweig: die Regel in `apps/web/public/assets/js/auth/password.js`
+(nur beim Setzen eines Passworts, nie bei der Anmeldung), der TOTP-Hinweis, die berichtigten Sätze in
+Entwurf 4.5 und `shared/README.md`. Beim Bauen gefunden: Das Webinterface hat **keinen Weg, TOTP
+einzuschalten** (die Aktionen `cd.desktop/api/totp-*` ruft keine Oberfläche); der Hinweis empfiehlt
+also etwas, das es dort noch nicht gibt.
 **Befund:** `docs/was-fehlt.md`, „Neu beim Entscheiden gefunden (20.11.2026)“, U19.
 **Bezug:** Entscheidung zu U18 vom 20.11.2026 („erst beweisen, dann prüfen, wem“), Protokoll des
 Entwurfs `2026-09-19-ngc-kern-design.md`, Abschnitt 6; Passwortschlüssel dort in Abschnitt 4.5.
