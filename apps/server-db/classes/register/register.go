@@ -44,6 +44,20 @@ func init() {
 	dbopen.Register(open)
 	dbopen.RegisterMigrator(migrate)
 	dbopen.RegisterBackuper(backup)
+	dbopen.RegisterProbe(probe)
+}
+
+// probe asks the MariaDB nodes how they are. SQLite has no nodes and gets no
+// rows: nil, which the minute round reads as "nothing to watch".
+func probe(ctx context.Context, cfg config.DB) []dbopen.NodeState {
+	if cfg.Driver != config.DriverMariaDB {
+		return nil
+	}
+	var out []dbopen.NodeState
+	for _, st := range mariadb.Status(ctx, cfg) {
+		out = append(out, dbopen.NodeState{Node: st.Node, Up: st.Up, Size: st.Size})
+	}
+	return out
 }
 
 // open picks the driver and opens the store.

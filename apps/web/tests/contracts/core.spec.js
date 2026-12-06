@@ -194,6 +194,34 @@ test("every example result of core.json is read", async ({ shell }) => {
   for (const [key, value] of Object.entries(got)) expect(value, key).toBe(true);
 });
 
+// A8a: a database node is named by its host:port, every other part by its
+// trust list ID, and neither name passes under the other kind (Go:
+// TestANodeIsNamedByItsKind).
+test("a node row is named by its kind", async ({ shell }) => {
+  const got = await shell.evaluate(async () => {
+    const c = await import("/assets/js/contracts/core.js");
+    const action = c.lookupByKey("cd.users", "nodes");
+    const read = (row) => {
+      try {
+        c.parseResult(action, new TextEncoder().encode(JSON.stringify([{ online: true, ...row }])));
+        return "ok";
+      } catch (e) {
+        return e.field ?? String(e);
+      }
+    };
+    return [
+      read({ node: "db-1.cd.test:3306", kind: "db" }),
+      read({ node: "10.0.0.5:3306", kind: "db" }),
+      read({ node: "api-2", kind: "api" }),
+      read({ node: "db-1", kind: "db" }),
+      read({ node: "db-1.cd.test:3306", kind: "api" }),
+      read({ node: "db-1.cd.test:3306", kind: "controller" }),
+    ];
+  });
+  expect(got.slice(0, 3)).toEqual(["ok", "ok", "ok"]);
+  expect(got.slice(3)).toEqual(["node", "node", "node"]);
+});
+
 test("every UI proof of uiproof.json is decided as Go decides it", async ({ shell }) => {
   test.setTimeout(180_000);
   test.skip(!(await hasEd25519(shell, ui.trust)),

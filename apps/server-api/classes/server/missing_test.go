@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/dbopen"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi/memstore"
 	"github.com/sorglos-it/cirrodesk/shared/trust"
@@ -157,5 +158,55 @@ func TestHeartbeatsTellAPIsApart(t *testing.T) {
 	stray.check(nodes, "api-9", at.Unix(), stray.beats(ctx, db, nodes, "api-9", at, no))
 	if _, err := db.BlobGet(ctx, dbapi.BlobSetting, SettingSeen+"api-9"); err == nil {
 		t.Fatal("an API outside the trust list wrote a heartbeat")
+	}
+}
+
+// TestDatabaseNodesAreWatchedBesideTheTrustList: the probe's nodes go missing
+// and come back like the trust list's, a round of the trust list does not
+// forget them, and a cluster smaller than cfg is said once and once again
+// when it is whole.
+func TestDatabaseNodesAreWatchedBesideTheTrustList(t *testing.T) {
+	var buf bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&buf, nil)))
+	defer slog.SetDefault(old)
+
+	const db1, db2 = "db-1.cd.test:3306", "db-2.cd.test:3306"
+	var a absence
+	nodes := []trust.Node{{ID: "api-1", Kind: trust.NodeAPI}}
+	round := func(now int64, up2 bool) {
+		a.checkDB([]dbopen.NodeState{{Node: db1, Up: true, Size: map[bool]int{true: 2, false: 1}[up2]}, {Node: db2, Up: up2}}, now)
+		a.check(nodes, "api-1", now, func(trust.Node) (bool, int64) { return true, 0 })
+	}
+	round(100, true)
+	round(160, false)
+	if up, since := a.Part(db2); up || since != 0 {
+		t.Fatalf("one round away is no loss: %v %d", up, since)
+	}
+	if n := strings.Count(buf.String(), "smaller than configured"); n != 1 {
+		t.Fatalf("short cluster said %d times: %q", n, buf.String())
+	}
+	round(220, false)
+	if up, since := a.Part(db2); up || since != 100 {
+		t.Fatalf("missing db node: %v %d", up, since)
+	}
+	if up, _ := a.Part(db1); !up {
+		t.Fatal("the synced node is not up")
+	}
+	if strings.Count(buf.String(), "is missing") != 1 || !strings.Contains(buf.String(), "node="+db2) ||
+		!strings.Contains(buf.String(), "kind=db") || strings.Count(buf.String(), "smaller than configured") != 1 {
+		t.Fatalf("log %q", buf.String())
+	}
+	round(280, true)
+	if up, _ := a.Part(db2); !up {
+		t.Fatal("db node not back")
+	}
+	if !strings.Contains(buf.String(), "is back") || !strings.Contains(buf.String(), "whole again") {
+		t.Fatalf("log %q", buf.String())
+	}
+	// A probe without nodes (SQLite, or cfg changed) forgets them.
+	a.checkDB(nil, 340)
+	if up, since := a.Part(db1); up || since != 0 {
+		t.Fatalf("forgotten node still answers: %v %d", up, since)
 	}
 }
