@@ -23,16 +23,13 @@ import {
 // that fills the window's body. Every other app runs in the fenced frame of
 // appframe.js, against its signed user interface.
 //
-// THE CALCULATOR LEFT THIS LIST IN TASK 25, and that is the whole of that task:
-// it is "org.sorglos.calculator" now - the name shared/testdata gives it - and
-// it runs in the frame like an app out of the store, against a proven user
-// interface of its own (apps/web/assets/apps/calculator/, which is NOT in the
-// web root: see shell/fake-link.js). It could never have
-// stayed: core.AppParams refuses a core app ("cd.") for cd.desktop/ui and
-// cd.desktop/ui-proof alike, so "cd.calc" could not even have been asked for
-// a user interface. What it cost while it stood here is what the move bought -
-// it ran in the shell's own origin, with the whole DOM of the shell and
-// localStorage in reach.
+// A SHIPPED APP DOES NOT BELONG IN THIS LIST: the terminal runs in the frame
+// like an app out of the store, against a proven user interface of its own
+// (apps/web/assets/apps/terminal/, which is NOT in the web root: see
+// shell/fake-link.js). core.AppParams refuses a core app ("cd.") for
+// cd.desktop/ui and cd.desktop/ui-proof alike, so a "cd." app built here could
+// never be asked for a user interface - and it would run in the shell's own
+// origin, with the whole DOM of the shell and localStorage in reach.
 //
 // THE APP STORE AND BENUTZER UND RECHTE ARE DIFFERENT, and the difference is
 // the contract's and not a shortcut: they are the apps that decide what may run
@@ -952,7 +949,7 @@ class Desktop {
       this.notice("warn", t("desk.nolicense"));
       return null;
     }
-    // One window per app: two calculators help nobody, and a second window of
+    // One window per app: two terminals of the same app help nobody, and a second window of
     // the same app is the first thing that confuses a beginner.
     for (const w of this.windows.values()) {
       if (w.appID === appID) {

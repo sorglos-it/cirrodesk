@@ -129,7 +129,7 @@ func TestHardeningIsTheWholeArgumentList(t *testing.T) {
 		"--read-only",
 		"--cap-drop", "ALL",
 		"--security-opt", "no-new-privileges",
-		"--volume", "/var/lib/cd/apps/org.sorglos.terminal:/data:rw,nosuid,nodev",
+		"--volume", "/var/lib/cd/apps/org.sorglos.terminal:/data:rw,nosuid,nodev,noexec",
 		"--volume", "/usr/lib/cd/cd-controller:/cd/cd-hold:ro,nosuid,nodev",
 		"--user", "0:0",
 		"cd/terminal:1.0.0", "/cd/cd-hold", "hold",
@@ -245,7 +245,7 @@ func TestHardeningLeavesOnlyTheDataDirectoryWritable(t *testing.T) {
 				writable = append(writable, v)
 			}
 		}
-		want := []string{g.container.DataDir + ":/data:rw,nosuid,nodev"}
+		want := []string{g.container.DataDir + ":/data:rw,nosuid,nodev,noexec"}
 		if !slices.Equal(writable, want) {
 			t.Fatalf("%s: writable volumes = %q, want %q (args %q)",
 				g.what, writable, want, args)
@@ -547,6 +547,34 @@ func TestHardeningMountsForbidSetUserIDAndDeviceNodes(t *testing.T) {
 					t.Fatalf("%s: mount %q carries %q", g.what, v, bad)
 				}
 			}
+		}
+	}
+}
+
+// 15. noexec on /data, in all four, and NOT on the hold mount. What an app
+// writes itself is never a program (thomas-entscheidet.md, question 25). The
+// other half is the one a tidy hand breaks: /cd/cd-hold is the init of the
+// container, and a noexec copied onto every mount would leave no container
+// able to start.
+func TestHardeningMountsDataNoexecAndHoldExecutable(t *testing.T) {
+	for _, g := range grants() {
+		args := argsOf(t, g.container)
+		data := 0
+		for _, v := range volumesOf(args) {
+			parts := strings.Split(v, ":")
+			opts := optsOf(v)
+			if len(parts) == 3 && parts[1] == "/data" {
+				data++
+				if !slices.Contains(opts, "noexec") || slices.Contains(opts, "exec") {
+					t.Fatalf("%s: /data is mounted %q, want noexec", g.what, v)
+				}
+			} else if slices.Contains(opts, "noexec") {
+				t.Fatalf("%s: %q carries noexec, and the container could not start", g.what, v)
+			}
+		}
+		// Without this a list that lost /data altogether would pass here.
+		if data != 1 {
+			t.Fatalf("%s: %d mounts of /data in %q, want one", g.what, data, args)
 		}
 	}
 }

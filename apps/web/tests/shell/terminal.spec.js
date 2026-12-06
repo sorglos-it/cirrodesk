@@ -18,16 +18,16 @@ import { test, expect, signIn, expectDesktop, skipWithoutLogin } from "../fixtur
 // output is split over the wire, and whether a real pty echo looks like the
 // stand-in's.
 //
-// THE BRIEF'S FOUR CASES ARE ALL HERE. Three of them are the brief's own; its
-// fourth is the calculator's and lives in calc.spec.js, where the nine other
-// cases about the calculator stand. What was added: the skip below, which every
+// THE BRIEF'S FOUR CASES: three of them are here; its fourth was the
+// calculator's, which no longer ships. What was added: the skip below, which every
 // case that needs a desktop has (the brief had none, and four cases would have
 // been red on an engine without Ed25519), and four more after the brief's own -
 // an ending that is NOT an error, which is what lets the cut-off case fail for
 // its own reason; the window closing on an open channel; the keyboard; the names
 // a screen reader reads. The four at the FOOT of the file came later and are
 // about the format of the channel; they have their own heading there, and so
-// do the cases about raw keys and the screen (question 27) below them.
+// do the shell mechanisms that moved here from the calculator's file and the
+// cases about raw keys and the screen (question 27) below them.
 test.beforeEach(async ({ shell }) => {
   await skipWithoutLogin(shell);
   await signIn(shell);
@@ -35,9 +35,8 @@ test.beforeEach(async ({ shell }) => {
 });
 
 // winOf finds a window by the name in its title bar. NOT by any text the window
-// holds: the app store's own surface says "Rechner" too - about a machine - and
-// since task 25 it lists the Rechner among the apps of the store, so a window
-// matched by its text is two windows.
+// holds: since task 25 the app store lists the Terminal among the apps of the
+// store, so a window matched by its text is two windows.
 const winOf = (shell, title) =>
   shell.locator(".win").filter({ has: shell.locator(".titlebar .t", { hasText: title }) });
 
@@ -393,6 +392,111 @@ test("a window wider than the service allows is reported as the limit", async ({
   expect(last.rows).toBeGreaterThanOrEqual(1);
 });
 
+// ---- shell mechanisms, measured on the terminal --------------------------
+//
+// These cases stood in calc.spec.js until the calculator stopped shipping.
+// They are about the frame and the shell, not about any app's own work, so
+// they moved to the one app that still runs in the frame.
+
+test("the keyboard belongs to the window in front", async ({ shell }) => {
+  const t = await terminal(shell);
+  await ready(t);
+  await expect(t.input).toBeFocused();
+  await shell.keyboard.type("5");
+  // Raw keys: what reached the app is what went to the shell, key by key.
+  await expect.poll(() => keysOf(shell)).toEqual(["5"]);
+  // A second window takes the focus; the terminal behind it must not eat the
+  // keys meant for that one. The app has a document of its own, and a document
+  // that does not hold the focus is handed no keys.
+  await shell.getByRole("button", { name: "Start" }).click();
+  await shell.getByRole("menuitem", { name: "App-Store", exact: true }).click();
+  await shell.keyboard.press("7");
+  // And it gets them back when it is in front again: a click into the screen
+  // gives the keyboard to the terminal.
+  await t.win.locator(".titlebar").click();
+  await t.out.click();
+  await expect(t.input).toBeFocused();
+  await shell.keyboard.press("8");
+  await expect.poll(() => keysOf(shell)).toEqual(["5", "8"]);
+});
+
+test("typing into the start menu's search does not reach the app", async ({ shell }) => {
+  const t = await terminal(shell);
+  await ready(t);
+  await expect(t.input).toBeFocused();
+  await shell.keyboard.type("5");
+  // The open menu takes the keyboard to its search field, and the app's
+  // document is not where it is any more.
+  await shell.getByRole("button", { name: "Start" }).click();
+  await shell.keyboard.type("777");
+  await expect(shell.locator("#smsearch")).toHaveValue("777");
+  expect(await keysOf(shell)).toEqual(["5"]);
+});
+
+test("a closed app leaves nothing of itself in the shell", async ({ shell }) => {
+  // An app listens in its own document, so the number of keydown listeners on
+  // the shell's window is ZERO at every moment: the shell never hears a key of
+  // an app. What takes the app's listeners away is the window taking the whole
+  // document with it, which is what the frame count below says.
+  await shell.evaluate(() => {
+    window.__keydowns = 0;
+    const add = window.addEventListener.bind(window);
+    const rm = window.removeEventListener.bind(window);
+    window.addEventListener = (t, ...rest) => { if (t === "keydown") window.__keydowns++; return add(t, ...rest); };
+    window.removeEventListener = (t, ...rest) => { if (t === "keydown") window.__keydowns--; return rm(t, ...rest); };
+  });
+  for (let round = 0; round < 3; round++) {
+    const t = await terminal(shell);
+    await ready(t);
+    await expect(shell.locator(".appframe")).toHaveCount(1);
+    expect(await shell.evaluate(() => window.__keydowns)).toBe(0);
+    await expect(t.input).toBeFocused();
+    await shell.keyboard.type(String(round));
+    await expect.poll(async () => (await keysOf(shell)).at(-1)).toBe(String(round));
+    await t.win.getByRole("button", { name: "Schließen" }).click();
+    await expect(t.win).toHaveCount(0);
+    await expect(shell.locator(".appframe")).toHaveCount(0);
+    expect(await shell.evaluate(() => window.__keydowns)).toBe(0);
+  }
+  // And nothing is left over: a fresh window starts empty, and the key pressed
+  // while no window stood reached nobody.
+  await shell.keyboard.press("7");
+  const again = await terminal(shell);
+  await ready(again);
+  await expect(again.input).toHaveValue("");
+  expect(await keysOf(shell)).toEqual(["0", "1", "2"]);
+});
+
+test("the app is painted in the shell's colours, and follows when they change", async ({ shell }) => {
+  // The shell writes the theme on <html> of the app's document before the first
+  // paint; afterwards the app follows through cd.onTheme. The shell's own
+  // document carries no design until somebody chooses (docs/gestaltung.md
+  // point 7), so the frame is handed the design actually on screen, and the
+  // fixture's machine is light (playwright.config.js).
+  const t = await terminal(shell);
+  await expect(shell.locator("html")).not.toHaveAttribute("data-theme", /.*/);
+  await expect(t.frame.locator("html")).toHaveAttribute("data-theme", "light");
+  await shell.getByRole("button", { name: "Design wechseln" }).click();
+  await expect(shell.locator("html")).toHaveAttribute("data-theme", "dark");
+  await expect(t.frame.locator("html")).toHaveAttribute("data-theme", "dark");
+  // The accent is a colour no stylesheet can read out of an attribute: the
+  // app writes it into a property of its own.
+  const accent = await t.frame.locator("html").evaluate((h) =>
+    getComputedStyle(h).getPropertyValue("--accent").trim());
+  expect(accent).toMatch(/^#[0-9a-fA-F]{3,8}$/);
+});
+
+test("the app is told the shell's language", async ({ shell }) => {
+  // Whatever lang.js chose is what the frame must carry - read from the shell,
+  // not written down here.
+  const t = await terminal(shell);
+  await ready(t);
+  const want = await shell.evaluate(async () => (await import("/assets/js/shell/lang.js")).language());
+  expect(["de", "en", "fr", "it", "es"]).toContain(want);
+  await expect(t.frame.locator("html")).toHaveAttribute("lang", want);
+  expect(await t.frame.locator("html").evaluate(() => window.cd.lang)).toBe(want);
+});
+
 // ---------------------------------------------------------------------------
 // RAW KEYS AND THE SCREEN (question 27, decided 24.10.2026: raw keys instead
 // of a line field). What decided it is the first case: a password a program
@@ -490,6 +594,123 @@ test("the terminal answers where its cursor is", async ({ shell }) => {
   await ready(t);
   await t.input.press("Enter");
   await expect.poll(async () => (await keysOf(shell)).at(-1)).toBe("\x1b[3;7R");
+});
+
+test("a paste is text, never keys", async ({ shell }) => {
+  // A line copied from a web page can carry an ESC; sent as it is, it would
+  // drive vi or the shell's line editor - and "ESC [ 2 0 1 ~" is the way out
+  // of a bracketed paste. Control characters leave a paste; Tab stays, and a
+  // line break is Enter.
+  const t = await terminal(shell);
+  await ready(t);
+  await t.input.fill("echo a\x1b[201~b\x03c\tq\nls");
+  await expect.poll(async () => (await keysOf(shell)).join("")).toBe("echo a[201~bc\tq\rls");
+});
+
+test("the keys a soft keyboard lacks are there on a touch screen", async ({ shell }) => {
+  // The row is shown only for a coarse pointer (app.css), which the desktop
+  // engines of this suite are not; its buttons are measured by what they
+  // send, which is the same whoever presses them.
+  const t = await terminal(shell);
+  await ready(t);
+  await t.frame.locator(".bar").evaluate((bar) => {
+    for (const b of bar.querySelectorAll("button")) b.click();
+  });
+  await expect.poll(() => keysOf(shell)).toEqual(["\x1b", "\t", "\x03", "\x1b[D", "\x1b[A", "\x1b[B", "\x1b[C"]);
+});
+
+test("every colour a program may ask for can be read, in both designs", async ({ shell }) => {
+  // WCAG 4.5:1 against the screen's own background, measured on what the
+  // browser computed and not on the numbers in the stylesheet.
+  const t = await terminal(shell);
+  await ready(t);
+  const worst = () => t.out.evaluate((out) => {
+    const rgb = (s) => s.match(/\d+(\.\d+)?/g).slice(0, 3).map(Number);
+    const lum = (c) => {
+      const v = c.map((x) => x / 255).map((x) => (x <= 0.03928 ? x / 12.92 : ((x + 0.055) / 1.055) ** 2.4));
+      return 0.2126 * v[0] + 0.7152 * v[1] + 0.0722 * v[2];
+    };
+    const bgColor = getComputedStyle(out).backgroundColor;
+    const bg = lum(rgb(bgColor));
+    const low = [];
+    for (let i = 0; i < 16; i++) {
+      const s = document.createElement("span");
+      s.className = "f" + i;
+      out.append(s);
+      const color = getComputedStyle(s).color;
+      s.remove();
+      const fg = lum(rgb(color));
+      const ratio = (Math.max(fg, bg) + 0.05) / (Math.min(fg, bg) + 0.05);
+      if (ratio < 4.5) low.push(`f${i} ${color} on ${bgColor}: ${ratio.toFixed(2)}`);
+    }
+    return low;
+  });
+  await expect(t.frame.locator("html")).toHaveAttribute("data-theme", "light");
+  expect(await worst()).toEqual([]);
+  await shell.getByRole("button", { name: "Design wechseln" }).click();
+  await expect(t.frame.locator("html")).toHaveAttribute("data-theme", "dark");
+  expect(await worst()).toEqual([]);
+});
+
+// FUZZ: what a service writes is input from outside (CLAUDE.md, "jeder Parser
+// bekommt einen Fuzz-Test"). Random answers, heavy in the characters control
+// sequences are made of, are fed to one screen through the stand-in; the
+// screen must throw nothing, keep its size, keep its history bounded and still
+// draw the next answer. Seeded, so a red run can be run again as it was.
+test("the screen survives whatever the service writes", async ({ shell }) => {
+  test.setTimeout(120_000);
+  const t = await terminal(shell);
+  await ready(t);
+  await t.out.evaluate(() => {
+    window.__errs = [];
+    window.addEventListener("error", (e) => window.__errs.push(String(e.message)));
+  });
+  const ALPHABET = ["\x1b", "\x1b", "[", "[", "]", "?", ";", ";", "0", "1", "2", "5", "9", "99999999",
+    "P", "\\", "\x07", "\r", "\n", "\b", "\t", "m", "H", "J", "K", "L", "M", "r", "h", "l", "A", "B",
+    "C", "D", "@", "P", "X", "S", "T", "n", "c", "s", "u", "7", "8", "x", "é", "中", "1049", "38", "48"];
+  let seed = 20261206;
+  const rand = () => {
+    seed = (seed + 0x6d2b79f5) | 0;
+    let r = Math.imul(seed ^ (seed >>> 15), 1 | seed);
+    r ^= r + Math.imul(r ^ (r >>> 7), 61 | r);
+    return ((r ^ (r >>> 14)) >>> 0) / 4294967296;
+  };
+  const ROUNDS = 150;
+  for (let round = 0; round < ROUNDS; round++) {
+    // The first round is the worst case by hand: every count the service can
+    // give, as large as a parameter can be.
+    const text = round === 0
+      ? "\x1b[99999999L\x1b[99999999M\x1b[99999999@\x1b[99999999P\x1b[99999999X\x1b[99999999S"
+        + "\x1b[99999999T\x1b[99999999;99999999H\x1b[99999999;99999999r\x1b[99999999A\x1b[Hgeschafft"
+        + "\x1b[1;".repeat(40)
+      : Array.from({ length: Math.floor(rand() * 300) }, () => ALPHABET[Math.floor(rand() * ALPHABET.length)]).join("");
+    await shell.evaluate((s) => { window.__cdTest.terminalOutput = s; }, text);
+    await t.input.press("Enter");
+    // Bounded in TIME, not only in memory: a parameter is cut to 65535 and
+    // every count again to the screen. Two fences, so one alone going missing
+    // stays green here (mutant, 06.12.2026: CSI L without the cut to the
+    // screen, 1 of 1 green); both gone, this round never ends (1 of 1 red).
+    if (round === 0) await expect(t.out).toContainText("geschafft", { timeout: 2000 });
+  }
+  // Whatever state the last answer left: end any string, reset, then a line
+  // a shell would write. It has to be on the screen.
+  await shell.evaluate(() => { window.__cdTest.terminalOutput = "\x07\x1b\\\x1bcnoch da\n"; });
+  await t.input.press("Enter");
+  await expect(t.out).toContainText("noch da");
+  expect(await t.out.evaluate(() => window.__errs)).toEqual([]);
+  const size = (await framesOf(shell)).filter((f) => f.kind === "resize").at(-1);
+  const shape = await t.out.evaluate((out) => ({
+    rows: out.children.length,
+    widths: [...new Set([...out.children].map((d) => d.textContent.length))],
+  }));
+  // Every row as wide as the service was told, and the history within its
+  // bound of 1000 lines above the screen.
+  expect(shape.widths).toEqual([size.cols]);
+  expect(shape.rows).toBeLessThanOrEqual(size.rows + 1000);
+  expect(shape.rows).toBeGreaterThanOrEqual(size.rows);
+  // And the service read every Enter: no frame the controller would refuse
+  // went out on the way, answers included.
+  noBadFrame(await framesOf(shell));
 });
 
 test.describe("in English", () => {

@@ -253,7 +253,10 @@ func (lg *Log) Task(ctx context.Context, user, app, action, node, signature stri
 // What a spent code bounds it against is a number an administrator himself
 // set: he handed out the codes. A request with a hash that was never a secret
 // of this installation spends nothing and therefore writes nothing -- it also
-// takes nothing away from him.
+// takes nothing away from him. Since both handlers check the MAC before they
+// spend (A13), a wrong MAC spends nothing either, but it counts against the
+// code (once.Miss), and once.Limit of them spend it: so a code still bounds
+// its lines, at once.Limit plus one.
 //
 // Why the kind is core.LogTrust and not a kind of its own: the kinds are a
 // closed list in shared/core/results.go (lines 36-47), and shared/ is frozen.

@@ -21,9 +21,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sorglos-it/cirrodesk/shared/config"
 	"github.com/sorglos-it/cirrodesk/shared/core"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
 	"github.com/sorglos-it/cirrodesk/shared/enc"
+	"github.com/sorglos-it/cirrodesk/shared/trust"
 	"github.com/sorglos-it/cirrodesk/shared/trust/trusttest"
 	"github.com/sorglos-it/cirrodesk/shared/tunnel"
 )
@@ -102,7 +104,10 @@ func runConfig(t *testing.T, dir string, code tunnel.JoinCode, client *http.Clie
 		Code: code.String(), Node: "api-2", URL: "wss://api-2.test:7443/tunnel", TLS: pin,
 		NoiseKey: testNoiseKey, SignSeed: testSignSeed,
 		SecretFile: filepath.Join(dir, "join-secret"), Out: out, Client: client,
-		Retry: 20 * time.Millisecond, Timeout: 10 * time.Second,
+		// A directory of its own: dir has to hold the ONE file the ulh
+		// script takes away again (onlyFileIs).
+		AnchorFile: filepath.Join(t.TempDir(), "trust-anchor.json"),
+		Retry:      20 * time.Millisecond, Timeout: 10 * time.Second,
 	}
 }
 
@@ -197,6 +202,12 @@ func TestRunJoinsAndFetchesTheKeys(t *testing.T) {
 	// config.RunDir would outlive the join (RuntimeDirectoryPreserve=yes) and
 	// nothing would ever read it.
 	onlyFileIs(t, dir, "join-secret")
+	// And the anchor the code carried is pinned outside the database (A29,
+	// C): before the change it was only shown, and api-2 had no file.
+	if a, err := config.LoadAnchor(cfg.AnchorFile); err != nil || a.Seq != code.Anchor.Seq ||
+		!bytes.Equal(a.Hash, code.Anchor.Hash) {
+		t.Fatalf("after the join the pin reads %v: %v, want the anchor of the code", a.Seq, err)
+	}
 	// That one file is 0600 where the system has such modes at all.
 	if runtime.GOOS != "windows" {
 		st, err := os.Stat(cfg.SecretFile)
@@ -649,5 +660,48 @@ func TestRunNamesAWaitingName(t *testing.T) {
 	}
 	if err := Run(ctx, cfg); !errors.Is(err, ErrJoinNameWaits) {
 		t.Fatalf("Run answered %v, want ErrJoinNameWaits", err)
+	}
+}
+
+// TestTheAnchorOfTheCodeOnlyMovesForward holds anchorFromCode to its rule
+// case by case: the code makes a missing file and replaces an older, a
+// damaged or a contradicting one, and a file that is AHEAD of the code -- a
+// controller paired on the same machine, or versions since -- stays, because
+// lowering it would undo the pin.
+func TestTheAnchorOfTheCodeOnlyMovesForward(t *testing.T) {
+	h := func(b byte) []byte { return bytes.Repeat([]byte{b}, 32) }
+	code := trust.Anchor{Seq: 3, Hash: h(3)}
+	cases := []struct {
+		name   string
+		before *trust.Anchor // nil: no file; Seq 0: a damaged one
+		want   trust.Anchor
+	}{
+		{"no file", nil, code},
+		{"an older pin", &trust.Anchor{Seq: 2, Hash: h(2)}, code},
+		{"the same number, another hash", &trust.Anchor{Seq: 3, Hash: h(9)}, code},
+		{"a damaged file", &trust.Anchor{}, code},
+		{"the same pin", &trust.Anchor{Seq: 3, Hash: h(3)}, code},
+		{"a newer pin", &trust.Anchor{Seq: 5, Hash: h(5)}, trust.Anchor{Seq: 5, Hash: h(5)}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "trust-anchor.json")
+			switch {
+			case c.before == nil:
+			case c.before.Seq == 0:
+				if err := os.WriteFile(path, []byte("{"), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			default:
+				if err := config.SaveAnchor(path, *c.before); err != nil {
+					t.Fatal(err)
+				}
+			}
+			anchorFromCode(path, code)
+			a, err := config.LoadAnchor(path)
+			if err != nil || a.Seq != c.want.Seq || !bytes.Equal(a.Hash, c.want.Hash) {
+				t.Fatalf("the pin reads %d: %v, want %d", a.Seq, err, c.want.Seq)
+			}
+		})
 	}
 }

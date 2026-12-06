@@ -1721,3 +1721,34 @@ func TestChallengeKeyLabel(t *testing.T) {
 		t.Errorf("the made-up user of %q is %q", name, c.User)
 	}
 }
+
+// TestChallengeHoldsAListNobodyValidated holds the bound in listShape: a user
+// with more passkeys than trust.MaxKeysPerUser must not index past the fixed
+// histogram the made-up answer draws from. trust.List.Validate refuses such a
+// list, but Challenge takes the list as it is given, so if a caller skipped
+// Validate, that bound is the one thing left between the list and the array.
+func TestChallengeHoldsAListNobodyValidated(t *testing.T) {
+	f := newFixture(t)
+	dave := trust.User{ID: trusttest.ID(0x30), Name: "dave", Roles: []string{trust.RoleAdmin}}
+	for i := 0; i < trust.MaxKeysPerUser; i++ {
+		dave.Keys = append(dave.Keys, trusttest.NewPasskey(byte(0x70+i)).Key)
+	}
+	f.list.Users = append(f.list.Users, dave)
+	// The ground set: with exactly the bound the list is valid, so it is the
+	// one passkey more below that Validate refuses, and nothing else.
+	if err := f.list.Validate(); err != nil {
+		t.Fatalf("a list with %d passkeys for dave: %v", trust.MaxKeysPerUser, err)
+	}
+	f.list.Users[len(f.list.Users)-1].Keys = append(dave.Keys, trusttest.NewPasskey(0x70+trust.MaxKeysPerUser).Key)
+	if f.list.Validate() == nil {
+		t.Fatal("Validate takes a user with one passkey too many, so this case holds nothing")
+	}
+	defer func() {
+		if r := recover(); r != nil {
+			t.Fatalf("one passkey too many in a list nobody validated broke the made-up answer: %v", r)
+		}
+	}()
+	if _, err := Challenge(f.list, loginInput("nobody", false, bytes.Repeat([]byte{0x11}, NonceSize), now)); err != nil {
+		t.Fatalf("no answer for an unknown name: %v", err)
+	}
+}

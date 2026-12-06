@@ -102,10 +102,14 @@ Sie kommt als Vertragsänderung nach der Freigabe der Verträge und vor den Plä
     `storeUrl`), Pfadsegmente aus `A-Z a-z 0-9 . _ ~ -` (nicht `.` oder `..`, kein `/` am Ende),
     keine Abfrage;
   - Pakete, Release-Dateien und der Shop-Link eines Katalogs `https://<host>[:<port>]`, dazu
-    wahlweise Pfad und Abfrage aus druckbarem ASCII ohne `"` `'` `<` `>` `\` und `#` (die Regel
-    steht in `store/catalog.go` und ruft `trust.ValidHost` bzw. `trust.ValidHostPort`); eine
-    Abfrage bleibt hier erlaubt, weil Stores Download-Links signieren. Statt einer Adresse darf
-    dort ein Pfad neben dem Katalog stehen (`store.ValidPath`).
+    wahlweise Pfad und Abfrage aus druckbarem ASCII ohne `"` `'` `<` `>` `\` und `#`
+    (`store.ValidDownloadURL`, es ruft `trust.ValidHost` bzw. `trust.ValidHostPort`); eine
+    Abfrage bleibt hier erlaubt, weil Stores Download-Links signieren. Wer von einer solchen
+    Adresse lädt, prüft sie davor mit `store.ValidDownloadURL` ganz, Pfad und Abfrage
+    eingeschlossen, auch wenn ein geprüfter Katalog oder ein geprüftes Release sie trug. Statt
+    einer Adresse darf dort ein Pfad neben dem Katalog stehen (`store.ValidPath`). Der Vertrag
+    ist POSIX; Windows ist nicht zugesagt: `store.ValidPath` ist für POSIX-Pfade sicher, für
+    Windows-Pfade nicht.
 
   `<host>` ist überall derselbe (`trust.ValidHost`): ein DNS-Name in Kleinbuchstaben (Labels aus
   `a-z`, `0-9` und `-`, je 1 bis 63 Zeichen, ohne `-` am Anfang oder Ende, das letzte nicht nur
@@ -138,7 +142,14 @@ Sie kommt als Vertragsänderung nach der Freigabe der Verträge und vor den Plä
   `cd-web`, `cd-api` und `cd-controller` (`trust.AutoWeb`, `trust.AutoAPI`,
   `trust.AutoController`). Release-Dateien und `tunnel.Status.Components` nennen Softwareteile,
   Update-Ziele ebenso (dazu `system` und Apps); welche Softwareteile ein Server mit seinen Rollen
-  braucht, sagt `tunnel.Components`.
+  braucht, sagt `tunnel.Components`. Ein Release trägt eine eigene Release-Nummer
+  (`store.Release.Version`), die über allen Programmen steht, die es ausliefert, und nicht aus
+  der Nummer eines von ihnen kommt (Frage 31 in `docs/thomas-entscheidet.md`). Die fünf
+  Programmnummern daneben (Frage 31) sind noch nicht gebaut; bis dahin stempelt
+  `tools/build-release.sh` die Release-Nummer in jedes Programm. Die Release-Datei von `cd-api`
+  und `cd-controller` ist ein tar mit genau den Programmen aus `store.ReleaseFiles`; `cd-db`
+  fährt in dem von `cd-api` mit (S9). Gelesen wird sie nur über `store.WalkRelease`, von
+  `cd-store contents` wie vom Controller.
 - **Testdaten**: `shared/testdata/` ist die gemeinsame Wahrheit (Tabelle unten). Go-Tests
   schreiben sie mit dem Schalter `-update`, gezielt mit `-run` auf den Test, der die Datei erzeugt.
   `proof.json` enthält zufällige Schlüssel und entsteht nur bei einer Vertragsänderung neu. Das
@@ -159,6 +170,12 @@ Sie kommt als Vertragsänderung nach der Freigabe der Verträge und vor den Plä
   `tunnel.PairRequest`, `tunnel.JoinRequest`, `tunnel.PairCode` und `tunnel.JoinCode`. Mit ihnen
   erfahren die Seiten erst, welche Fassung die andere spricht. Eine Änderung daran bekommt einen
   neuen Nachrichtentyp bzw. ein neues Präfix (etwa `cd-pair2:`).
+- **Kopplungs- und Beitrittscodes** gelten für genau eine Kopplung bzw. einen Beitritt und
+  höchstens `tunnel.PairLifetime` (3600 Sekunden, eine Stunde; Frage 18 in
+  `docs/thomas-entscheidet.md`). Jeder Aufruf der Kern-Aktionen `pair-code` und `join-code` gibt
+  einen neuen Code aus; ältere bleiben bis zu ihrer Frist gültig, damit mehrere Server zugleich
+  aufgenommen werden können. Wer einen Code verpasst hat, holt sich einen neuen, statt dass einer
+  länger gilt.
 - **Sprache**: Code und Kommentare Englisch, Meldungen für Benutzer Deutsch (`wire.Code.Message`).
 
 ## Testdaten
@@ -263,6 +280,7 @@ Vorher prüft das Budget in einem Durchgang, der nichts aufbaut:
 | Katalog | `store.VerifyCatalog` | `sign.MaxPayload` | `apps` 10000, `apps/*/versions` 100, `apps/*/versions/*/needs` 2; insgesamt `apps/*/versions` 30000 (`store.MaxCatalogVersions`) |
 | Lizenz | `store.VerifyLicense` | `store.MaxLicense` (8 KiB) | keine |
 | Release | `store.VerifyRelease` | `sign.MaxPayload` | `files` 16 |
+| Archiv eines Programmteils (`cd-api-<arch>.tar`, `cd-controller-<arch>.tar`) | `store.WalkRelease` | `store.MaxProgram` (256 MiB) je Programm | genau die Namen aus `store.ReleaseFiles`: `cd-api`, `cd-store`, `cd-db` bzw. `cd-controller`, je einmal, gewöhnliche Dateien ohne `./`, Ordner, Links und Sparse-Dateien |
 | Manifest | `store.ParseManifest` | `store.MaxManifest` (64 KiB) | `actions` 64, `services` 16, `services/*/command` 32, `needs` 2 |
 | `web.json` | `config.LoadWeb` | `config.MaxConfig` (1 MiB) | `apis` 16 (Objekte mit `url` und `tls`), `rp/origins` 8 |
 | `api.json` | `config.LoadAPI` | `config.MaxConfig` | `db/nodes` 16 |
@@ -392,6 +410,17 @@ Absender die Leitung. `trust` ist nur ein Hinweis: Die Fassungen holt die Shell 
 `GET /api/v1/trust?from=N` (`session.TrustChain`, seitenweise mit `more`); ein Controller bekommt
 sie über den Kanal `cd.users/controller/trust`.
 
+Die Kette geht an **jede Sitzung**, gleich welcher Rolle, ab jeder Nummer bis zurück zu Fassung 1:
+Jeder Browser prüft sie selbst ab seinem Anker (U18). Damit sieht jede Sitzung `pub` und `kdf`
+aller Passwortschlüssel (`proof.UserKey`), auch der alten, und die Unterschrift jeder Fassung.
+Jeder dieser Werte ist ein Prüfwert, mit dem sich das Passwort offline raten lässt: Ein
+geratenes Passwort ergibt über `proof.DeriveKey` einen Schlüssel, der zu `pub` passt oder nicht,
+und Ed25519 unterschreibt deterministisch. Eine Sperre greift dabei nicht. Schutz gibt nur ein
+Passwort, das sich nicht raten lässt (das Webinterface verlangt beim Setzen mindestens 12
+Codepunkte nach NFC, nicht gleich dem Anmeldenamen), ein Passkey statt des Passworts oder TOTP:
+Dessen Geheimnis steht nicht in der Liste, also hält es eine Anmeldung mit geratenem Passwort
+noch auf. Abwägung: `docs/superpowers/specs/2026-12-06-u19-pruefwerte.md`.
+
 ### Öffnen, Schließen, Freigabe
 
 - **Öffnen:** nur der Browser (Sitzung) bzw. die API (Tunnel), mit einer freien Nummer ab 1.
@@ -406,6 +435,14 @@ sie über den Kanal `cd.users/controller/trust`.
   Gegenseite darunter zählt trotzdem als empfangen. Protokollfehler sind: ein Frame für eine
   Nummer, die weder offen ist noch schließt, ein OPEN für eine offene Nummer und ein OPEN von der
   Seite, die keine Kanäle öffnet. Die Antwort ist CLOSE `E_PROTOCOL` für diese Nummer.
+- **Codes:** Ein CLOSE mit `status` `error` nennt einen Code (`wire.Code`): `E_`, dann Gruppen aus
+  `A-Z` und `0-9`, getrennt durch je ein `_`, höchstens `wire.MaxCode` (32) Byte. Die Liste wächst
+  mit späteren Fassungen, und API, Controller und Webinterface werden einzeln aktualisiert. Ein
+  Leser nimmt darum einen Code dieser Form an, den er nicht kennt, und behandelt ihn als
+  unbekannten Fehler: Der Kanal endet mit einem Fehler, nur der Grund ist unbekannt
+  (`wire.Code.Message` ist leer, die Shell sagt „Beendet aus einem Grund, den diese Version nicht
+  kennt.“). Die API gibt ihn unverändert weiter. Abgelehnt wird nur ein Code, der die Form bricht.
+  Felder bleiben streng (Regel 3 unter „Striktes JSON“). Gilt ab Vertragsfassung 1.3 (P10).
 - **Grenzen:** Eine Nummer zählt, bis sie wieder frei ist, auch beim Schließen: höchstens
   `wire.MaxSessionChannels` (64) je Sitzung und `wire.MaxTunnelChannels` (1024) je Tunnel. Ein
   Frame, der darüber führen würde (ein OPEN oder ein Frame, dessen CLOSE `E_PROTOCOL` eine Nummer zu
@@ -571,6 +608,11 @@ aus der Vertrauensliste. Die Shell findet den Controller in `core.DesktopApp` (F
   - Der Beweis einer hochgeladenen App gilt ohne Zeitprüfung, aber nur, solange Schlüssel und
     Root-Recht des Admins, der sie aktiviert hat, in der Vertrauensliste stehen. Nach einem Wechsel
     dieses Schlüssels muss die App neu aktiviert werden.
+  - Eine Oberfläche bleibt klein: höchstens `store.MaxUIFile` (16 MiB) je Datei und
+    `store.MaxUITotal` (64 MiB) im ganzen ui-tar, während ein Paket bis `store.MaxPackage` (4 GiB)
+    haben darf. Das bleibt mit Absicht so: Die Shell hält jede geöffnete Oberfläche ganz im
+    Speicher und hasht sie in einem Zug; acht Apps mit je 16 MiB kosten den Browser 209 MiB, mit
+    je 64 MiB 1089 MiB (Messung M2, `docs/messungen-m1-m3.md`).
 - **Updates per Klick, Dauerfreigaben:** `cd.store/updates` hat eine Zeile je Ziel und Controller
   (`core.UpdateInfo`). Ein Update per Klick ist je Controller eine Root-Aufgabe `install` mit
   `target`, `version` = `available` und `sha256` der Zeile (gesetzt, sobald `state` `downloaded`
@@ -584,7 +626,10 @@ aus der Vertrauensliste. Die Shell findet den Controller in `core.DesktopApp` (F
   `dbapi.App.Grants`) und kommt nur aus dem Katalog ihres Stores (`dbapi.App.Store`). Verlangt eine
   neue Version mehr, steht ihre Zeile auf `needsgrants` (`store.UpdateNeedsGrants`): kein Update
   per Klick, keins automatisch; der Admin aktiviert die neue Version mit den neuen Rechten
-  (`activate`, `grants` = die `needs` aus dem geprüften Katalog).
+  (`activate`, `grants` = die `needs` aus dem geprüften Katalog). Diese `needs` im Katalog sind
+  nur eine Kopie für Anzeige und Angebot und nie die Grundlage: Was eine App darf, prüfen API
+  (beim Aktivieren) und Controller (beim Installieren) mit `store.Granted` gegen die `needs` im
+  Manifest des Pakets.
 
 ## Prüfen
 

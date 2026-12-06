@@ -10,5 +10,4 @@
 #                           them as roots of their own.
 public/index.php
 VERSION
-assets/apps/calculator/index.html
 assets/apps/terminal/index.html

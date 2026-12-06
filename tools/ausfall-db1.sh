@@ -4,7 +4,8 @@
 #
 # Zwei Fragen:
 #  1. Was sieht der Benutzer? Die Oberflaeche sollte kommen (Apache und PHP
-#     liegen auf api-1), die Anmeldung nicht. Im Code ist der erste
+#     liegen auf api-1 und seit S11 auch auf api-2; gemessen wird ueber
+#     api-1), die Anmeldung nicht. Im Code ist der erste
 #     DB-Zugriff in login/start ein lock.Check, und sein Fehler wird als
 #     E_UNREACHABLE beantwortet - wofuer die Oberflaeche einen eigenen Satz
 #     hat ("Service unavailable"), nicht den Satz "Login failed". Wenn das

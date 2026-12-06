@@ -128,3 +128,28 @@ func TestOnceUseStillWorksOnABentColumn(t *testing.T) {
 		t.Errorf("second use gives %v, want ErrUsed", err)
 	}
 }
+
+// TestOncePeekRefusesAnExpiredValueOnABentColumn is the same promise for
+// OncePeek (A19a, A8b): the join peeks at a value before it spends it, and a
+// peek that handed out an expired value would let a MAC be checked against it.
+// OncePeek compares the time in Go and its SELECT compares nothing, which is
+// what this case holds on the column where a comparison in SQL turns around.
+func TestOncePeekRefusesAnExpiredValueOnABentColumn(t *testing.T) {
+	s, db := openDB(t)
+	value := bytes.Repeat([]byte{0x7c}, 30)
+	if err := s.OnceCreate(ctx, dbapi.OnceTask, value, "u-admin", onceGoodUntil); err != nil {
+		t.Fatal(err)
+	}
+	bendExpires(t, db, dbapi.OnceTask, value)
+
+	// The way to the line has to be open: in time, the bent row is found and
+	// its text reads back as a number, so the refusal below cannot come from a
+	// row that is not read at all.
+	if data, err := s.OncePeek(ctx, dbapi.OnceTask, value, onceGoodUntil-100); err != nil || data != "u-admin" {
+		t.Fatalf("a value in time on a bent column gives data %q and error %v, want u-admin and no error", data, err)
+	}
+	data, err := s.OncePeek(ctx, dbapi.OnceTask, value, expiredNow)
+	if !errors.Is(err, dbapi.ErrNotFound) || data != "" {
+		t.Errorf("an expired value on a bent column gives data %q and error %v, want ErrNotFound and nothing", data, err)
+	}
+}

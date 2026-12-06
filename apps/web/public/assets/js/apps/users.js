@@ -56,6 +56,7 @@ import * as trust from "../contracts/trust.js";
 import * as tunnel from "../contracts/tunnel.js";
 import * as proof from "../contracts/proof.js";
 import { askSignature } from "../shell/confirm.js";
+import { MIN_PASSWORD, passwordProblem } from "../auth/password.js";
 import { PURPOSE_TRUST_LIST, keyIDAsync } from "../contracts/sign.js";
 import { b64decode, b64encode } from "../contracts/b64.js";
 import { validOrigin, validTunnelURL } from "../contracts/url.js";
@@ -231,7 +232,7 @@ export async function buildNextVersion(version, change, { now, signer }) {
   next.issued = now;
   change(next);
   sortAll(next); // users, roles, nodes, stores and auto by id, name or target
-  if (!trust.validateList(next)) throw new Error("Diese Änderung ergibt keine gültige Vertrauensliste.");
+  if (!trust.validateList(next)) throw new Error("users: this change makes no valid trust list");
   const payload = trust.encodeList(next);
   // The signature is the person's own, asked for by confirm.js, and a person
   // may say no: null is an answer and nothing is built out of it.
@@ -298,10 +299,14 @@ function nodeID(name, l) {
 // security decision and it belongs to the person who owns the installation,
 // not to this file: a default would hand the right out in the one moment
 // nobody is looking, and there is no way back out of a right nobody noticed
-// being given. So nothing is ticked, the question says what a tick means, and
-// the surface takes a server in even when nothing is ticked - and then says so
-// in the sentence it answers with, because a server that can do nothing is
-// worth saying out loud.
+// being given. So the only box that starts ticked is the one of the person
+// taking the controller in, and only for a controller that is not in the list
+// yet (rootPicker, mine, V1.2 point 71): whoever signs the list holds the
+// installation anyway, so that tick adds no power. No role and no other user is
+// ever pre-ticked. The question says what a tick means, and the surface takes
+// a server in even when nothing is ticked - and then says so in the sentence
+// it answers with, because a server that can do nothing is worth saying out
+// loud.
 //
 // A USER AND A ROLE ARE NOT THE SAME GIFT, and the question says which is
 // which: a user names the one person, a role names every present AND future
@@ -834,6 +839,11 @@ class Users {
         : t("users.new.pwdiffer"));
       return;
     }
+    const bad = passwordProblem(pass, login);
+    if (bad !== "") {
+      text(msg, t("password." + bad, { min: MIN_PASSWORD }));
+      return;
+    }
 
     this.ask({
       title: t("users.new.title", { name: login }),
@@ -975,7 +985,7 @@ class Users {
   askNewRole(input, from, msg) {
     const name = input.value.trim();
     // Said HERE and not left to buildNextVersion: a refusal of the whole
-    // version would say "Diese Änderung ergibt keine gültige Vertrauensliste."
+    // version would say "users: this change makes no valid trust list"
     // about a typo in one field - the same reason askAddress says its own
     // sentence. And it is said BEFORE anybody is asked for their key: a
     // signature over bytes that were never going to be accepted is a password
@@ -1227,7 +1237,7 @@ class Users {
       // waiting one of that name (join.keep stores by node id). The admin then
       // saw this row with the other machine's fingerprint, pressed Aufnehmen,
       // and read "Die Anlage antwortet gerade nicht." - the error really
-      // thrown was "Diese Änderung ergibt keine gültige Vertrauensliste.", and
+      // thrown was "users: this change makes no valid trust list", and
       // reason() has no prefix for it, so it fell to the sentence about
       // reachability. Nothing was unreachable; the name was taken.
       const taken = this.nameTaken(n.node);
@@ -1384,7 +1394,7 @@ class Users {
           // is there; a list it is not in is not one this screen was drawn
           // from, and writing a second node of that id would be a fork of the
           // name rather than a change of the address.
-          if (!node) throw new Error("Dieser Server steht nicht mehr in der Vertrauensliste.");
+          if (!node) throw new Error("users: this server is no longer in the trust list");
           node.url = neu;
         });
         Users.say(box, t("users.addr.done", { name: n.id }));
@@ -1442,7 +1452,7 @@ class Users {
           // The version is built from the list the shell verified, so the node
           // is there; a list it is not in is not the one this screen was drawn
           // from.
-          if (!node) throw new Error("Dieser Server steht nicht mehr in der Vertrauensliste.");
+          if (!node) throw new Error("users: this server is no longer in the trust list");
           // Set, not merged: what the person ticked IS the answer, and the
           // version is built from the list in force - so a neighbour who
           // changed this node in between is overwritten by a choice that was
@@ -1526,6 +1536,12 @@ class Users {
     }
   }
 
+  // Every click mints a NEW code, and that stays (A26, question 18 of
+  // docs/thomas-entscheidet.md): a code is good for one pairing and one hour
+  // (tunnel.PairLifetime), so this button is the visible way to a new one that
+  // the decision asks for. An older code is not taken back: an admin setting up
+  // several servers at once needs one code each, and the hour bounds what a
+  // forgotten one is worth. "Gültig bis" under the code says when it ends.
   fillPairCode(box) {
     const b = button("go", t("users.code.pair"), null);
     b.addEventListener("click", () => this.showCode(box, b, core.ACT_PAIR_CODE, tunnel.parsePairCode));
@@ -1672,8 +1688,11 @@ class Users {
           ? t("users.join.done.none", { name: n.name })
           : t("users.join.done.root", { name: n.name, list: [...want.rootUsers.map((uid) => userOf(v.list, uid)),
             ...want.rootRoles.map((r) => t("users.role.named", { name: r }))].join(", ") });
-        Users.say(box, this.keep);
-        from.disabled = true;
+        // The waiting lists are asked again (A7): the server that was just
+        // taken in must not stand in "wartend" any more, and the desktop's
+        // tell during joinNode came BEFORE this.keep was set, so it could not
+        // have carried the sentence over.
+        this.rebuild("servers");
       },
       failed: t("users.join.failed"),
       msg: box.querySelector(".note"),
@@ -1709,8 +1728,7 @@ class Users {
           });
         });
         this.keep = t("users.joinapi.done", { name: n.node });
-        Users.say(box, this.keep);
-        from.disabled = true;
+        this.rebuild("servers");
       },
       failed: t("users.join.failed"),
       msg: box.querySelector(".note"),
