@@ -805,12 +805,13 @@ func (s *Server) rollout(ctx context.Context, drive func(context.Context) error)
 }
 
 // hello is what a controller gets the moment its tunnel is up: the versions of
-// the trust list it is missing and the licence of every paid app it runs.
+// the trust list it is missing and the licence of every paid app it runs -
+// that controller's apps only, so the nodes that are away cost no log line.
 // Nothing in here may fail the hello -- a controller that cannot be reached
 // gets both again at its next one.
 func (s *Server) hello(ctx context.Context, t *controllers.Tunnel) {
 	s.pushTrust(ctx, t)
-	if err := s.st.PushLicenses(ctx, s.pushLicense); err != nil {
+	if err := s.st.PushLicenses(ctx, t.Node, s.pushLicense); err != nil {
 		slog.Warn("licences could not be pushed", "error", err)
 	}
 }

@@ -352,12 +352,16 @@ func (st *Stores) InstallKey(ctx context.Context) (core.InstallKey, error) {
 	return core.InstallKey{Installation: id, Key: enc.Bytes(key.PublicKey().Bytes())}, nil
 }
 
-// PushLicenses hands send the newest licence of every active paid app, for the
-// controller the app runs on (cd.store/controller/license).
+// PushLicenses hands send the newest licence of every active paid app that
+// runs on node, the controller whose tunnel just came up
+// (cd.store/controller/license). An empty node - a controller the trust list
+// does not name yet - runs no app of this installation and gets nothing.
 //
 // Who calls it: server.Server.hello, on every tunnel that comes up -- so a
 // controller which was away learns of a licence that ran out and stops the
-// app's services. A failure there is logged and does not fail the hello.
+// app's services. A failure there is logged and does not fail the hello. Only
+// the arriving node is served: sending to every node at every hello put an
+// errNoTunnel into the log for each one that was away.
 //
 // This sentence used to say the caller was not built yet and that nothing
 // outside the tests called this at all. Measured false (grep -rn PushLicenses
@@ -371,12 +375,15 @@ func (st *Stores) InstallKey(ctx context.Context) (core.InstallKey, error) {
 // secret of this installation -- the wrapped key in it opens with the
 // installation's private key alone.
 //
-// A node nobody can reach does not stop the others: every failure is collected
-// and reported at the end, because one controller that is away must not cost
-// the rest their licence.
-func (st *Stores) PushLicenses(ctx context.Context, send func(node, app string, env sign.Envelope) error) error {
+// One app that fails does not stop the others: every failure is collected and
+// reported at the end.
+func (st *Stores) PushLicenses(ctx context.Context, node string,
+	send func(node, app string, env sign.Envelope) error) error {
 	if send == nil {
 		return ErrLicense
+	}
+	if node == "" {
+		return nil
 	}
 	apps, err := st.S.DB.AppList(ctx)
 	if err != nil {
@@ -386,7 +393,7 @@ func (st *Stores) PushLicenses(ctx context.Context, send func(node, app string, 
 	for _, a := range apps {
 		// A controller takes no licence for an app it does not run (E_NOTFOUND),
 		// and an inactive row would put that refusal into the log at every hello.
-		if !a.Active {
+		if !a.Active || a.Node != node {
 			continue
 		}
 		_, env, ok, err := st.License(ctx, a.ID)
