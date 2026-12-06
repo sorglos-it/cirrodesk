@@ -105,7 +105,7 @@ func testApps(t *testing.T, s dbapi.Store) {
 	}
 	a := dbapi.App{ID: "org.sorglos.terminal", Version: "1.0.0", Store: "global", Node: "ctl-1", Active: true,
 		Manifest: []byte(`{"id":"org.sorglos.terminal"}`), SHA256: bytes.Repeat([]byte{1}, 32),
-		Grants: []string{"network"}, Updated: 1790000000}
+		Image: "cd/terminal:1.0.0", Grants: []string{"network"}, Updated: 1790000000}
 	if err := s.AppPut(ctx, a); err != nil {
 		t.Fatal(err)
 	}
@@ -113,12 +113,17 @@ func testApps(t *testing.T, s dbapi.Store) {
 		t.Fatal(err)
 	}
 	got, err := s.AppGet(ctx, a.ID)
-	if err != nil || got.Version != "1.0.0" || !got.Active || len(got.Grants) != 1 || !bytes.Equal(got.SHA256, a.SHA256) {
+	if err != nil || got.Version != "1.0.0" || !got.Active || len(got.Grants) != 1 || !bytes.Equal(got.SHA256, a.SHA256) ||
+		got.Image != a.Image {
 		t.Fatalf("get: %+v, %v", got, err)
 	}
-	a.Active, a.Version = false, "1.1.0"
+	// An update without services leaves no image: the field goes back to "".
+	a.Active, a.Version, a.Image = false, "1.1.0", ""
 	if err := s.AppPut(ctx, a); err != nil {
 		t.Fatal(err)
+	}
+	if got, err := s.AppGet(ctx, a.ID); err != nil || got.Image != "" {
+		t.Fatalf("image after a put without one: %q, %v", got.Image, err)
 	}
 	list, err := s.AppList(ctx)
 	if err != nil || len(list) != 2 || list[0].ID != "org.sorglos.calculator" || list[1].Active {
