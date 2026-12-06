@@ -333,3 +333,143 @@ jobs:
           path: apps/web/tests/test-results/
           retention-days: 7
           if-no-files-found: ignore
+
+  # ---------------------------------------------------------------- basis-alter
+  # The pinned base image of the terminal app (docs/thomas-entscheidet.md,
+  # question 26, decided 24.10.2026: "digest AND a check that complains when it
+  # gets old"). Until now nothing in this file looked at it.
+  #
+  # TWO QUESTIONS, TWO ANSWERS, and only one of them is allowed to be red:
+  #
+  #   - Is the digest too OLD? Red. It is answered from git history, needs no
+  #     network and says the same on every machine (tools/pin-base-alter.sh,
+  #     90 days).
+  #   - Has the TAG MOVED? A warning, never red. Measured 6.12.2026: the digest
+  #     pinned on 15.10.2026 was already behind debian:13-slim 52 days later, so
+  #     "moved" is the normal state of this repository, and a check that is red
+  #     whenever Debian publishes goes red on every pull request for no fault of
+  #     theirs. The registry may also simply not answer.
+  #
+  # This job goes red about 90 days after the last re-pin, on every branch,
+  # until tools/pin-base.sh --write is committed. That is the point of it.
+  basis-alter:
+    name: terminal base image, age of the digest
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+          # The age is read from git history; a shallow clone is refused.
+          fetch-depth: 0
+      - name: pruefung selbst pruefen
+        run: bash tools/pin-base-alter-test.sh
+      - name: Alter des Digests
+        run: bash tools/pin-base-alter.sh
+      - name: hat sich das Tag bewegt? (Warnung, nie rot)
+        if: always()
+        run: |
+          rc=0
+          bash tools/pin-base.sh --verify || rc=$?
+          case $rc in
+            0) echo "debian:13-slim is still the pinned digest" ;;
+            2) echo "::warning title=terminal base image::the tag debian:13-slim has moved past the pinned digest - re-pin with tools/pin-base.sh --write before the next release" ;;
+            *) echo "::notice title=terminal base image::could not measure whether the tag moved (pin-base.sh exit $rc) - not a finding" ;;
+          esac
+
+  # ---------------------------------------------------------------- release-gate
+  # tools/release-gate.sh had never run (docs/was-fehlt.md, U3), and
+  # govulncheck ran in no check. This job runs the gate's steps 0, 3, 5 and 6
+  # on every push, steps 5 and 6 against the signed test vector in
+  # shared/testdata/release - the only "release" there is.
+  #
+  # Step 4 (shellcheck over tools/*.sh) is left out ON PURPOSE and for a
+  # measured reason: 6.12.2026, shellcheck 0.10.0 over tools/*.sh and verify.sh
+  # reports 74 findings in 29 scripts (20 warnings, 53 infos, 1 error, SC1087 in
+  # tools/erstlauf.sh) - none in what this branch wrote. Switched on here it
+  # would be red on every push for reasons unrelated to the change, and that is
+  # a different job: clean the scripts first, then take step 4 in.
+  #
+  # Steps 1 (check.sh) and 2 (-race) are left out ON PURPOSE: the jobs above run
+  # exactly those on the same commit, and paying 9 minutes twice buys nothing.
+  # The gate says so itself: a partial run ends in "release-gate: partial ok"
+  # and never in the line of the whole gate. The real gate, before a real
+  # release, runs all seven steps.
+  #
+  # A red govulncheck here is a FINDING and is read as one: it is not to be
+  # silenced by taking the step out. govulncheck is pinned to a version so a
+  # run is comparable with the one before; its database is always the current
+  # one, which is the point.
+  release-gate:
+    name: release-gate.sh (steps 0, 3, 5, 6)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: govulncheck holen
+        run: |
+          go install golang.org/x/vuln/cmd/govulncheck@v1.8.0
+          echo "$(go env GOPATH)/bin" >> "$GITHUB_PATH"
+      - name: werkzeuge nennen
+        run: |
+          jq --version
+          "$(go env GOPATH)/bin/govulncheck" -version
+      # The steps 5 and 6 are only worth something if they go red on a broken
+      # release: this runs them against the vector and against four damaged
+      # copies of it.
+      - name: Schritte 5 und 6 selbst pruefen
+        run: bash tools/release-gate-test.sh
+      - name: release-gate.sh
+        env:
+          CD_GATE_STEPS: "0 3 5 6"
+        run: |
+          set -o pipefail
+          bash tools/release-gate.sh shared/testdata/release | tee "${{ runner.temp }}/gate.txt"
+          # The printed line is the proof, not the exit code.
+          grep -qx 'release-gate: partial ok (steps 0 3 5 6 only) - NOT the release gate' "${{ runner.temp }}/gate.txt"
+
+  # ---------------------------------------------------------------- shellcheck
+  # Only the findings of level ERROR, over every tracked shell script. The 74
+  # lower ones (measured 6.12.2026: 20 warnings, 53 infos, in 29 scripts) are
+  # cleaned script by script by whoever owns the script, and switching them on
+  # here now would make this job red for reasons that have nothing to do with
+  # the change. What this job does is the one thing that can be done today: no
+  # NEW error gets in. The last one, SC1087 in tools/erstlauf.sh, was fixed with
+  # the commit that added this job, so the job starts green.
+  #
+  # tools/release-gate.sh step 4 is the same tool at full strength and stays out
+  # of the "release-gate" job above until the 74 are gone.
+  shellcheck:
+    name: shellcheck (errors only)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: shellcheck nennen
+        run: shellcheck --version | sed -n 2p
+      # A check that was only ever seen green has not been seen: shellcheck must
+      # call a real error an error, here and on this runner's version.
+      - name: shellcheck selbst pruefen
+        run: |
+          printf '#!/bin/bash\na=1\necho $a[1]\n' > "${{ runner.temp }}/fehler.sh"
+          if shellcheck --severity=error "${{ runner.temp }}/fehler.sh" >/dev/null; then
+            echo "shellcheck found nothing in a script with SC1087 - the check below is blind"
+            exit 1
+          fi
+      - name: alle Skripte
+        run: |
+          set -o pipefail
+          git ls-files '*.sh' | grep -v '^vendor/' > "${{ runner.temp }}/skripte.txt"
+          n=$(wc -l < "${{ runner.temp }}/skripte.txt")
+          # A list that comes back nearly empty is a failed list: 51 on 6.12.2026.
+          [ "$n" -ge 40 ] || { echo "only $n scripts listed - the list failed"; exit 1; }
+          xargs shellcheck --severity=error < "${{ runner.temp }}/skripte.txt"
+          echo "shellcheck: $n scripts, no error"

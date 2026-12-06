@@ -155,10 +155,9 @@ async function serveChain(page, c, { visible = c.chain.length } = {}) {
 test("the Apps tab shows an app only out of a catalog its store really signed", async ({ page }) => {
   await store(page);
   await tab(page, "Apps").click();
-  // Four since task 25: the Rechner stands in the store's catalog like the
-  // Terminal, because both are apps a person activates and both are checked
-  // against a checksum that catalog signed.
-  await expect(page.locator(".approw")).toHaveCount(4);
+  // Three: the Terminal stands in the store's catalog because it is an app a
+  // person activates, checked against a checksum that catalog signed.
+  await expect(page.locator(".approw")).toHaveCount(3);
   await expect(page.locator(".approw").first()).toContainText("Notizen");
   await expect(page.locator(".storepanel")).not.toContainText("Der Katalog dieses Stores ist nicht echt.");
 });
@@ -934,4 +933,20 @@ test("a name out of the catalog stays text, and nothing of it runs", async ({ pa
   await tab(page, "Apps").click();
   await expect(page.locator(".approw").first()).toContainText("<img src=x onerror=alert(1)>Böse");
   expect(await page.locator(".store img, .store script, .store svg, .store iframe").count()).toBe(0);
+});
+
+// A25: the button asks the API to fetch every store now. The screen is drawn
+// from what that found, and a window coming back into view only reads again.
+test("\"Jetzt nachsehen\" asks the API to fetch the stores, and then draws again", async ({ page }) => {
+  await store(page);
+  await tab(page, "Apps").click();
+  await expect(page.locator(".approw")).toHaveCount(3);
+  expect(await names(page)).not.toContain("cd.store/refresh");
+  await page.locator(".store .standgo").click();
+  await expect.poll(() => names(page)).toContain("cd.store/refresh");
+  // refresh comes before the sources that are read afterwards
+  const seq = await names(page);
+  const at = seq.lastIndexOf("cd.store/refresh");
+  expect(seq.slice(at)).toContain("cd.store/sources");
+  await expect(page.locator(".approw")).toHaveCount(3);
 });

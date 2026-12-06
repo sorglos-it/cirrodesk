@@ -51,6 +51,7 @@ class Untrusted extends Error {}
 const A = {
   __proto__: null,
   sources: core.lookup(core.APP_STORE, core.SERVICE_API, core.ACT_SOURCES),
+  refresh: core.lookup(core.APP_STORE, core.SERVICE_API, core.ACT_REFRESH),
   catalog: core.lookup(core.APP_STORE, core.SERVICE_API, core.ACT_CATALOG),
   installed: core.lookup(core.APP_STORE, core.SERVICE_API, core.ACT_INSTALLED),
   upload: core.lookup(core.APP_STORE, core.SERVICE_API, core.ACT_UPLOAD),
@@ -167,6 +168,19 @@ class Store {
     return this.render();
   }
 
+  // refreshNow is the button of stale.js: the API fetches every store now (A25,
+  // at most once a minute on its side) and the screen is drawn from what that
+  // found. A failed fetch must not leave the button dead, so the screen is
+  // read again either way.
+  async refreshNow() {
+    try {
+      await this.ask(A.refresh, null);
+    } catch {
+      // the draw below says what is wrong, in its own words
+    }
+    return this.reload();
+  }
+
   // ---- the frame ---------------------------------------------------------
   build() {
     const box = el("div", "store app");
@@ -175,7 +189,7 @@ class Store {
     // with Tab. The word is written here, so the behaviour is written below
     // (key): a role that promises what it does not do is worse than no role.
     bar.setAttribute("role", "tablist");
-    bar.setAttribute("aria-label", "App-Store");
+    bar.setAttribute("aria-label", t("store.tabs"));
     this.panel = el("div", "storepanel");
     this.panel.id = "storepanel-" + this.win.id;
     this.panel.setAttribute("role", "tabpanel");
@@ -196,7 +210,7 @@ class Store {
     // again. The store is built from answers of the API that another admin can
     // change, and no message of the link says so: a screen that can be old must
     // not look fresh (shell/stale.js).
-    this.fresh = freshness(() => this.reload());
+    this.fresh = freshness(() => this.reload(), () => this.refreshNow());
     box.append(bar, this.fresh.el, this.panel);
     clear(this.win.body);
     this.win.body.append(box);
@@ -1090,8 +1104,9 @@ const when = (unix) => new Date(unix * 1000).toLocaleString(language(),
 
 // money writes a price the way the person's browser writes prices. A
 // currency the engine does not know still comes out readable, which is why
-// the fallback is the plain number and the three letters.
-function money(price) {
+// the fallback is the plain number and the three letters. Exported for
+// shell/store-lang.spec.js, which asks it in every language directly.
+export function money(price) {
   const amount = price.amount / 100;
   let s;
   try {
@@ -1100,7 +1115,7 @@ function money(price) {
     s = amount.toFixed(2) + " " + price.currency;
   }
   if (price.model === catalog.PRICE_SUBSCRIPTION) {
-    s += price.period === catalog.PERIOD_YEAR ? " im Jahr" : " im Monat";
+    s += t(price.period === catalog.PERIOD_YEAR ? "store.price.year" : "store.price.month");
   }
-  return s + (price.per === catalog.PER_USER ? " je Benutzer" : "");
+  return s + (price.per === catalog.PER_USER ? t("store.price.peruser") : "");
 }

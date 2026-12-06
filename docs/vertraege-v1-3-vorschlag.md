@@ -146,6 +146,27 @@ Dazu **ein Satz in `shared/README.md`**, nach Regel 3:
 **Empfehlung: JA, und zuerst** — weil ohne diese zwei Zeilen jede weitere Zeile dieser
 Liste doppelt so teuer ist.
 
+### Gebaut (02.12.2026, Zweig `vertrag-p10-p8-p9`) — anders als oben vorgeschlagen
+
+Entschieden ist (a) am 24.10.2026: angenommen und **als unbekannt** behandelt. Gebaut ist
+es so, und an zwei Stellen anders als der Änderungssatz oben:
+
+- **Der Code bleibt, wie er kam; er wird nicht zu `E_INTERNAL`.** `ParseClose` gibt ihn
+  unverändert zurück, `Code.Message` ist dafür leer, die API gibt den CLOSE unverändert
+  weiter (wie schon für jeden Code), und die Shell sagt „Beendet aus einem Grund, den diese
+  Version nicht kennt.“ (fünf Sprachen). Grund (Stabilität): Ein Umschreiben zu `E_INTERNAL`
+  zählte in einer älteren API jeden Leerlauf (P8) als internen Fehler — genau die Verwechslung,
+  die P8 beheben soll —, nähme einer neueren Shell hinter einer älteren API einen Code, den
+  sie kennt, und protokollierte ihn nicht als unbekannt.
+- **Statt der Liste prüft `Close.Validate` die Form**: `E_`, dann Gruppen aus `A-Z` und
+  `0-9`, getrennt durch je ein `_`, höchstens `wire.MaxCode` (32) Byte; die Shell genauso
+  (`contracts/wire.js`, `CODE_FORM`, `MAX_CODE`). Abgelehnt wird nur ein Code, der die Form
+  bricht (Fälle in `wire.json`, `closes`).
+
+Der Satz für `shared/README.md` steht dort unter „Öffnen, Schließen, Freigabe“, **Codes**,
+und gilt nur für `wire.Code`: Für die anderen Aufzählungen (`tunnel.AppState`, `store`-Arten)
+ist nichts entschieden.
+
 ---
 
 ## P1 — Die Adressprüfung ist nicht ausgeführt

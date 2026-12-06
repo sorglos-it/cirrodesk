@@ -1,5 +1,5 @@
 import { test, expect } from "@playwright/test";
-import { readdirSync, statSync } from "node:fs";
+import { readdirSync, readFileSync, statSync } from "node:fs";
 import { fileURLToPath } from "node:url";
 
 // The headers of the web interface, and whether the browser really does what
@@ -224,7 +224,7 @@ test("every answer of the one entry point carries the headers", async ({ request
 // Both measured, in the case further down.
 const ASSET_CSP = { "default-src": "'none'", "script-src": "'self'" };
 
-// And the four the virtual host leaves out ON PURPOSE, each with a reason
+// And the three the virtual host leaves out ON PURPOSE, each with a reason
 // written beside the block there. They are listed here because a list of
 // reasons is not a fence: without this, somebody writing Referrer-Policy back
 // in "to be safe" - the exact reflex that section argues against - would find
@@ -234,8 +234,14 @@ const ASSET_NOT = [
   "referrer-policy",
   "cross-origin-opener-policy",
   "permissions-policy",
-  "cache-control",
 ];
+
+// What the virtual host says about caching a file (A28a). "no-cache" and not
+// a max-age: the files have no version in their name, so a long lifetime would
+// run a new page against an old module after an update. It is also NOT
+// Page::headers' "no-store", which is how a missing asset is told apart from
+// PHP's answer now that the header is no longer absent.
+const ASSET_CACHE = "no-cache";
 
 test("every file the web server hands out itself carries walls too", async ({ request }) => {
   // THE POINT OF THIS CASE. public/index.php says it: Apache "serves
@@ -276,7 +282,8 @@ test("every file the web server hands out itself carries walls too", async ({ re
     expect(h["cross-origin-resource-policy"], `${path} corp`).toBe("same-origin");
     expect(h["strict-transport-security"], `${path} hsts`).toBe(HSTS);
     expect(h["x-powered-by"], `${path} powered-by`).toBeUndefined();
-    // And none of the four the block leaves out. This is the other half of
+    expect(h["cache-control"], `${path} cache`).toBe(ASSET_CACHE);
+    // And none of the three the block leaves out. This is the other half of
     // "the policy as a set": the directives are held as a set above, the
     // HEADERS are held as one here.
     for (const name of ASSET_NOT) {
@@ -321,6 +328,8 @@ test("a file that is not there below /assets/ is the web server's own answer, wi
   expect(h["cross-origin-resource-policy"]).toBe("same-origin");
   expect(h["strict-transport-security"]).toBe(HSTS);
   expect(h["x-powered-by"]).toBeUndefined();
+  // no-cache is the block's, no-store would be Page::headers'.
+  expect(h["cache-control"], "cache: the block's, not PHP's").toBe(ASSET_CACHE);
   // The half that says PHP did NOT write this answer. Page::headers sends
   // Cross-Origin-Opener-Policy, Referrer-Policy and Permissions-Policy on
   // every page it writes; the assets block sends none of them, on purpose and
@@ -742,4 +751,19 @@ test("the web root holds nothing a browser would run as a document of this origi
   // comes next therefore lands under assets/ and gets the walls.
   const loose = files.filter((f) => !f.includes("/"));
   expect(loose, "directly in the web root there is only the entry point").toEqual(["index.php"]);
+});
+
+test("the access log names the balancer worker and still writes down no user input", () => {
+  // A8c. Read out of the template that ships, like the walls above: there is no
+  // Apache here, so this is the one measurement of the format that can be made.
+  const line = readFileSync(
+    fileURLToPath(new URL("../../templates/apache-vhost.conf", import.meta.url)), "utf8",
+  ).split(/\r?\n/).filter((l) => /^LogFormat\s/.test(l));
+  expect(line.length, "exactly one LogFormat").toBe(1);
+  expect(line[0]).toMatch(/ cd$/);
+  expect(line[0], "the worker that answered").toContain("%{BALANCER_WORKER_NAME}e");
+  // The request line, the query string, the referer and the cookie are where a
+  // one-time code ends up; none of them may come back through this edit.
+  expect(line[0]).not.toMatch(/%r|%q|%\{Referer\}i|%\{Cookie\}i/i);
+  expect(line[0], "path without query").toContain("%m %U %H");
 });

@@ -9,6 +9,7 @@ import (
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/audit"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/dbwait"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/httpapi"
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/once"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/reason"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/secrets"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
@@ -53,19 +54,24 @@ func (srv *Server) NewPairCode(ctx context.Context) (tunnel.PairCode, int64, err
 // pairing secret>. The query names which one-time value to spend; the MAC
 // proves that the sender holds the secret itself, which never travels back.
 //
-// The order is the point of this handler: the one-time value is spent BEFORE
-// the MAC is checked, so a wrong MAC costs the attempt. Whoever holds the hash
-// of a secret but not the secret can therefore burn a pairing, which is the
-// safe half of that trade -- an admin makes a new code -- while the other order
-// would let anyone who ever saw a code guess at the MAC for a day.
+// The order is peek, check, spend, as in join.Accept (A13, Frage 23): the
+// one-time value is read with OncePeek, the MAC is checked against it, and
+// only a request that holds the secret spends it with OnceUse. Before, the
+// value was spent FIRST, so whoever knew the hash in the query could burn
+// every waiting pairing code with a wrong MAC. That order was chosen because
+// the other one let anyone who saw a code guess at the MAC for as long as
+// the code is good; the count closes that instead: once.Limit wrong MACs
+// lock the code (once.Miss).
+// OnceUse still decides alone which of two requests with the right secret
+// wins.
 //
-// Every attempt that gets as far as spending the one-time value is written to
+// Every attempt that gets as far as reading the one-time value is written to
 // the log, and that is new: measured on 24.10.2026 at the installation of six
 // VMs, twenty refused pairings left the log at exactly 338 lines, before and
 // after (docs/messungen-m1-m3.md, M3). The "no failed attempts" in that
 // measurement was therefore nothing seen, not nothing happening. See
-// audit.Log.Pairing for why the line hangs on the code being spent and not on
-// the request arriving.
+// audit.Log.Pairing for why the line hangs on a real code and not on the
+// request arriving.
 func (srv *Server) Pair(w http.ResponseWriter, r *http.Request) {
 	body, ok := httpapi.Body(w, r)
 	if !ok {
@@ -99,7 +105,7 @@ func (srv *Server) Pair(w http.ResponseWriter, r *http.Request) {
 		httpapi.Fail(w, wire.CodeInternal)
 		return
 	}
-	data, err := srv.S.DB.OnceUse(ctx, dbapi.OncePair, hash, srv.S.Now())
+	data, err := srv.S.DB.OncePeek(ctx, dbapi.OncePair, hash, srv.S.Now())
 	if err != nil {
 		// Unknown, expired and already used are one answer: telling them apart
 		// would say whether a hash was ever a secret of this installation.
@@ -108,23 +114,11 @@ func (srv *Server) Pair(w http.ResponseWriter, r *http.Request) {
 		// answering E_VERIFY for it told a controller that is pairing
 		// correctly that its code was wrong -- measured, 403 while a second
 		// program held the file, and an admin would have made a new code for
-		// nothing.
-		//
-		// It opens no oracle, and that rests on TWO assurances in two
-		// packages, because neither alone is enough. Here:
-		// TestPairSaysNothingAboutWhetherACodeExists holds that this handler
-		// makes the same store calls in the same order and writes the same
-		// status, headers and body for a hash that exists and one that never
-		// did -- with slices.Equal and maps.EqualFunc, not with a sentence.
-		// But its store is a stub that blocks every call, so it cannot say
-		// anything about the store itself.
-		// The other half is the store's: sqlstore.OnceUse does its whole
-		// lookup inside ONE write transaction, so the lock is met before any
-		// row is read. That is held where it belongs, by
-		// TestOnceUseMeetsTheLockBeforeItReadsARow in
-		// apps/server-db/classes/sqlstore -- against a real file under a real
-		// foreign lock, and a mutant that reads the row before the write dies
-		// on it with "not found" for the unknown value.
+		// nothing. Busy here opens no oracle: the deadline runs out before
+		// there is an answer about any row, alike for a hash that exists and
+		// one that never did. TestPairSaysNothingAboutWhetherACodeExists holds
+		// that with the store calls, the headers and the body, as
+		// TestAcceptSaysNothingAboutWhetherACodeExists does in package join.
 		if dbwait.Busy(err) {
 			httpapi.FailCoded(w, wire.CodeUnreachable, err)
 			return
@@ -134,17 +128,34 @@ func (srv *Server) Pair(w http.ResponseWriter, r *http.Request) {
 	}
 	secret, err := enc.B64.DecodeString(data)
 	if err != nil {
-		// The code was spent and the row behind it does not read: that is
-		// damage of ours, not a wrong proof, and the two must not share one
-		// line. The answer outside stays the same either way.
+		// Our own row does not read: that is damage of ours, not a wrong
+		// proof, and the two must not share one line. The answer outside
+		// stays the same either way.
 		srv.note(ctx, wire.CodeVerify, reason.Defect)
 		httpapi.Fail(w, wire.CodeVerify)
 		return
 	}
 	if req.Verify(secret, pub) != nil {
-		// THE line Frage 23 is about: a real code was burnt by somebody who
-		// did not hold its secret.
+		// THE line Frage 23 is about: somebody who knew the hash of a real
+		// code and not its secret. The code stays valid for the controller
+		// that holds it, until once.Limit such misses lock it.
 		srv.note(ctx, wire.CodeVerify, reason.PairProof)
+		_, _ = once.Miss(ctx, srv.S.DB, dbapi.OncePair, dbapi.OncePairMiss, hash, srv.S.Now())
+		httpapi.Fail(w, wire.CodeVerify)
+		return
+	}
+	if _, err := srv.S.DB.OnceUse(ctx, dbapi.OncePair, hash, srv.S.Now()); err != nil {
+		// THE busy arm for a controller that pairs correctly: OncePeek is a
+		// read, and a read passes a second program's write lock (WAL), so the
+		// first write is where a busy database really stops it. Only a request
+		// that holds the secret gets here -- the MAC is checked above -- so the
+		// answer tells nobody anything about a code he does not already hold.
+		if dbwait.Busy(err) {
+			httpapi.FailCoded(w, wire.CodeUnreachable, err)
+			return
+		}
+		// Another request with the same secret, or the lock of once.Miss,
+		// spent it between the peek and here, or it ran out in that moment.
 		httpapi.Fail(w, wire.CodeVerify)
 		return
 	}

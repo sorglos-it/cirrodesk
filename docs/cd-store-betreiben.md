@@ -110,18 +110,17 @@ Erwartet: `200 application/json`.
 ## 6. ulh: der Platzhalter (nur Thomas schiebt dort)
 
 In ulh steht `CD_STORE_KEY_DEFAULT="REPLACE-THIS-LINE-WITH-THE-CD-STORE-KEY"` in
-`apps/cli-ulh/assets/scripts/cd-api.sh:97` und `apps/cli-ulh/assets/scripts/cd-all.sh:177`. Wenn Adresse und Schlüssel feststehen,
-in **beiden** Dateien:
+`apps/cli-ulh/assets/scripts/cd-api.sh:97` und `apps/cli-ulh/assets/scripts/cd-all.sh:178` (Stand: ulh-Zweig
+`cd-umbenennung`, `7c1e554`; die Zeile davor, `:96` und `:177`, ist die Adresse). Wenn der Schlüssel feststeht,
+in **beiden** Dateien den Wert des Schlüssels eintragen; die Adresse steht dort schon als
+`CD_STORE_URL_DEFAULT="https://store.cirrodesk.org"` und ändert sich nur, wenn die Store-Adresse eine andere wird:
 
 ```sh
 CD_STORE_KEY_DEFAULT="<Wert der Zeile 'Öffentlicher Schlüssel:' von cd-store key>"
 CD_STORE_URL_DEFAULT="<Store-Adresse, ohne / am Ende>"
 ```
 
-Steht für die Adresse noch keine `…_DEFAULT`-Zeile neben der des Schlüssels, kommt sie direkt
-darunter dazu, und das Skript nimmt sie wie den Schlüssel als Vorgabe für `store_url`. Den
-Wortlaut der Zeilen um Zeile 97 und 177 konnte der Store-Partner nicht lesen (das ulh-Repo war von
-hier aus nicht erreichbar); die Namen oben sind die aus `docs/was-fehlt.md`, S1.
+Solange der Platzhalter steht, bricht die Installation ohne eigenen Store ab (`cd-api.sh:413-416`).
 
 Ein Push nach ulh-`main` erreicht per Auto-Update sofort alle ulh-Nutzer (A20).
 

@@ -438,10 +438,21 @@ gegenseitig aus (MAC über das Angebot der API und über Fassung 1).
 
 - Das Passwort verlässt den Browser nie. Der Browser berechnet daraus einen Schlüssel, mit
   einem absichtlich langsamen Verfahren, damit Raten teuer wird. Mit diesem Schlüssel meldet er
-  sich an, und die API kennt nur dessen öffentlichen Teil.
+  sich an; gespeichert wird nur dessen öffentlicher Teil. Der steht mit Salz und Parametern in
+  der Vertrauensliste, und die bekommt **jede Sitzung**, mit allen alten Fassungen und deren
+  Unterschriften. Jeder dieser Werte ist ein Prüfwert: Wer angemeldet ist, kann damit das
+  Passwort jedes Passwortkontos offline raten, ohne Sperre (gemessen am 06.12.2026: etwa 230 ms je
+  Versuch und Kern). Deshalb verlangt das Webinterface beim Setzen eines Passworts mindestens
+  12 Zeichen, und Admin-Konten gehören auf Passkey oder TOTP (U19,
+  `2026-12-06-u19-pruefwerte.md`).
 - Der Passwortschlüssel übernimmt die Rolle des Passkeys: Er unterschreibt das
   Sitzungszertifikat, die Root-Aufgaben und die Vertrauensliste. Eine übernommene API kann also
-  auch mit Passwort keine Root-Aufgaben fälschen und kein Passwort mitschneiden.
+  keine Root-Aufgaben fälschen und kein Passwort mitschneiden. Das gilt voll für Admins mit
+  Passkey, für Admins mit Passwort nur, solange das Passwort nicht zu raten ist: Wer es errät,
+  hat den Schlüssel und unterschreibt mit einer übernommenen API Root-Aufgaben und neue Fassungen
+  der Vertrauensliste. TOTP hilft dagegen nicht, denn es prüft nur die API; die Controller sehen
+  es nie. Die Admin-Doku empfiehlt deshalb für Admins einen Passkey (berichtigt am 06.12.2026,
+  U19).
 - TOTP prüft die API. Es schützt die Anmeldung, falls jemand das Passwort stiehlt. Das
   Geheimnis dafür liegt verschlüsselt in der Datenbank.
 - Nach Fehlversuchen werden weitere Versuche verzögert und das Konto kurz gesperrt.

@@ -33,7 +33,7 @@ const (
 	// Release files name software components, the same names as update
 	// targets and tunnel.Components.
 	ReleaseWeb        = trust.AutoWeb        // "cd-web", arch "all"
-	ReleaseAPI        = trust.AutoAPI        // "cd-api"; includes cd-store and the database migrations
+	ReleaseAPI        = trust.AutoAPI        // "cd-api"; includes cd-store, cd-db and the database migrations
 	ReleaseController = trust.AutoController // "cd-controller"
 
 	ModeAuto   = "auto"   // install in the maintenance window (default); needs a standing approval
@@ -185,16 +185,16 @@ var (
 const maxURL = 512
 
 // validURL reports whether u is somewhere a catalog or a release may point
-// at: an https address (validHTTPSURL) or a path relative to the catalog
+// at: an https address (ValidDownloadURL) or a path relative to the catalog
 // (ValidPath).
 func validURL(u string) bool {
 	if strings.HasPrefix(u, "https://") {
-		return validHTTPSURL(u)
+		return ValidDownloadURL(u)
 	}
 	return ValidPath(u)
 }
 
-// validHTTPSURL reports whether u is an address CirroDesk fetches a package or a
+// ValidDownloadURL reports whether u is an address CirroDesk fetches a package or a
 // release file from, or shows as a shop link: "https://", a host by
 // trust.ValidHost with an optional ":" and port (trust.ValidHostPort), then
 // nothing, or "/" and a path and query of printable ASCII (0x21 to 0x7e)
@@ -205,7 +205,10 @@ func validURL(u string) bool {
 // stores sign download links, but it allows no fragment: CirroDesk fetches these
 // addresses, and a fragment says nothing to a server. User info cannot pass:
 // it is part of the authority, and neither host rule allows "@".
-func validHTTPSURL(u string) bool {
+//
+// It is exported so that whoever downloads checks the whole address again,
+// path and query included, and not only the parts a caller thought of.
+func ValidDownloadURL(u string) bool {
 	if len(u) > maxURL {
 		return false
 	}

@@ -51,7 +51,6 @@ test("the app the shell knows gets its own icon, the unknown one the placeholder
   const got = await shell.evaluate(async () => {
     const m = await import("/assets/js/shell/icon.js");
     return [
-      m.iconName({ id: "org.sorglos.calculator", name: "Rechner", state: "ok" }),
       m.iconName({ id: "org.sorglos.terminal", name: "Terminal", state: "ok" }),
       m.iconName({ id: "org.fremd.unbekannt", name: "Fremd", state: "ok" }),
       // An id out of the API must not reach through to Object's prototype.
@@ -60,13 +59,13 @@ test("the app the shell knows gets its own icon, the unknown one the placeholder
       m.iconName({ id: "org.sorglos.terminal", name: "Terminal", state: "unlicensed" }),
     ];
   });
-  expect(got).toEqual(["rechner", "terminal", "platzhalter", "platzhalter",
+  expect(got).toEqual(["terminal", "platzhalter", "platzhalter",
     "nicht-erreichbar", "keine-lizenz"]);
 });
 
 test("a window and its taskbar entry carry the app's icon", async ({ shell }) => {
   await shell.getByRole("button", { name: "Start" }).click();
-  await shell.getByRole("menuitem", { name: "Rechner", exact: true }).click();
+  await shell.getByRole("menuitem", { name: "Terminal", exact: true }).click();
   const sizes = await shell.evaluate(() =>
     [".win .titlebar .g svg.ico", ".task .tico svg.ico"].map((s) => {
       const e = document.querySelector(s);
@@ -81,7 +80,7 @@ test("the badge is not read out with the name", async ({ shell }) => {
   expect(await shell.evaluate(() => [...document.querySelectorAll(".dapp .g, .smitem .g, .win .g")]
     .every((g) => g.getAttribute("aria-hidden") === "true"))).toBe(true);
   await shell.getByRole("button", { name: "Start" }).click();
-  await expect(shell.getByRole("menuitem", { name: "Rechner", exact: true })).toHaveCount(1);
+  await expect(shell.getByRole("menuitem", { name: "Terminal", exact: true })).toHaveCount(1);
 });
 
 test("docs/icons and the shell's table say the same thing", async ({ shell }) => {

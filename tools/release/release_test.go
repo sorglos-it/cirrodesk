@@ -3,6 +3,7 @@ package release
 import (
 	"archive/tar"
 	"bytes"
+	"io"
 	"os"
 	"strings"
 	"testing"
@@ -49,10 +50,12 @@ func TestTheContractNamesFiveParts(t *testing.T) {
 }
 
 // 3. There is NO cd-db part, and that is not an oversight: the comment of
-// the contract says the API release "includes cd-store and the database
-// migrations" (shared/store/catalog.go, ReleaseAPI). The case holds it,
-// because a release path that quietly grows a fourth component would ship
-// the migrations twice.
+// the contract says the API release "includes cd-store, cd-db and the
+// database migrations" (shared/store/catalog.go, ReleaseAPI). The case holds
+// it, because a release path that quietly grows a fourth component would ship
+// the migrations twice - and since S9 (06.12.2026) because every installed
+// reader refuses a release that names a part it does not know, so cd-db rides
+// in the cd-api archive instead.
 func TestThereIsNoDatabasePart(t *testing.T) {
 	for _, p := range Parts() {
 		if strings.Contains(p.Name, "db") {
@@ -69,33 +72,42 @@ func TestThereIsNoDatabasePart(t *testing.T) {
 // own counter-probe caught it. webtar_test.go builds the blocks by hand,
 // proves the base case passes first, and then names one cause at a time.
 
-// 5. What the controller installs for cd-api is the release FILE ITSELF:
-// installPart copies its bytes into BinDir, chmods 0755 and renames it onto
-// the name of the program (install.go, copyInto and partFile - nothing on
-// that path unpacks anything). The release names that file
-// "cd-api-amd64.tar".
+// 5. A release file of cd-api is a TAR, and what the controller starts is
+// the program INSIDE it. Until 06.12.2026 installPart copied the release file
+// onto the name of the program, and a real tar handed to the service dies
+// with exit 126, "Exec format error" (measured on Linux, docs/release-weg.md,
+// D3). D3 is decided for the tar: installPart unpacks through
+// store.WalkRelease (apps/server-controller/classes/update/install.go,
+// unpackPart; TestInstallUnpacksTheProgramsOfTheReleaseArchive there).
 //
-// So if the file is a real tar, the service is handed a tar to execute.
-// That half is measured on Linux and written down in docs/release-weg.md
-// (exit 126, "Exec format error"). What runs HERE, on every platform, is
-// the half that needs no exec: a tar does not begin with an ELF header, and
-// a Linux program does.
-//
-// The case does not claim the installer is wrong. It claims the two
-// readings differ, and it is the reminder until one of them is written
-// down.
-func TestATarIsNotAProgram(t *testing.T) {
-	const elf = "\x7fELF"
-	prog := []byte(elf + "\x02\x01\x01the rest of a linux program")
-	ar := tarOf(t, map[string]string{"cd-api": string(prog)})
+// What runs HERE, on every platform, is the half that needs no exec: the tar
+// does not begin with an ELF header, and the program that one reader of the
+// contract gives out of it does - byte for byte the program that went in.
+// And the other reading, the bare program as release file, is refused.
+func TestWhatTheControllerStartsIsTheProgramInsideTheTar(t *testing.T) {
+	const elf = "ELF"
+	prog := elf + "the rest of a linux program"
+	ar := tarOf(t, map[string]string{"cd-api": prog, "cd-store": elf + "store", "cd-db": elf + "db"})
 	if bytes.HasPrefix(ar, []byte(elf)) {
 		t.Fatalf("a tar begins with an ELF header - then this case says nothing")
 	}
-	if !bytes.HasPrefix(prog, []byte(elf)) {
-		t.Fatalf("the probe program is no ELF file - the case would be green for the wrong reason")
+	var got []byte
+	err := store.WalkRelease(bytes.NewReader(ar), store.ReleaseAPI, func(name string, _ int64, body io.Reader) error {
+		b, err := io.ReadAll(body)
+		if name == "cd-api" {
+			got = b
+		}
+		return err
+	})
+	if err != nil {
+		t.Fatalf("the reader of the contract refuses the archive build-release.sh writes: %v", err)
 	}
-	if !bytes.Contains(ar, []byte(elf)) {
-		t.Fatalf("the program is not inside the archive at all: tarOf is broken")
+	if !bytes.HasPrefix(got, []byte(elf)) || string(got) != prog {
+		t.Fatalf("what comes out for cd-api is not the program that went in: %q", got)
+	}
+	if err := store.WalkRelease(bytes.NewReader([]byte(prog)), store.ReleaseAPI,
+		func(string, int64, io.Reader) error { return nil }); err == nil {
+		t.Fatalf("the bare program passes as a release file - the reading D3 rejected")
 	}
 }
 
