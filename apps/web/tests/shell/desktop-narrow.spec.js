@@ -135,7 +135,10 @@ test("the terminal's controls all fit in the window it opens in", async ({ shell
   // fit into: the frame fills the window's body edge to edge, so "inside the
   // frame" and "inside the window" are the same room - which the line below
   // measures, by asking the app's own document for both.
-  const keys = shell.frameLocator(".appframe").locator("input, button");
+  // Since question 27 the terminal's keys go into a field nobody sees, and its
+  // row of touch keys shows only for a finger; what is there to hit on this
+  // screen is the screen itself, which gives the keyboard back when clicked.
+  const keys = shell.frameLocator(".appframe").locator(".out, button:visible");
   await expect(keys.first()).toBeVisible();
   // Every control inside the window, and none of them smaller than a fingertip
   // can hit. 24 px is the smallest a touch target may be by WCAG 2.2.
