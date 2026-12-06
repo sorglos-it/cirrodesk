@@ -129,7 +129,7 @@ func TestHardeningIsTheWholeArgumentList(t *testing.T) {
 		"--read-only",
 		"--cap-drop", "ALL",
 		"--security-opt", "no-new-privileges",
-		"--volume", "/var/lib/cd/apps/org.sorglos.terminal:/data:rw,nosuid,nodev,noexec",
+		"--volume", "/var/lib/cd/apps/org.sorglos.terminal/data:/data:rw,nosuid,nodev,noexec",
 		"--volume", "/usr/lib/cd/cd-controller:/cd/cd-hold:ro,nosuid,nodev",
 		"--user", "0:0",
 		"cd/terminal:1.0.0", "/cd/cd-hold", "hold",
@@ -245,7 +245,7 @@ func TestHardeningLeavesOnlyTheDataDirectoryWritable(t *testing.T) {
 				writable = append(writable, v)
 			}
 		}
-		want := []string{g.container.DataDir + ":/data:rw,nosuid,nodev,noexec"}
+		want := []string{g.container.DataDir + "/data:/data:rw,nosuid,nodev,noexec"}
 		if !slices.Equal(writable, want) {
 			t.Fatalf("%s: writable volumes = %q, want %q (args %q)",
 				g.what, writable, want, args)
@@ -466,9 +466,15 @@ func TestHardeningEnsureDataAsksForTheTightMode(t *testing.T) {
 		}
 	}
 	if err == nil {
-		last := "chmod " + filepath.ToSlash(dir) + " -rwx------"
-		if m.calls[len(m.calls)-1] != last {
-			t.Fatalf("EnsureData ended with %q, want %q", m.calls[len(m.calls)-1], last)
+		// The tightening of the app's directory, and then the folder the
+		// container sees, made 0700 as well (its chown and chmod go through a
+		// descriptor and are measured by TestEnsureDataMakesTheDataFolderTheAppsOwn).
+		last := []string{
+			"chmod " + filepath.ToSlash(dir) + " -rwx------",
+			"mkdir " + filepath.ToSlash(dir) + "/" + DataSub + " -rwx------",
+		}
+		if got := m.calls[max(0, len(m.calls)-2):]; !slices.Equal(got, last) {
+			t.Fatalf("EnsureData ended with %q, want %q", got, last)
 		}
 	}
 }
@@ -575,6 +581,37 @@ func TestHardeningMountsDataNoexecAndHoldExecutable(t *testing.T) {
 		// Without this a list that lost /data altogether would pass here.
 		if data != 1 {
 			t.Fatalf("%s: %d mounts of /data in %q, want one", g.what, data, args)
+		}
+	}
+}
+
+// 16. Nothing the container can write is a place rootless podman reads for this
+// app. Podman runs as the app's user with HOME = Container.DataDir (Create
+// holds the home of the user database against it), and with HOME it reads
+// $HOME/.config/containers (containers.conf with hooks, runtimes, conmon and
+// helper paths, storage.conf, registries.conf, policy.json, mounts.conf) and
+// keeps the store and its state database in $HOME/.local/share/containers.
+// A mount that reaches any of them lets the app write the configuration of the
+// next podman call of the controller for it - code on this server as its user,
+// outside seccomp and outside --network none - or the record of its own
+// container. So no mount source may be the home or lie above one of them.
+func TestHardeningMountsNoPlacePodmanReads(t *testing.T) {
+	for _, g := range grants() {
+		args := argsOf(t, g.container)
+		home := g.container.DataDir
+		read := []string{
+			home,
+			home + "/.config/containers",
+			home + "/.local/share/containers",
+		}
+		for _, v := range volumesOf(args) {
+			src := strings.Split(v, ":")[0]
+			for _, p := range read {
+				if rel, err := filepath.Rel(src, p); err == nil && filepath.IsLocal(rel) {
+					t.Fatalf("%s: mount %q reaches %s, which podman reads as the app's user",
+						g.what, v, p)
+				}
+			}
 		}
 	}
 }
