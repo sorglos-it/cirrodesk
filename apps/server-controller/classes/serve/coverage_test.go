@@ -16,10 +16,7 @@ import (
 // that the API and the shell call - which is how these four went unnoticed
 // (coverage check of 06.12.2026, cd-saetze-kernaktionen.md).
 var notServedYet = map[string]string{
-	core.ActDeactivate: "cd-zaehler, ctl-entfernen",
-	core.ActUninstall:  "cd-zaehler, ctl-entfernen",
-	core.ActDeleteData: "cd-zaehler, ctl-entfernen",
-	core.ActLicense:    "cd-migrate, ctl-lizenz",
+	core.ActLicense: "cd-migrate, ctl-lizenz",
 }
 
 // TestEveryControllerActionOfTheContractIsServed holds every action of
@@ -28,7 +25,8 @@ var notServedYet = map[string]string{
 // notServedYet. An exception that is served by now, or that names no
 // controller action, fails too, so the list cannot outlive its reason.
 func TestEveryControllerActionOfTheContractIsServed(t *testing.T) {
-	s := New(Deps{Installer: &fakeInstaller{}, Updater: &fakeUpdater{}, Backup: &fakeBackup{}})
+	s := New(Deps{Installer: &fakeInstaller{}, Updater: &fakeUpdater{}, Backup: &fakeBackup{},
+		Remover: &fakeRemover{}})
 	controller := map[string]bool{}
 	for _, a := range core.All() {
 		if a.Service != core.ServiceController {
