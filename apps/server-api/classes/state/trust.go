@@ -264,10 +264,16 @@ func (s *State) advanceAnchor(v trust.Version) {
 	if err != nil {
 		return
 	}
+	// Stricter than config.AdvanceAnchor on purpose: at the same number it
+	// would write another hash, which is right for a join code (the admin's
+	// word) and wrong here, where it could only be the hash of a fork.
 	if v.List.Seq <= cur.Seq {
 		return
 	}
-	if err := config.SaveAnchor(path, trust.Anchor{Seq: v.List.Seq, Hash: v.Hash}); err != nil {
+	// AdvanceAnchor, not SaveAnchor: it reads the file once more right before
+	// writing, so an API that moved it further up since the read above is not
+	// pulled back down by this one.
+	if _, err := config.AdvanceAnchor(path, trust.Anchor{Seq: v.List.Seq, Hash: v.Hash}); err != nil {
 		slog.Error("the trust anchor outside the database could not be moved up; this API still pins the older version",
 			slog.Uint64("pinned", cur.Seq), slog.Uint64("stored", v.List.Seq))
 	}

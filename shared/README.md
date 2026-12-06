@@ -287,7 +287,7 @@ Vorher prüft das Budget in einem Durchgang, der nichts aufbaut:
 | Katalog | `store.VerifyCatalog` | `sign.MaxPayload` | `apps` 10000, `apps/*/versions` 100, `apps/*/versions/*/needs` 2; insgesamt `apps/*/versions` 30000 (`store.MaxCatalogVersions`) |
 | Lizenz | `store.VerifyLicense` | `store.MaxLicense` (8 KiB) | keine |
 | Release | `store.VerifyRelease` | `sign.MaxPayload` | `files` 16 |
-| Archiv eines Programmteils (`cd-api-<arch>.tar`, `cd-controller-<arch>.tar`) | `store.WalkRelease` | `store.MaxProgram` (256 MiB) je Programm | genau die Namen aus `store.ReleaseFiles`: `cd-api`, `cd-store`, `cd-db` bzw. `cd-controller`, je einmal, gewöhnliche Dateien ohne `./`, Ordner, Links und Sparse-Dateien |
+| Archiv eines Programmteils (`cd-api-<arch>.tar`, `cd-controller-<arch>.tar`) | `store.WalkRelease` | 1 Byte bis `store.MaxProgram` (256 MiB) je Programm | genau die Namen aus `store.ReleaseFiles`: `cd-api`, `cd-store`, `cd-db` bzw. `cd-controller`, je einmal, gewöhnliche Dateien ohne `./`, Ordner, Links und Sparse-Dateien |
 | Manifest | `store.ParseManifest` | `store.MaxManifest` (64 KiB) | `actions` 64, `services` 16, `services/*/command` 32, `needs` 2 |
 | `web.json` | `config.LoadWeb` | `config.MaxConfig` (1 MiB) | `apis` 16 (Objekte mit `url` und `tls`), `rp/origins` 8 |
 | `api.json` | `config.LoadAPI` | `config.MaxConfig` | `db/nodes` 16 |
@@ -528,7 +528,7 @@ aus der Vertrauensliste. Die Shell findet den Controller in `core.DesktopApp` (F
     (`core.WriteTransfer`, `core.ReadTransfer`), danach genau `size` Byte; Ergebnis wie bei `call`.
 - **Wer öffnet:** Die Shell öffnet alle Aktionen des Dienstes `api` (mit Aufgabe nur, wo
   `task.Check` sie verlangt) und die Root-Aufgaben des Dienstes `controller` (`activate`,
-  `deactivate`, `uninstall`, `delete-data`, `install`), diese immer mit Aufgabe
+  `deactivate`, `uninstall`, `delete-data`, `install`, `migrate`), diese immer mit Aufgabe
   (`core.ShellOpens`); `stage`, `license` und `cd.users/controller/trust` öffnet nur die API,
   ohne Benutzer, und lehnt ein OPEN der Shell dafür mit `E_FORBIDDEN` ab.
 - **`transfer` mit Aufgabe** (`activate`): Die Shell schickt nach der ersten GRANT sofort EOF und
@@ -568,7 +568,7 @@ aus der Vertrauensliste. Die Shell findet den Controller in `core.DesktopApp` (F
   antwortet mit `core.TrustResult` (seine neueste geprüfte Fassung) oder schließt mit `E_VERIFY`.
 - **Ohne Benutzer** (`tunnel.Open` ohne `client` und `proof`, mit einem OPEN der API) öffnet die
   API nur, was `core.WithoutUser` nennt: `cd.users/controller/trust`,
-  `cd.store/controller/stage`, `cd.store/controller/install` und
+  `cd.store/controller/stage`, `cd.store/controller/install`, `cd.store/controller/migrate` und
   `cd.store/controller/license`. `install` ohne Benutzer führt
   der Controller nur aus, wenn `core.Unattended` zustimmt: Es gibt eine Dauerfreigabe für das Ziel
   und den Schlüssel, der die Datei signiert hat, und die Version ist neuer als die installierte; ist
@@ -620,6 +620,17 @@ aus der Vertrauensliste. Die Shell findet den Controller in `core.DesktopApp` (F
     haben darf. Das bleibt mit Absicht so: Die Shell hält jede geöffnete Oberfläche ganz im
     Speicher und hasht sie in einem Zug; acht Apps mit je 16 MiB kosten den Browser 209 MiB, mit
     je 64 MiB 1089 MiB (Messung M2, `docs/messungen-m1-m3.md`).
+- **Migrationen** (`cd.store/controller/migrate`, P7 (a)): Parameter wie `install` mit `target`
+  `cd-api`, `version` und `sha256` der bereitgelegten Datei. Nur ein Controller mit Rolle `db`
+  (`config.Controller.Migrate`) führt sie aus, mit denselben Wänden wie `install` (ohne Benutzer
+  nur mit Dauerfreigabe für `cd-api` und den Schlüssel, der die Datei signiert hat), aber ohne
+  Versionsvergleich: `cd-api` muss auf einem Datenbankserver nicht installiert sein. Er packt
+  `cd-api` aus dem bereitgelegten Release-Archiv aus (dasselbe Auspacken wie `install`, mit der
+  SHA-256 des ganzen Archivs gegen die signierte Zeile in derselben Lesung), startet es ohne
+  Shell als `cd-api migrate -node <Knoten>`, löscht danach alles Ausgepackte und gibt den Zugang
+  `migrate` nur über die Standardeingabe (`config.MarshalMigrate`, gelesen mit
+  `config.ParseMigrate`). Die API mit `dbapi.LockUpdate`
+  schickt `migrate` vor jeder Installation von `cd-api`; scheitert sie, wird keine API angefasst.
 - **Updates per Klick, Dauerfreigaben:** `cd.store/updates` hat eine Zeile je Ziel und Controller
   (`core.UpdateInfo`). Ein Update per Klick ist je Controller eine Root-Aufgabe `install` mit
   `target`, `version` = `available` und `sha256` der Zeile (gesetzt, sobald `state` `downloaded`

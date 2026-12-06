@@ -28,8 +28,8 @@ import (
 // notServedHere names the actions of cd.store/controller this API has no
 // handler for, and they are two different cases on purpose:
 //
-//   - delete-data and install are root tasks a shell may open and the
-//     controller carries out alone, so the relay takes them (coreapp.open);
+//   - delete-data, install and migrate are root tasks a shell may open and
+//     the controller carries out alone, so the relay takes them (coreapp.open);
 //   - stage and license the API alone may open, so a shell's OPEN for them is
 //     E_FORBIDDEN before any handler is looked for (core.ShellOpens).
 //
@@ -38,7 +38,7 @@ import (
 // that an action added to the contract cannot quietly join it:
 // TestEveryStoreActionIsServedAfterBuild holds every name in here against
 // core.All().
-var notServedHere = []string{core.ActDeleteData, core.ActInstall, core.ActStage, core.ActLicense}
+var notServedHere = []string{core.ActDeleteData, core.ActInstall, core.ActMigrate, core.ActStage, core.ActLicense}
 
 // TestEveryStoreActionIsServedAfterBuild measures the wiring and not a
 // comment: Build has to hand the dispatcher both seams, so that every action

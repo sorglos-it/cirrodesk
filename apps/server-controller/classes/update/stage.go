@@ -35,6 +35,7 @@ import (
 
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/access"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/state"
+	"github.com/sorglos-it/cirrodesk/shared/config"
 	"github.com/sorglos-it/cirrodesk/shared/core"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
 	"github.com/sorglos-it/cirrodesk/shared/store"
@@ -183,6 +184,19 @@ type Deps struct {
 	// Apps sets a staged app package up (AppInstaller). Only an app update
 	// needs it.
 	Apps AppInstaller
+
+	// --- what Migrate needs (migrate.go) ------------------------------------
+
+	// Migrate is the schema account of this server (config.Controller.Migrate),
+	// nil on every server without the role db. It is handed to cd-api migrate
+	// on that program's standard input and nowhere else.
+	Migrate *config.DB
+	// Node is this server's node ID (config.Controller.Node), which cd-api
+	// writes into the migration lock as its owner.
+	Node string
+	// RunMigrate starts cd-api migrate; RunMigrate of this package in
+	// operation. A function for the reason Health is one: the cases drive it.
+	RunMigrate func(ctx context.Context, file, node string, in []byte) (string, error)
 }
 
 // Manager lays updates ready.
