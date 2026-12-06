@@ -20,8 +20,10 @@ type Drift struct {
 
 // CheckColumns reads the real type of every column in ColumnType and answers
 // those that differ (docs/schema-pruefung-beim-start.md, Weg B). A column
-// that is not there is not reported: an API that starts before the migration
-// that adds it is the rolling update, not a fault.
+// that is not there is not reported here: on MariaDB an API on a schema
+// behind it does not start at all (mariadb.Open, migrate.Missing), and on
+// SQLite every start migrates first, so a missing column is not this check's
+// question.
 func CheckColumns(ctx context.Context, db *sql.DB, d Dialect) ([]Drift, error) {
 	var out []Drift
 	tables := make([]string, 0, len(ColumnType))
