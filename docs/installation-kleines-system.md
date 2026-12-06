@@ -435,9 +435,12 @@ Einmal-Code eintippen, `Weiter`.
   ist schon gelaufen. Wer dann einen Code eintippt, bekommt: „Diese Anlage ist noch nicht
   fertig eingerichtet. Bitte den Controller des Webservers koppeln." (Punkt 60)
 
-**Ein Passschlüssel ist nicht nötig.** Der erste Verwalter arbeitet mit **Passwort**
-(`proveWithPassword`, `KIND_PASSWORD`, `ALG_EDDSA`, frischer Salt — Punkt 58). Passkeys sind
-die Kür — und sie brauchen den Namen aus Schritt 0.
+**Zum Einrichten reicht das Passwort, für Admins wird ein Passkey empfohlen.** Der erste
+Verwalter arbeitet mit **Passwort** (`proveWithPassword`, `KIND_PASSWORD`, `ALG_EDDSA`, frischer
+Salt — Punkt 58). Ein Admin mit Passwort ist aber nur so sicher wie sein Passwort: Wer es errät
+und die API übernimmt, unterschreibt damit Root-Aufgaben und neue Fassungen der Vertrauensliste.
+TOTP hilft dagegen nicht, denn die Controller sehen es nie (Entwurf 4.5). Deshalb das Admin-Konto
+auf einen **Passkey** umstellen, sobald es geht — Passkeys brauchen den Namen aus Schritt 0.
 
 ### Schritt 7 — Kopplungscode holen (nur hier, nirgends sonst)
 
@@ -973,8 +976,10 @@ Außer den zwei Punkten aus Abschnitt 1:
   denen andere Sitzungen arbeiten. Solange das offen ist, braucht jede Installation den
   Drop-in aus Schritt 3 — eine Anleitung, die einen Handgriff gegen einen bekannten Fehler
   verlangt, ist die zweitbeste Lösung.
-- **`noexec` auf `/data`.** Punkt 36 nennt es nicht, und es ist eine Verhaltensänderung für
-  jede App, die unter `/data` Skripte hält (Punkt 51).
+- ~~**`noexec` auf `/data`.**~~ Entschieden am 24.10.2026 (`docs/thomas-entscheidet.md`,
+  Frage 25), gebaut im Dezember 2026: `/data` ist `rw,nosuid,nodev,noexec`
+  (`runtime/podman.go`, `docs/apps-bauen.md`). Das gilt erst ab dem nächsten Aktivieren einer
+  App: ein Behälter von vorher behält den alten Mount, ein Neustart ruft nur `start`.
 - **Die fünf ulh-Skripte nach `main` zusammenführen.** Ein Push dorthin erreicht sofort alle
   Nutzer (Punkt 47).
 - **Wo gemessen wird:** entweder weiter mit selbst unterschriebenem Zertifikat, oder auf

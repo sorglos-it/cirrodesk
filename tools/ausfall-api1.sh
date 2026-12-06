@@ -9,6 +9,13 @@
 #
 # Gemessen wird von diesem PC aus, immer gegen die nackte IP oder mit
 # --resolve: der DNS dieses Netzes liefert fuer jeden Namen ein AAAA ::.
+#
+# SEIT S11 (entschieden 20.11.2026, docs/proxmox-sechs.md "Zwei Web-Knoten")
+# traegt auch api-2 ein Web. Die Zahlen in den Klammern "voller Betrieb" gelten
+# fuer eine Anlage MIT zweitem Web-Knoten; vor S11 war api-2:443 stumm (000),
+# und mit api-1 aus war die Oberflaeche weg. Die Zeile (a2) misst den Weg ueber
+# api-2 unter dem Namen. Was sie WAEHREND api-1 aus ist sagt, ist noch nicht
+# gemessen: erwartet ist 200.
 set -uo pipefail
 
 PVE=root@10.2.3.2
@@ -33,8 +40,8 @@ probe() { # host port pfad
 seite() { # host
   curl.exe -sk -o NUL -w "%{http_code}" --max-time 12 "https://$1:443/" 2>/dev/null || echo 000
 }
-ueber_namen() {
-  curl.exe -sk -o NUL -w "%{http_code}" --max-time 12 --resolve "cd.mein.lan:443:$A1" \
+ueber_namen() { # [adresse, vorgabe api-1]
+  curl.exe -sk -o NUL -w "%{http_code}" --max-time 12 --resolve "cd.mein.lan:443:${1:-$A1}" \
     https://cd.mein.lan/ 2>/dev/null || echo 000
 }
 # Laufen die Apps weiter, waehrend niemand sie sehen kann?
@@ -56,7 +63,8 @@ runde() {
   echo "    qm status api-1          : $(st)"
   echo "(a) Oberflaeche cd.mein.lan : $(ueber_namen)   (voller Betrieb: 200)"
   echo "    api-1:443 direkt         : $(seite $A1)   (voller Betrieb: 200)"
-  echo "    api-2:443 direkt         : $(seite $A2)   (voller Betrieb: 000, dort liegt kein Web)"
+  echo "    api-2:443 direkt         : $(seite $A2)   (voller Betrieb seit S11: 200, dort liegt das zweite Web; vor S11: 000)"
+  echo "(a2) cd.mein.lan ueber api-2 : $(ueber_namen $A2)   (voller Betrieb seit S11: 200)"
   echo "    api-1:7443 login/start   : $(probe $A1 7443 /api/v1/login/start)   (voller Betrieb: 400)"
   echo "    api-2:7443 login/start   : $(probe $A2 7443 /api/v1/login/start)   (voller Betrieb: 400)"
   echo "    mariadb auf db-1         : $($SSH root@$DB 'systemctl is-active mariadb' 2>&1)"
@@ -70,8 +78,8 @@ echo "Gemessen von diesem PC aus, $(date -u '+%Y-%m-%d %H:%M:%S') UTC."
 echo
 echo "Vor dem Schalten gemessen, aus /etc/cd/controller.json:"
 echo "  db-1, svc-1 und svc-2 nennen ALLE NUR wss://api-1...:7443/tunnel."
-echo "  api-2 steht in keiner Controller-Konfiguration. Nur web.json auf api-1"
-echo "  nennt beide APIs."
+echo "  api-2 steht in keiner dieser Controller-Konfigurationen. Nur web.json nennt"
+echo "  beide APIs - auf api-1 und, seit S11, auch auf api-2 (zweites Web)."
 echo
 runde "VORHER"
 echo "    Apps auf svc-1: $(apps_laufen 10.2.3.213)"

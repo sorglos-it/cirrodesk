@@ -301,7 +301,19 @@ func createArgs(c Container) ([]string, error) {
 		// bit honoured inside the container. nodev takes the other half: a
 		// device node written there would be a door to the disks of the host.
 		// Both cost nothing, because no app of a store needs either.
-		"--volume", c.DataDir+":/data:rw,nosuid,nodev",
+		//
+		// noexec is the third, decided on 24.10.2026 (thomas-entscheidet.md,
+		// question 25): what an app writes itself is data and never a program.
+		// A program belongs in the image; a script under /data still runs
+		// through its interpreter (sh /data/x), which this does not stop.
+		// Measured on 02.12.2026 with rootless podman 5.4.2 (Debian 13, the
+		// environment of run): the container comes up, an executable copied
+		// into /data answers "permission denied", and the same copy runs in a
+		// container without the option. No app of this repo executes anything
+		// out of /data (store-files, uhr, terminal: their commands lie in the
+		// image). Not on the hold mount below: that one is the container's
+		// init and has to run.
+		"--volume", c.DataDir+":/data:rw,nosuid,nodev,noexec",
 		// cd-controller itself keeps the container alive, started with the
 		// subcommand hold. An app image brings nothing of its own for this.
 		// The same two here, although this one is ours and read-only: a mount
@@ -347,8 +359,15 @@ func (p *Podman) Create(ctx context.Context, c Container) error {
 		return ErrHome
 	}
 	u := appUser{uid: c.UID, gid: c.GID, home: c.DataDir, run: runDir(c.Name)}
-	_, err = p.run(ctx, u, nil, args, nil, nil, nil)
-	return err
+	// Podman's stderr, which was thrown away here until 02.12.2026: where a
+	// create fails, it is the one thing that says why. It goes into the error,
+	// as Start's does. Nothing secret can be in it - a create is handed no
+	// environment, only the names, paths and numbers of createArgs.
+	said := newCapped()
+	if _, err := p.run(ctx, u, nil, args, nil, nil, said); err != nil {
+		return errors.Join(err, &Said{Text: trimSaid(said.String())})
+	}
+	return nil
 }
 
 // Start starts a container that was created, inside a cgroup that holds the
@@ -386,9 +405,9 @@ func (p *Podman) Start(ctx context.Context, name string, l Limits) error {
 	// what podman did with a switch it accepted. It goes into the error, not
 	// into a log: this package writes none, and what a call was given can be
 	// secret.
-	var said bytes.Buffer
-	if _, err := p.run(ctx, u, cg, []string{"start", name}, nil, nil, &said); err != nil {
-		return errors.Join(err, errors.New(trimSaid(said.String())))
+	said := newCapped()
+	if _, err := p.run(ctx, u, cg, []string{"start", name}, nil, nil, said); err != nil {
+		return errors.Join(err, &Said{Text: trimSaid(said.String())})
 	}
 	// The container is up. Is it up inside the ceiling? A cgroup of this app
 	// that holds no task means the start went past it, and then the app runs
@@ -399,17 +418,59 @@ func (p *Podman) Start(ctx context.Context, name string, l Limits) error {
 		_ = p.Stop(ctx, name)
 		return errors.Join(ErrCgroupDropped,
 			errors.New("the container of "+name+" started outside its cgroup"),
-			errors.New(trimSaid(said.String())))
+			&Said{Text: trimSaid(said.String())})
 	}
 	return nil
 }
+
+// maxSaid is how much of podman's output on one call is kept: the head
+// trimSaid takes apart (maxOwn lines of maxOwnLine) and the 512 bytes it keeps
+// after it. A podman that writes more must not grow the controller's memory.
+const maxSaid = maxOwn*maxOwnLine + 512
+
+// capped keeps the first n bytes written to it and drops the rest. It never
+// answers an error: exec stops copying at one, and podman would then block on
+// a full pipe instead of ending.
+type capped struct {
+	b bytes.Buffer
+	n int
+}
+
+func newCapped() *capped { return &capped{n: maxSaid} }
+
+func (c *capped) Write(p []byte) (int, error) {
+	if room := c.n - c.b.Len(); room > 0 {
+		c.b.Write(p[:min(len(p), room)])
+	}
+	return len(p), nil
+}
+
+func (c *capped) String() string { return c.b.String() }
+
+// Said is what podman wrote on the stderr of a call that failed, cut by
+// trimSaid, as an error of its own kind: a caller finds it with errors.As and
+// writes it where its own rules allow (install.why, A11) without parsing the
+// text of an error.
+type Said struct{ Text string }
+
+func (s *Said) Error() string { return s.Text }
 
 // trimSaid cuts what podman wrote to stderr down to what fits in an error.
 // Podman repeats its four warning lines at every call (477 bytes measured on
 // svc-1 on 30.10.2026), and an error that carries all of it every time is read
 // by nobody.
+//
+// They stand at the head, and what went wrong comes after them, so a cut
+// after 512 bytes left the reason 35 bytes on svc-1. Here the reason comes
+// first and the warnings follow as their bare sentences (ownLines) - still in
+// the error, because where a start went past its cgroup they are what names
+// the fault.
 func trimSaid(s string) string {
-	s = strings.TrimSpace(s)
+	var own, rest strings.Builder
+	o := &ownLines{said: &own, rest: &rest}
+	_, _ = o.Write([]byte(s))
+	_ = o.end()
+	s = strings.TrimSpace(strings.TrimSpace(rest.String()) + "\n" + own.String())
 	if s == "" {
 		return "podman said nothing on stderr"
 	}
@@ -418,6 +479,95 @@ func trimSaid(s string) string {
 		return "podman said: " + s[:most] + " ..."
 	}
 	return "podman said: " + s
+}
+
+// podmanOwn is one line rootless podman writes about ITSELF at the head of the
+// stderr of every call whose user has no systemd user session (cgroup.go,
+// layer 3). Measured on 02.12.2026 with podman 5.4.2, the version of svc-1,
+// started as run starts it: these four lines, 498 bytes, come first on create,
+// start and exec alike, and on exec the lines of the command in the container
+// only after them. In UTC and with a uid of three digits the same lines are
+// 477 bytes, the number measured on svc-1 on 30.10.2026 (point 78) - that they
+// are these lines is reckoned from that number, not read on svc-1.
+//
+// A closed list of sentences and not "any line of podman's form", and that is
+// what makes taking them apart safe: a service written in Go with logrus
+// writes lines of exactly that form, and what a service writes may carry what
+// the user typed (serve, LogStderr). A line of that form with a sentence of
+// its own stays the command's. The price: a podman that words these
+// differently is not recognised, and its lines count as the command's, as all
+// of them did before.
+var podmanOwn = regexp.MustCompile(`^time="[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}(?:Z|[+-][0-9]{2}:[0-9]{2})" level=warning msg="(` +
+	`The cgroupv2 manager is set to systemd but there is no systemd user session available|` +
+	`For using systemd, you may need to log in using a user session|` +
+	"Alternatively, you can enable lingering with: `loginctl enable-linger [0-9]{1,10}` \\(possibly as root\\)|" +
+	`Falling back to --cgroup-manager=cgroupfs)"$`)
+
+// maxOwn and maxOwnLine bound the head ownLines takes apart: podman writes
+// four lines there, none longer than 200 bytes, and a command repeating them
+// must not hold the head open for as long as it writes.
+const (
+	maxOwn     = 8
+	maxOwnLine = 512
+)
+
+// ownLines takes the stderr of one podman call apart: the lines of podmanOwn
+// at its head go to said, as their sentence alone - the time in front of it
+// changes at every call and tells a journal nothing - and the first other line
+// and everything after it go to rest. Only the head, because that is where
+// podman writes them, before the command in the container has started; a
+// known sentence further down came from the command. Either writer may be nil.
+type ownLines struct {
+	said, rest io.Writer
+	line       []byte // the head line that has not ended yet
+	n          int    // lines of podman's taken so far
+	done       bool   // the head is over
+}
+
+func (o *ownLines) Write(p []byte) (int, error) {
+	n := len(p)
+	for !o.done && len(p) > 0 {
+		i := bytes.IndexByte(p, '\n')
+		if i < 0 {
+			o.line = append(o.line, p...)
+			if len(o.line) > maxOwnLine {
+				return n, o.end()
+			}
+			return n, nil
+		}
+		o.line, p = append(o.line, p[:i+1]...), p[i+1:]
+		m := podmanOwn.FindSubmatch(o.line[:len(o.line)-1])
+		if m == nil || o.n == maxOwn {
+			if err := o.end(); err != nil {
+				return n, err
+			}
+			break
+		}
+		o.n++
+		if o.said != nil {
+			fmt.Fprintf(o.said, "%s\n", m[1])
+		}
+		o.line = o.line[:0]
+	}
+	if len(p) == 0 || o.rest == nil {
+		return n, nil
+	}
+	_, err := o.rest.Write(p)
+	return n, err
+}
+
+// end closes the head: the line it held back goes to rest, and so does all
+// that follows. Whoever ran the call calls it once more afterwards, for a head
+// line the stream ended in.
+func (o *ownLines) end() error {
+	o.done = true
+	line := o.line
+	o.line = nil
+	if len(line) == 0 || o.rest == nil {
+		return nil
+	}
+	_, err := o.rest.Write(line)
+	return err
 }
 
 // StopGrace is how long a container may take to go after SIGTERM before it is
@@ -469,13 +619,13 @@ func (p *Podman) Running(ctx context.Context, name string) (bool, error) {
 	// back at all: the filter names one container by both ends of its name and
 	// asks for the running ones, so an answer is the answer. A container whose
 	// name merely begins with this one cannot answer for it.
-	var out bytes.Buffer
+	out := newCapped()
 	args := []string{"ps", "--quiet", "--no-trunc",
 		"--filter", "name=^" + name + "$", "--filter", "status=running"}
-	if _, err := p.run(ctx, u, nil, args, nil, &out, nil); err != nil {
+	if _, err := p.run(ctx, u, nil, args, nil, out, nil); err != nil {
 		return false, err
 	}
-	return len(bytes.TrimSpace(out.Bytes())) > 0, nil
+	return len(bytes.TrimSpace(out.b.Bytes())) > 0, nil
 }
 
 // EndSurplus ends the process sets of this app that do not belong to the
@@ -498,10 +648,10 @@ func (p *Podman) EndSurplus(ctx context.Context, name string) (int, error) {
 	if err != nil {
 		return 0, err
 	}
-	var out, said bytes.Buffer
+	out, said := newCapped(), newCapped()
 	if _, err := p.run(ctx, u, nil,
-		[]string{"inspect", "-f", "{{.State.Pid}}", name}, nil, &out, &said); err != nil {
-		return 0, errors.Join(ErrSurplus, err, errors.New(trimSaid(said.String())))
+		[]string{"inspect", "-f", "{{.State.Pid}}", name}, nil, out, said); err != nil {
+		return 0, errors.Join(ErrSurplus, err, &Said{Text: trimSaid(said.String())})
 	}
 	pid, err := pidFromInspect(out.String())
 	if err != nil {
@@ -638,7 +788,20 @@ func (p *Podman) Exec(ctx context.Context, e Exec) (int, error) {
 		defer cg.Close()
 	}
 
-	code, err := p.run(ctx, u, cg, args, e.Stdin, e.Stdout, e.Stderr)
+	// What podman says about itself is taken off the head of the stderr before
+	// the command's own lines reach e.Stderr (ownLines). run has waited for the
+	// copying of stderr when it returns, so nothing writes into own any more
+	// when end hands over a head line the stream ended in.
+	var errOut io.Writer
+	var own *ownLines
+	if e.Stderr != nil || e.Said != nil {
+		own = &ownLines{said: e.Said, rest: e.Stderr}
+		errOut = own
+	}
+	code, err := p.run(ctx, u, cg, args, e.Stdin, e.Stdout, errOut)
+	if own != nil {
+		_ = own.end()
+	}
 	var ended *exec.ExitError
 	// Only a status the command really ended with becomes the answer. A process
 	// that a signal ended has no status at all - Go reports -1 for it, and -1 is

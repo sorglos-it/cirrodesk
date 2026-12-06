@@ -14,6 +14,7 @@
   "code.E_LOGIN": "Échec de la connexion.",
   "code.E_LOCKED": "Trop de tentatives échouées. Veuillez réessayer plus tard.",
   "code.E_NOT_SET_UP": "CirroDesk n'est pas encore configuré.",
+  "code.unknown": "Terminé pour une raison que cette version ne connaît pas.",
   "world.noaction": "CirroDesk ne connaît pas cette requête.",
   "world.wrongway": "Cette requête ne peut pas être faite ainsi.",
   "world.nonode": "Cette app n'indique pas sur quel ordinateur tourne son service.",

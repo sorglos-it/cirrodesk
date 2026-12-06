@@ -27,7 +27,7 @@ import { readFileSync, statSync } from "node:fs";
 import { argv } from "node:process";
 import { fileURLToPath, pathToFileURL } from "node:url";
 
-import { b64encode, equal, utf8 } from "../../public/assets/js/contracts/b64.js";
+import { b64decode, b64encode, equal, utf8 } from "../../public/assets/js/contracts/b64.js";
 import * as wire from "../../public/assets/js/contracts/wire.js";
 import * as noise from "../../public/assets/js/contracts/noise.js";
 import * as taskOf from "../../public/assets/js/contracts/task.js";
@@ -1337,6 +1337,29 @@ export async function startMockAPI({ world, port, phpPort }) {
         const node = url.searchParams.get("node");
         if (node === "api-2" && w.api2) w.api = w.api2;
         if (node === "api-1" && w.api1) w.api = w.api1;
+        // A passkey the browser made (S6): the key goes into the list this
+        // world answers logins from, so the NEXT login can be by that key. The
+        // body is {pub, credId} in base64url - what passkeyKey read out of
+        // the credential - and the key ID is computed here, from the key,
+        // exactly as the shell computes it. dropkey takes the last key of that
+        // user away again, so a case leaves the world as it found it.
+        const addkey = url.searchParams.get("addkey");
+        const dropkey = url.searchParams.get("dropkey");
+        if (addkey !== null || dropkey !== null) {
+          const who = w.logins.get(addkey ?? dropkey) ?? null;
+          const user = who === null ? null : trust.user(w.list, who.id);
+          if (user === null) { sendError(res, wire.CODES.NOTFOUND); return; }
+          if (addkey !== null) {
+            const d = JSON.parse(new TextDecoder().decode(await readBody(req, 4096)));
+            const pub = b64decode(d.pub);
+            user.keys.push({
+              id: await sign.keyID(pub), kind: proof.KIND_PASSKEY, alg: proof.ALG_ES256,
+              pub, credId: b64decode(d.credId), kdf: null,
+            });
+          } else {
+            user.keys.pop();
+          }
+        }
         const setup = url.searchParams.get("setup");
         if (setup === "1") startFresh(url.searchParams.get("offer") === "foreign");
         if (setup === "0") { fresh = null; restoreWorld(); }
