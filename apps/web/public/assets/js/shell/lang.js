@@ -484,6 +484,11 @@ export const BUILT_IN = Object.freeze({
   "users.unreadable": "A detail of this server cannot be read ({what}).",
   "users.addr.aria": "Address {addr}",
   "users.right.use": "use",
+  "users.col.since": "Missing since",
+  "users.kind.controller": "Controller",
+  "users.kind.api": "API server",
+  "users.kind.db": "Database",
+  "users.missing": "A part is missing: {kind} “{name}” has been unreachable since {when}.",
   // S12, shell: every English key of en-shell.json, word for word.
   "trust.alarm": "The trust list of this installation is not right. CirroDesk has signed you out to be safe.",
   "trust.notsetup": "This installation is not fully set up yet. Please pair the web server's controller.",
