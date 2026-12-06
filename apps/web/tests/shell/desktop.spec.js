@@ -28,8 +28,8 @@ test("the start menu lists only the apps this user may use", async ({ shell }) =
 
 test("a window opens, moves, maximizes and closes", async ({ shell }) => {
   await shell.getByRole("button", { name: "Start" }).click();
-  await shell.getByRole("menuitem", { name: "Rechner" }).click();
-  const win = shell.locator(".win", { hasText: "Rechner" });
+  await shell.getByRole("menuitem", { name: "Terminal" }).click();
+  const win = shell.locator(".win", { hasText: "Terminal" });
   await expect(win).toBeVisible();
   const before = await win.boundingBox();
   // The brief drags to (before.x + 120, before.y + 80), which is an absolute
@@ -39,7 +39,7 @@ test("a window opens, moves, maximizes and closes", async ({ shell }) => {
   // 120, the 80 and the 80 of the assertion are the brief's; what changed is
   // that they now count from the grip, which is what a drag of "120 to the
   // right" means.
-  const bar = shell.locator(".win .titlebar", { hasText: "Rechner" });
+  const bar = shell.locator(".win .titlebar", { hasText: "Terminal" });
   const grip = await bar.boundingBox();
   await bar.hover();
   await shell.mouse.down();
@@ -201,20 +201,20 @@ test("a notice from the API is shown as text", async ({ shell }) => {
 // for what no app owns. The reason is in the sheet: "hustet der Store, läuft
 // die Uhr daneben weiter und bleibt anklickbar".
 test("an app's message covers its own window and nothing else", async ({ shell }) => {
-  for (const name of ["Rechner", "App-Store"]) {
+  for (const name of ["Terminal", "App-Store"]) {
     await shell.getByRole("button", { name: "Start" }).click();
     await shell.getByRole("menuitem", { name, exact: true }).click();
   }
-  const calc = shell.locator(".win").filter({ has: shell.locator(".titlebar .t", { hasText: "Rechner" }) });
+  const term = shell.locator(".win").filter({ has: shell.locator(".titlebar .t", { hasText: "Terminal" }) });
   const store = shell.locator(".win").filter({ has: shell.locator(".titlebar .t", { hasText: "App-Store" }) });
-  await expect(calc).toBeVisible();
+  await expect(term).toBeVisible();
   await expect(store).toBeVisible();
 
   await shell.evaluate(() => window.__cdSendNotice(
-    "error", "Das hat der Rechner nicht angenommen.", "org.sorglos.calculator"));
+    "error", "Das hat der Rechner nicht angenommen.", "org.sorglos.terminal"));
 
-  // In the Rechner's window, and in no other.
-  await expect(calc.locator("[role=alert]")).toHaveText("Das hat der Rechner nicht angenommen.");
+  // In the Terminal's window, and in no other.
+  await expect(term.locator("[role=alert]")).toHaveText("Das hat der Rechner nicht angenommen.");
   await expect(store.locator(".winback")).toHaveCount(0);
   // NOT in the strip: that is the half that used to still the whole desktop.
   await expect(shell.locator(".status")).toHaveText("");
@@ -231,23 +231,23 @@ test("an app's message covers its own window and nothing else", async ({ shell }
   // Driven from the TASKBAR, not from the windows themselves: they open
   // cascaded and overlap, so a click on a title bar measures which window
   // lies on top and not whether the neighbour still answers.
-  // The Rechner first, because the Store opened last and still has the focus:
+  // The Terminal first, because the Store opened last and still has the focus:
   // its taskbar button would minimise it rather than raise it.
-  await shell.getByRole("button", { name: "Fenster Rechner" }).click();
-  await expect(calc).toHaveClass(/focus/);
+  await shell.getByRole("button", { name: "Fenster Terminal" }).click();
+  await expect(term).toHaveClass(/focus/);
   await shell.getByRole("button", { name: "Fenster App-Store" }).click();
   await expect(store).toHaveClass(/focus/);
   await expect(store.locator(".winback")).toHaveCount(0);
 
-  // One button takes the message away. The Rechner is brought to the front
+  // One button takes the message away. The Terminal is brought to the front
   // first - the popup is part of ITS window, so raising the neighbour put it
   // behind, which is "it covers only its own window" seen from the other
   // side.
-  await shell.getByRole("button", { name: "Fenster Rechner" }).click();
-  await expect(calc).toHaveClass(/focus/);
-  await calc.getByRole("button", { name: "Meldung schließen" }).click();
-  await expect(calc.locator(".winback")).toHaveCount(0);
-  await expect(calc).toHaveCount(1);
+  await shell.getByRole("button", { name: "Fenster Terminal" }).click();
+  await expect(term).toHaveClass(/focus/);
+  await term.getByRole("button", { name: "Meldung schließen" }).click();
+  await expect(term.locator(".winback")).toHaveCount(0);
+  await expect(term).toHaveCount(1);
 });
 
 test("a message that belongs to no app stays in the strip", async ({ shell }) => {
@@ -255,12 +255,12 @@ test("a message that belongs to no app stays in the strip", async ({ shell }) =>
   // strip is what is LEFT, not what was replaced. A notice of the
   // installation itself carries no app and goes there.
   await shell.getByRole("button", { name: "Start" }).click();
-  await shell.getByRole("menuitem", { name: "Rechner", exact: true }).click();
-  const calc = shell.locator(".win");
-  await expect(calc).toBeVisible();
+  await shell.getByRole("menuitem", { name: "Terminal", exact: true }).click();
+  const term = shell.locator(".win");
+  await expect(term).toBeVisible();
   await shell.evaluate(() => window.__cdSendNotice("warn", "Update für cd-web bereit."));
   await expect(shell.getByRole("status")).toHaveText("Update für cd-web bereit.");
-  await expect(calc.locator(".winback")).toHaveCount(0);
+  await expect(term.locator(".winback")).toHaveCount(0);
 });
 
 test("a message for an app with no window open stays in the strip", async ({ shell }) => {
@@ -268,7 +268,7 @@ test("a message for an app with no window open stays in the strip", async ({ she
   // There would be nothing to show the message on, and dropping it would be
   // losing it.
   await shell.evaluate(() => window.__cdSendNotice(
-    "error", "Das hat der Rechner nicht angenommen.", "org.sorglos.calculator"));
+    "error", "Das hat der Rechner nicht angenommen.", "org.sorglos.terminal"));
   await expect(shell.getByRole("status")).toHaveText("Das hat der Rechner nicht angenommen.");
   await expect(shell.locator(".winback")).toHaveCount(0);
 });
@@ -277,14 +277,14 @@ test("a minimized window comes back up for a message of its own", async ({ shell
   // A popup inside a window that is not on the screen is a message nobody
   // reads. The person is being told something about this app.
   await shell.getByRole("button", { name: "Start" }).click();
-  await shell.getByRole("menuitem", { name: "Rechner", exact: true }).click();
-  const calc = shell.locator(".win");
-  await calc.getByRole("button", { name: "Minimieren" }).click();
-  await expect(calc).toBeHidden();
+  await shell.getByRole("menuitem", { name: "Terminal", exact: true }).click();
+  const term = shell.locator(".win");
+  await term.getByRole("button", { name: "Minimieren" }).click();
+  await expect(term).toBeHidden();
   await shell.evaluate(() => window.__cdSendNotice(
-    "error", "Das hat der Rechner nicht angenommen.", "org.sorglos.calculator"));
-  await expect(calc).toBeVisible();
-  await expect(calc.locator("[role=alert]")).toHaveText("Das hat der Rechner nicht angenommen.");
+    "error", "Das hat der Rechner nicht angenommen.", "org.sorglos.terminal"));
+  await expect(term).toBeVisible();
+  await expect(term.locator("[role=alert]")).toHaveText("Das hat der Rechner nicht angenommen.");
 });
 
 test("a message that tries to be markup is text in the window too", async ({ shell }) => {
@@ -292,12 +292,12 @@ test("a message that tries to be markup is text in the window too", async ({ she
   // the page AS TEXT. It was measured for the strip; the popup is a second
   // way in and gets the same case.
   await shell.getByRole("button", { name: "Start" }).click();
-  await shell.getByRole("menuitem", { name: "Rechner", exact: true }).click();
-  const calc = shell.locator(".win");
+  await shell.getByRole("menuitem", { name: "Terminal", exact: true }).click();
+  const term = shell.locator(".win");
   await shell.evaluate(() => window.__cdSendNotice(
-    "error", "<img src=x onerror=alert(9)><b>fett</b>", "org.sorglos.calculator"));
-  await expect(calc.locator("[role=alert]")).toHaveText("<img src=x onerror=alert(9)><b>fett</b>");
-  expect(await calc.locator(".winback img, .winback script, .winback b, .winback svg").count()).toBe(0);
+    "error", "<img src=x onerror=alert(9)><b>fett</b>", "org.sorglos.terminal"));
+  await expect(term.locator("[role=alert]")).toHaveText("<img src=x onerror=alert(9)><b>fett</b>");
+  expect(await term.locator(".winback img, .winback script, .winback b, .winback svg").count()).toBe(0);
 });
 
 test("an app the API calls unreachable opens no window", async ({ shell }) => {
@@ -309,11 +309,11 @@ test("an app the API calls unreachable opens no window", async ({ shell }) => {
 
 test("the taskbar brings a minimized window back", async ({ shell }) => {
   await shell.getByRole("button", { name: "Start" }).click();
-  await shell.getByRole("menuitem", { name: "Rechner" }).click();
-  const win = shell.locator(".win", { hasText: "Rechner" });
+  await shell.getByRole("menuitem", { name: "Terminal" }).click();
+  const win = shell.locator(".win", { hasText: "Terminal" });
   await expect(win).toBeVisible();
   await win.getByRole("button", { name: "Minimieren" }).click();
   await expect(win).toBeHidden();
-  await shell.getByRole("button", { name: "Fenster Rechner" }).click();
+  await shell.getByRole("button", { name: "Fenster Terminal" }).click();
   await expect(win).toBeVisible();
 });

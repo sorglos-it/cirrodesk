@@ -45,8 +45,11 @@ func TestMainUsage(t *testing.T) {
 			t.Errorf("%q: code %d", a, c)
 		}
 	}
-	if c := Main("1.2", []string{"version"}, &out, &errb); c != 0 || !strings.Contains(out.String(), "cd-db 1.2") {
-		t.Errorf("version: %d %q", c, out.String())
+	for _, v := range []string{"version", "-version"} {
+		out.Reset()
+		if c := Main("1.2", []string{v}, &out, &errb); c != 0 || out.String() != "cd-db 1.2\n" {
+			t.Errorf("%s: %d %q", v, c, out.String())
+		}
 	}
 }
 

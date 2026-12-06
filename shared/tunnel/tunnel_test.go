@@ -94,6 +94,15 @@ func TestPairCode(t *testing.T) {
 	}
 }
 
+// TestAPairCodeIsGoodForOneHour holds question 18 of docs/thomas-entscheidet.md
+// (24.10.2026): a pairing or join code is good for one hour, not for a day.
+// Every other case reads the constant, so only this one sees it change.
+func TestAPairCodeIsGoodForOneHour(t *testing.T) {
+	if PairLifetime != 3600 {
+		t.Fatalf("PairLifetime is %d seconds, decided is one hour (3600)", PairLifetime)
+	}
+}
+
 func TestPairRequest(t *testing.T) {
 	c := testCode()
 	ctl := bytes.Repeat([]byte{0xC1}, 32)

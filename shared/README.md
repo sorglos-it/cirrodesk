@@ -102,10 +102,14 @@ Sie kommt als Vertragsänderung nach der Freigabe der Verträge und vor den Plä
     `storeUrl`), Pfadsegmente aus `A-Z a-z 0-9 . _ ~ -` (nicht `.` oder `..`, kein `/` am Ende),
     keine Abfrage;
   - Pakete, Release-Dateien und der Shop-Link eines Katalogs `https://<host>[:<port>]`, dazu
-    wahlweise Pfad und Abfrage aus druckbarem ASCII ohne `"` `'` `<` `>` `\` und `#` (die Regel
-    steht in `store/catalog.go` und ruft `trust.ValidHost` bzw. `trust.ValidHostPort`); eine
-    Abfrage bleibt hier erlaubt, weil Stores Download-Links signieren. Statt einer Adresse darf
-    dort ein Pfad neben dem Katalog stehen (`store.ValidPath`).
+    wahlweise Pfad und Abfrage aus druckbarem ASCII ohne `"` `'` `<` `>` `\` und `#`
+    (`store.ValidDownloadURL`, es ruft `trust.ValidHost` bzw. `trust.ValidHostPort`); eine
+    Abfrage bleibt hier erlaubt, weil Stores Download-Links signieren. Wer von einer solchen
+    Adresse lädt, prüft sie davor mit `store.ValidDownloadURL` ganz, Pfad und Abfrage
+    eingeschlossen, auch wenn ein geprüfter Katalog oder ein geprüftes Release sie trug. Statt
+    einer Adresse darf dort ein Pfad neben dem Katalog stehen (`store.ValidPath`). Der Vertrag
+    ist POSIX; Windows ist nicht zugesagt: `store.ValidPath` ist für POSIX-Pfade sicher, für
+    Windows-Pfade nicht.
 
   `<host>` ist überall derselbe (`trust.ValidHost`): ein DNS-Name in Kleinbuchstaben (Labels aus
   `a-z`, `0-9` und `-`, je 1 bis 63 Zeichen, ohne `-` am Anfang oder Ende, das letzte nicht nur
@@ -138,7 +142,11 @@ Sie kommt als Vertragsänderung nach der Freigabe der Verträge und vor den Plä
   `cd-web`, `cd-api` und `cd-controller` (`trust.AutoWeb`, `trust.AutoAPI`,
   `trust.AutoController`). Release-Dateien und `tunnel.Status.Components` nennen Softwareteile,
   Update-Ziele ebenso (dazu `system` und Apps); welche Softwareteile ein Server mit seinen Rollen
-  braucht, sagt `tunnel.Components`.
+  braucht, sagt `tunnel.Components`. Ein Release trägt eine eigene Release-Nummer
+  (`store.Release.Version`), die über allen Programmen steht, die es ausliefert, und nicht aus
+  der Nummer eines von ihnen kommt (Frage 31 in `docs/thomas-entscheidet.md`). Die fünf
+  Programmnummern daneben (Frage 31) sind noch nicht gebaut; bis dahin stempelt
+  `tools/build-release.sh` die Release-Nummer in jedes Programm.
 - **Testdaten**: `shared/testdata/` ist die gemeinsame Wahrheit (Tabelle unten). Go-Tests
   schreiben sie mit dem Schalter `-update`, gezielt mit `-run` auf den Test, der die Datei erzeugt.
   `proof.json` enthält zufällige Schlüssel und entsteht nur bei einer Vertragsänderung neu. Das
@@ -159,6 +167,12 @@ Sie kommt als Vertragsänderung nach der Freigabe der Verträge und vor den Plä
   `tunnel.PairRequest`, `tunnel.JoinRequest`, `tunnel.PairCode` und `tunnel.JoinCode`. Mit ihnen
   erfahren die Seiten erst, welche Fassung die andere spricht. Eine Änderung daran bekommt einen
   neuen Nachrichtentyp bzw. ein neues Präfix (etwa `cd-pair2:`).
+- **Kopplungs- und Beitrittscodes** gelten für genau eine Kopplung bzw. einen Beitritt und
+  höchstens `tunnel.PairLifetime` (3600 Sekunden, eine Stunde; Frage 18 in
+  `docs/thomas-entscheidet.md`). Jeder Aufruf der Kern-Aktionen `pair-code` und `join-code` gibt
+  einen neuen Code aus; ältere bleiben bis zu ihrer Frist gültig, damit mehrere Server zugleich
+  aufgenommen werden können. Wer einen Code verpasst hat, holt sich einen neuen, statt dass einer
+  länger gilt.
 - **Sprache**: Code und Kommentare Englisch, Meldungen für Benutzer Deutsch (`wire.Code.Message`).
 
 ## Testdaten
@@ -571,6 +585,11 @@ aus der Vertrauensliste. Die Shell findet den Controller in `core.DesktopApp` (F
   - Der Beweis einer hochgeladenen App gilt ohne Zeitprüfung, aber nur, solange Schlüssel und
     Root-Recht des Admins, der sie aktiviert hat, in der Vertrauensliste stehen. Nach einem Wechsel
     dieses Schlüssels muss die App neu aktiviert werden.
+  - Eine Oberfläche bleibt klein: höchstens `store.MaxUIFile` (16 MiB) je Datei und
+    `store.MaxUITotal` (64 MiB) im ganzen ui-tar, während ein Paket bis `store.MaxPackage` (4 GiB)
+    haben darf. Das bleibt mit Absicht so: Die Shell hält jede geöffnete Oberfläche ganz im
+    Speicher und hasht sie in einem Zug; acht Apps mit je 16 MiB kosten den Browser 209 MiB, mit
+    je 64 MiB 1089 MiB (Messung M2, `docs/messungen-m1-m3.md`).
 - **Updates per Klick, Dauerfreigaben:** `cd.store/updates` hat eine Zeile je Ziel und Controller
   (`core.UpdateInfo`). Ein Update per Klick ist je Controller eine Root-Aufgabe `install` mit
   `target`, `version` = `available` und `sha256` der Zeile (gesetzt, sobald `state` `downloaded`
@@ -584,7 +603,10 @@ aus der Vertrauensliste. Die Shell findet den Controller in `core.DesktopApp` (F
   `dbapi.App.Grants`) und kommt nur aus dem Katalog ihres Stores (`dbapi.App.Store`). Verlangt eine
   neue Version mehr, steht ihre Zeile auf `needsgrants` (`store.UpdateNeedsGrants`): kein Update
   per Klick, keins automatisch; der Admin aktiviert die neue Version mit den neuen Rechten
-  (`activate`, `grants` = die `needs` aus dem geprüften Katalog).
+  (`activate`, `grants` = die `needs` aus dem geprüften Katalog). Diese `needs` im Katalog sind
+  nur eine Kopie für Anzeige und Angebot und nie die Grundlage: Was eine App darf, prüfen API
+  (beim Aktivieren) und Controller (beim Installieren) mit `store.Granted` gegen die `needs` im
+  Manifest des Pakets.
 
 ## Prüfen
 
