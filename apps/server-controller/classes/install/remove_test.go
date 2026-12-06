@@ -49,8 +49,11 @@ type box struct {
 	// activeAtHangup is what the row said when the channels were ended.
 	activeAtHangup []bool
 	hung           []string
-	// images are the references RemoveImage was handed.
+	// images are the references RemoveImage was handed, users the user names
+	// with them: the real Podman.RemoveImage refuses a name that is not a user
+	// of ours, so a wrong name would only show as a warning.
 	images []string
+	users  []string
 }
 
 var errBox = errors.New("the box says no")
@@ -74,8 +77,9 @@ func (b *box) did(call string) error {
 func (b *box) LoadImage(context.Context, string, string) (string, error) {
 	return "", b.did("LoadImage")
 }
-func (b *box) RemoveImage(_ context.Context, _, ref string) error {
+func (b *box) RemoveImage(_ context.Context, user, ref string) error {
 	b.images = append(b.images, ref)
+	b.users = append(b.users, user)
 	return b.did("RemoveImage")
 }
 func (b *box) Create(context.Context, runtime.Container) error     { return b.did("Create") }
@@ -442,6 +446,11 @@ func TestUninstallTakesOnlyTheImageItsRowNames(t *testing.T) {
 			}
 			if !slices.Equal(b.images, c.want) {
 				t.Fatalf("images removed %v, want %v", b.images, c.want)
+			}
+			for _, u := range b.users {
+				if u != runtime.UserName(testApp) {
+					t.Fatalf("image removed from the store of %q, want %q", u, runtime.UserName(testApp))
+				}
 			}
 			if got := strings.Contains(buf.String(), "was left in the store"); got != c.left {
 				t.Fatalf("journal says the image was left: %v, want %v (%q)", got, c.left, buf.String())

@@ -151,10 +151,9 @@ func (m *Manager) Uninstall(ctx context.Context, d access.Decision) ([]byte, err
 // WHERE IT STANDS in Uninstall, and why there: after Engine.Remove, because
 // podman refuses to remove an image a container still uses; before DropRun,
 // because podman finds the store of the user only through its runtime
-// directory (Podman.run, XDG_RUNTIME_DIR), which DropRun takes away; and before
-// DataSize, because the image lies in the data directory and KeptData is to
-// count what is kept, not an image the row no longer names once PutApp has
-// cleared it.
+// directory (Podman.run, XDG_RUNTIME_DIR), which DropRun takes away. That it
+// also comes before DataSize follows from DropRun and changes nothing there:
+// DataSize counts only DataSub, never the store of podman beside it.
 //
 // A failure does not fail the uninstall, as with dropOld in activate.go: what
 // is left lies in the data directory of the app, and DropData takes it now or
