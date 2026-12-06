@@ -118,6 +118,8 @@ func activateCode(err error) *wire.Close {
 		return refuse(wire.CodeForbidden)
 	case errors.Is(err, install.ErrLicense):
 		return refuse(wire.CodeLicense)
+	case errors.Is(err, install.ErrBusy):
+		return refuse(wire.CodeLimit)
 	case errors.Is(err, ctrlrt.ErrNoFscrypt):
 		// THE ONE FAILURE OF THIS SERVER THAT SAYS WHAT TO DO. The code stays
 		// E_INTERNAL with every other one below -- the contract has none for

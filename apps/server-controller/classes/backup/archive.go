@@ -64,7 +64,8 @@ func Pack(dir string, skipStore bool, w io.Writer) error {
 		if rel == "." {
 			return nil
 		}
-		if skipStore && inStore(rel) {
+		// The names of a restore's swap are never the app's data either.
+		if skipStore && (inStore(rel) || reserved(rel)) {
 			if d.IsDir() {
 				return filepath.SkipDir
 			}

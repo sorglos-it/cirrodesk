@@ -1,6 +1,10 @@
 package backup
 
-import "syscall"
+import (
+	"errors"
+	"os"
+	"syscall"
+)
 
 func free(dir string) (int64, error) {
 	var st syscall.Statfs_t
@@ -23,4 +27,13 @@ func SameDevice(a, b string) (bool, error) {
 		return false, err
 	}
 	return x.Dev == y.Dev, nil
+}
+
+// flock takes f for this open file, without waiting.
+func flock(f *os.File) error {
+	err := syscall.Flock(int(f.Fd()), syscall.LOCK_EX|syscall.LOCK_NB)
+	if errors.Is(err, syscall.EWOULDBLOCK) {
+		return ErrBusy
+	}
+	return err
 }

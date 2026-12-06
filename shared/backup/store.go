@@ -73,6 +73,25 @@ func (s *Store) Dir() string { return s.dir }
 // Keys are the keys of the store.
 func (s *Store) Keys() Keys { return s.k }
 
+// lockFile is the lock of the folder; Complete passes it by, its name being
+// no run.
+const lockFile = ".lock"
+
+// Lock takes the folder for one job, over every process of this machine: the
+// controller and "cd-controller sicherung" of the timer share the folder and
+// the temporary one. A second job gets ErrBusy; release gives it back.
+func (s *Store) Lock() (release func(), err error) {
+	f, err := s.root.OpenFile(lockFile, os.O_RDWR|os.O_CREATE, 0o600)
+	if err != nil {
+		return nil, err
+	}
+	if err := flock(f); err != nil {
+		f.Close()
+		return nil, err
+	}
+	return func() { f.Close() }, nil
+}
+
 // Room checks that need more bytes fit and Reserve stays free.
 func (s *Store) Room(need int64) error {
 	f, err := s.Free(s.dir)

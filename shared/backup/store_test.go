@@ -6,6 +6,7 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 	"time"
 )
@@ -189,4 +190,30 @@ func TestOneJobAtATime(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	t.Fatal("the job did not end")
+}
+
+func TestOneJobPerFolder(t *testing.T) {
+	s := newStore(t, 1<<40)
+	release, err := s.Lock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Another process opens the folder for itself.
+	other, err := OpenStore(s.Dir(), s.Keys())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	if _, err := other.Lock(); runtime.GOOS == "linux" && !errors.Is(err, ErrBusy) {
+		t.Fatalf("a second job: %v", err)
+	}
+	release()
+	again, err := other.Lock()
+	if err != nil {
+		t.Fatalf("after release: %v", err)
+	}
+	again()
+	if runs, _ := s.Complete(); len(runs) != 0 {
+		t.Fatalf("the lock counts as a run: %v", runs)
+	}
 }

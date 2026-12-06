@@ -58,12 +58,13 @@ const (
 	ReasonInternal  = "Die Verbindung konnte serverseitig nicht geführt werden."
 	ReasonLicense   = "Die Lizenz der App ist abgelaufen oder nicht gültig."
 	ReasonLicenseIO = "Die Lizenz der App konnte nicht gelesen werden."
+	ReasonRestoring = "Die Daten der App werden gerade aus einer Sicherung zurückgeholt."
 )
 
 // reasons is the whole list, so a case can show that nothing else ever reaches
 // an administrator (TestEveryReasonIsFromTheClosedList).
 var reasons = []string{ReasonPlan, ReasonRunDir, ReasonContainer, ReasonTooLarge, ReasonCut,
-	ReasonService, ReasonInternal, ReasonLicense, ReasonLicenseIO}
+	ReasonService, ReasonInternal, ReasonLicense, ReasonLicenseIO, ReasonRestoring}
 
 // once is the ONE line a channel may leave. It belongs to one app channel and
 // is touched only by the goroutine of that channel.

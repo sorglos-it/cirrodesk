@@ -180,7 +180,10 @@ func TestAFailedBackupLeavesNoRun(t *testing.T) {
 	if j := wait(t, s.n); j.State != core.JobError {
 		t.Fatalf("%+v", j)
 	}
-	if es, _ := os.ReadDir(s.n.Store.Dir()); len(es) != 0 {
-		t.Fatalf("left: %v", es)
+	es, _ := os.ReadDir(s.n.Store.Dir())
+	for _, e := range es {
+		if e.IsDir() {
+			t.Fatalf("left: %v", e.Name())
+		}
 	}
 }

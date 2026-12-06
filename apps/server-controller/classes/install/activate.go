@@ -52,6 +52,9 @@ var (
 	// action this CirroDesk does not know. None of it can be brought about by a
 	// peer, and a caller maps it to wire.CodeInternal (E_INTERNAL).
 	ErrInternal = errors.New("install: the installer is not wired up")
+	// ErrBusy says a restore holds the data of this app (Deps.Guard). A caller
+	// maps it to wire.CodeLimit (E_LIMIT): it is over when the restore is.
+	ErrBusy = errors.New("install: a restore holds the data of this app")
 )
 
 // Apps is the part of this controller's local store an activation touches
@@ -158,6 +161,10 @@ type Deps struct {
 	// program wired wrong as well: a licence checked against the zero time
 	// never runs out.
 	Now func() int64
+	// Guard takes the app for the whole setup (classes/backup.Locks.Try): a
+	// restore of its data holds it while it runs, and an activation or update
+	// then ends ErrBusy before it changes anything. nil: nothing is held.
+	Guard func(app string) (release func(), ok bool)
 }
 
 // Manager carries out the actions that install and remove apps.
@@ -339,6 +346,13 @@ type undo struct {
 // later one fails.
 func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 	old dbapi.App, installed bool, env *sign.Envelope, lic *store.License) error {
+	if m.d.Guard != nil {
+		release, held := m.d.Guard(p.app)
+		if !held {
+			return ErrBusy
+		}
+		defer release()
+	}
 	var undos []undo
 	ok := false
 	defer func() {

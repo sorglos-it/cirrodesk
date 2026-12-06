@@ -674,6 +674,26 @@ func wireUp(version string, cfg *config.Controller, key noise.DHKey, st *state.S
 	// released it. It is never closed - the writer is the goroutine of a
 	// channel, and closing it would be a send on a closed channel for the rest
 	// of the program.
+	// One RestoreConfig for the boot and for an app a restore of its data
+	// starts again (classes/backup.Node.Start): both start an app the same
+	// way, licence and limits included.
+	rc := RestoreConfig{
+		State: st, Engine: engine, Licensed: licensed,
+		Unlock: func(ctx context.Context, app string) error {
+			return ctrlrt.UnlockData(ctx, app, cfg.DBKey.Bytes())
+		},
+	}
+	bk := backupNode(version, cfg, st, engine, nodeID, func(ctx context.Context, a dbapi.App) {
+		rc.one(ctx, slog.Default(), a)
+	})
+	var backuper serve.Backuper
+	var guard func(string) (func(), bool)
+	if bk != nil {
+		// Assigned only when there: a nil *Node in the interface would be
+		// a Backuper that is not nil.
+		backuper, guard = bk, bk.Locks.Try
+		rc.Recover = func(_ context.Context, app string) error { return bk.RecoverApp(app) }
+	}
 	listed := make(chan struct{}, 1)
 	srv := serve.New(serve.Deps{
 		// The one thing this does is release watchWeb, and it does it without
@@ -724,8 +744,10 @@ func wireUp(version string, cfg *config.Controller, key noise.DHKey, st *state.S
 		// version instead of on whatever the keeper holds in the instant the
 		// installer reaches for it.
 		Installer: installer{cfg: cfg, version: version, state: st, engine: engine,
-			node: nodeID},
+			node: nodeID, guard: guard},
 		Licensed: licensed,
+		Backup:   backuper,
+		Guard:    guard,
 	})
 	c := RunConfig{State: st, Chain: keeper, Report: rep, Listed: listed}
 	for _, a := range cfg.APIs {
@@ -737,14 +759,7 @@ func wireUp(version string, cfg *config.Controller, key noise.DHKey, st *state.S
 	// Restore gets serve.RunService as its default (RestoreConfig.Run stays
 	// nil), and that is what makes the default run for the first time: every
 	// case of task 18 puts its own in.
-	c.Restore = func(ctx context.Context) error {
-		return Restore(ctx, RestoreConfig{
-			State: st, Engine: engine, Licensed: licensed,
-			Unlock: func(ctx context.Context, app string) error {
-				return ctrlrt.UnlockData(ctx, app, cfg.DBKey.Bytes())
-			},
-		})
-	}
+	c.Restore = func(ctx context.Context) error { return Restore(ctx, rc) }
 	if slices.Contains(cfg.Roles, tunnel.RoleWeb) {
 		w := apache.New(apache.Options{
 			WebConfig: cfg.WebConfig, TrustFile: config.APITrustFile, BalancerFile: config.BalancerFile,
@@ -817,6 +832,9 @@ type installer struct {
 	version string
 	state   *state.Store
 	engine  ctrlrt.Engine
+	// guard is the lock a restore of an app's data holds (install.Deps.Guard);
+	// nil where this controller serves no cd.backup.
+	guard func(app string) (func(), bool)
 	// node is the ID of THIS server, asked afresh for every activation
 	// (wireUp.nodeID): out of the verified list by this server's own Noise
 	// key, and only then out of the configuration.
@@ -919,6 +937,7 @@ func (i installer) deps(ctx context.Context, list *trust.List) install.Deps {
 		LastSeq: i.lastSeq(ctx),
 		KeepSeq: i.keepSeq,
 		Now:     func() int64 { return time.Now().Unix() },
+		Guard:   i.guard,
 	}
 }
 

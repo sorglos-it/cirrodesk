@@ -82,8 +82,17 @@ type Node struct {
 	slot backup.Slot
 }
 
-// Clean removes what a run left in Tmp. Called at every start, before a run.
-func (n *Node) Clean() error { return os.RemoveAll(n.Tmp) }
+// Clean removes what a run that stopped with its process left in Tmp. The
+// controller calls it at its start; it takes the folder's lock, so it never
+// removes what a run of "cd-controller sicherung" is writing right then.
+func (n *Node) Clean() error {
+	unlock, err := n.Store.Lock()
+	if err != nil {
+		return err
+	}
+	defer unlock()
+	return os.RemoveAll(n.Tmp)
+}
 
 // Backup starts a run and answers its name; the run goes on in the background
 // and List says how it ended.
@@ -111,10 +120,18 @@ func (n *Node) Backup(ctx context.Context) (string, error) {
 	if err := n.Store.Room(need); err != nil {
 		return "", err
 	}
+	unlock, err := n.Store.Lock()
+	if err != nil {
+		return "", err
+	}
 	bg := context.WithoutCancel(ctx)
 	err = n.slot.Start(backup.Job{Kind: core.JobBackup, Run: run}, n.Now, func() (string, error) {
+		defer unlock()
 		return n.write(bg, run, apps)
 	})
+	if err != nil {
+		unlock()
+	}
 	return run, err
 }
 
@@ -131,13 +148,14 @@ func (n *Node) backedUp(apps []dbapi.App) []dbapi.App {
 }
 
 func (n *Node) write(ctx context.Context, run string, apps []dbapi.App) (msg string, err error) {
-	if err := n.Clean(); err != nil {
+	// The lock of the folder is held (Backup), so Tmp is this run's.
+	if err := os.RemoveAll(n.Tmp); err != nil {
 		return "", err
 	}
 	if err := os.MkdirAll(n.Tmp, 0o700); err != nil {
 		return "", err
 	}
-	defer n.Clean()
+	defer os.RemoveAll(n.Tmp)
 	r, err := n.Store.Begin(run)
 	if err != nil {
 		return "", err
@@ -284,12 +302,18 @@ func (n *Node) RestoreApp(ctx context.Context, run, app string) error {
 	if store.Newer(p.AppVersion, a.Version) {
 		return ErrNewer
 	}
+	unlock, err := n.Store.Lock()
+	if err != nil {
+		return err
+	}
 	release, ok := n.Locks.Try(app)
 	if !ok {
+		unlock()
 		return backup.ErrBusy
 	}
 	bg := context.WithoutCancel(ctx)
 	err = n.slot.Start(backup.Job{Kind: core.JobRestoreApp, Run: run, App: app}, n.Now, func() (string, error) {
+		defer unlock()
 		err := n.restore(bg, run, idx.Node, a, p)
 		release()
 		if a.Active {
@@ -302,6 +326,7 @@ func (n *Node) RestoreApp(ctx context.Context, run, app string) error {
 	})
 	if err != nil {
 		release()
+		unlock()
 	}
 	return err
 }

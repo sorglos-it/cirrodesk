@@ -114,6 +114,14 @@ type Deps struct {
 	// Installer carries out cd.store/controller/activate (activate.go). nil:
 	// an activate channel ends E_INTERNAL.
 	Installer Installer
+	// Backup carries out cd.backup on this controller (backup.go). nil: the
+	// three actions are not served.
+	Backup Backuper
+	// Guard takes an app while its container is asked about and started
+	// (classes/backup.Locks.Try): a restore of its data holds it for as long
+	// as it runs, and an app channel then ends E_UNREACHABLE. nil: nothing is
+	// held.
+	Guard func(app string) (release func(), ok bool)
 	// MaxApps bounds how many app channels this controller runs at once,
 	// over every tunnel it holds. 0 is DefaultMaxApps; a negative number is
 	// no bound at all, which only a case sets.
@@ -310,6 +318,11 @@ func New(d Deps) *Server {
 	}
 	if d.Updater != nil {
 		s.streams[stageKey] = s.stage
+	}
+	if d.Backup != nil {
+		s.acts[backupKey] = s.backup
+		s.acts[backupListKey] = s.backupList
+		s.acts[restoreAppKey] = s.restoreApp
 	}
 	return s
 }
