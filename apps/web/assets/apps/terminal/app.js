@@ -56,6 +56,8 @@
       cut: "Die Verbindung wurde abgeschnitten.",
       again: "Zum Weiterarbeiten das Fenster schließen und neu öffnen.",
       input: "Eingabe",
+      bar: "Sondertasten", ctrlc: "Strg+C",
+      up: "Pfeil hoch", down: "Pfeil runter", left: "Pfeil links", right: "Pfeil rechts",
     },
     en: {
       connecting: "Connecting …",
@@ -64,6 +66,8 @@
       cut: "The connection was cut off.",
       again: "To carry on, close the window and open it again.",
       input: "Input",
+      bar: "Special keys", ctrlc: "Ctrl+C",
+      up: "Arrow up", down: "Arrow down", left: "Arrow left", right: "Arrow right",
     },
     fr: {
       connecting: "Connexion en cours …",
@@ -72,6 +76,8 @@
       cut: "La connexion a été coupée.",
       again: "Pour continuer, veuillez fermer la fenêtre et la rouvrir.",
       input: "Saisie",
+      bar: "Touches spéciales", ctrlc: "Ctrl+C",
+      up: "Flèche haut", down: "Flèche bas", left: "Flèche gauche", right: "Flèche droite",
     },
     it: {
       connecting: "Connessione in corso …",
@@ -80,6 +86,8 @@
       cut: "La connessione è stata interrotta.",
       again: "Per continuare, chiudi la finestra e riaprila.",
       input: "Immissione",
+      bar: "Tasti speciali", ctrlc: "Ctrl+C",
+      up: "Freccia su", down: "Freccia giù", left: "Freccia sinistra", right: "Freccia destra",
     },
     es: {
       connecting: "Conectando …",
@@ -88,6 +96,8 @@
       cut: "La conexión se ha cortado.",
       again: "Para continuar, cierre la ventana y vuelva a abrirla.",
       input: "Entrada",
+      bar: "Teclas especiales", ctrlc: "Ctrl+C",
+      up: "Flecha arriba", down: "Flecha abajo", left: "Flecha izquierda", right: "Flecha derecha",
     },
   };
   const T = TEXTS[cd.lang] || TEXTS.en;
@@ -104,9 +114,13 @@
   // A DECISION, not a measurement: a shell that prints for an hour must not
   // grow the page for an hour.
   const MAX_BACK = 1000;
-  // A control sequence longer than this is none any program sends; it is
-  // dropped instead of collected.
+  // A control sequence longer than this, or with more parameters, is none any
+  // program sends; it is dropped instead of collected. A parameter is clamped
+  // to MAX_PARAM, and every count it gives is clamped again to the screen, so
+  // "ESC [ 99999999 L" costs one screen of work and no more.
   const MAX_SEQ = 64;
+  const MAX_PARAMS = 16;
+  const MAX_PARAM = 65535;
 
   // FRAMES, read off apps/server-controller/classes/terminal/terminal.go: a
   // keys frame holds 1..MAX_KEYS bytes - zero is no frame and the service ends
@@ -138,8 +152,29 @@
   input.setAttribute("aria-label", T.input);
   // Nothing may be typed before there is a channel to type into.
   input.disabled = true;
+  // A row of the keys a soft keyboard does not have, for touch screens only
+  // (app.css shows it for a coarse pointer). A button takes no focus - its
+  // mousedown is cancelled - so the soft keyboard stays open, and the keys
+  // reach the shell as the physical ones would.
+  const bar = el("div", "bar");
+  bar.setAttribute("role", "group");
+  bar.setAttribute("aria-label", T.bar);
+  for (const [text, name, keys] of [
+    ["Esc", "Esc", () => "\x1b"], ["Tab", "Tab", () => "\t"], [T.ctrlc, T.ctrlc, () => "\x03"],
+    ["←", T.left, () => cursorKey("D")], ["↑", T.up, () => cursorKey("A")],
+    ["↓", T.down, () => cursorKey("B")], ["→", T.right, () => cursorKey("C")],
+  ]) {
+    const b = el("button", null, text);
+    b.type = "button";
+    b.setAttribute("aria-label", name);
+    b.addEventListener("mousedown", (e) => e.preventDefault());
+    b.addEventListener("click", () => {
+      if (!input.disabled) send(keys());
+    });
+    bar.append(b);
+  }
   const hint = el("p", "hint", T.connecting);
-  box.append(input, out, hint);
+  box.append(input, out, bar, hint);
   document.body.append(box);
 
   // putCursor gives the keyboard to the terminal. It ASKS AND THEN LOOKS, and
@@ -433,8 +468,11 @@
       case "s": saved = { cx, cy, attr }; break;
       case "u": ({ cx, cy, attr } = saved); break;
       // Questions a program asks the terminal: where the cursor is, and what
-      // kind of terminal this is. An xterm answers both, and some programs
-      // wait for the answer.
+      // kind of terminal this is. Some programs wait for the answer. These
+      // three are the ONLY answers, each of a fixed form made of numbers this
+      // page counted itself: an answer that wrote back text the other side
+      // chose (the window title of CSI 21 t, DECRQSS) would be keys a program
+      // could type into the shell on the person's behalf.
       case "n":
         if (ps[0] === 6) send(`\x1b[${cy + 1};${cx + 1}R`);
         else if (ps[0] === 5) send("\x1b[0n");
@@ -469,7 +507,11 @@
       } else if (state === ESC) {
         state = GROUND;
         if (ch === "[") { state = CSI; seq = ""; }
-        else if (ch === "]") state = OSC;
+        // OSC (title, colours, the clipboard of OSC 52, the links of OSC 8)
+        // and the strings DCS, SOS, PM and APC are swallowed whole: nothing of
+        // them is kept, so there is no buffer to bound and nothing a program
+        // could make this page say or do.
+        else if ("]PX^_".includes(ch)) state = OSC;
         else if ("()*+#".includes(ch)) state = SKIP;
         else if (ch === "7") saved = { cx, cy, attr };
         else if (ch === "8") ({ cx, cy, attr } = saved);
@@ -485,9 +527,8 @@
           state = GROUND;
           const prefix = /^[?>=<]/.test(seq) ? seq[0] : "";
           const body = seq.slice(prefix.length).replace(/[ -/]+$/, "");
-          if (/^[0-9;:]*$/.test(body)) {
-            csi(prefix, body === "" ? [] : body.split(/[;:]/).map((p) => (p === "" ? 0 : Number(p))), ch);
-          }
+          const ps = body === "" ? [] : body.split(/[;:]/).map((p) => (p === "" ? 0 : Math.min(MAX_PARAM, Number(p))));
+          if (/^[0-9;:]*$/.test(body) && ps.length <= MAX_PARAMS) csi(prefix, ps, ch);
         } else if (seq.length >= MAX_SEQ || code < 0x20) {
           // A broken sequence is dropped and the screen goes on with what
           // follows.
@@ -496,8 +537,6 @@
           seq += ch;
         }
       } else if (state === OSC) {
-        // A title or a colour for the window. Nothing of it is kept: the title
-        // of this window is the shell's, not the service's.
         if (code === 0x07) state = GROUND;
         else if (code === 0x1b) state = OSC_ESC;
       } else if (state === OSC_ESC) {
@@ -773,6 +812,9 @@
     F5: "\x1b[15~", F6: "\x1b[17~", F7: "\x1b[18~", F8: "\x1b[19~",
     F9: "\x1b[20~", F10: "\x1b[21~", F11: "\x1b[23~", F12: "\x1b[24~",
   };
+  function cursorKey(k) {
+    return (appCursor ? "\x1bO" : "\x1b[") + k;
+  }
   const CURSOR_KEYS = { ArrowUp: "A", ArrowDown: "B", ArrowRight: "C", ArrowLeft: "D", Home: "H", End: "F" };
 
   // keyOf is what one keydown sends, or null when the browser should go on
@@ -799,7 +841,7 @@
       return null;
     }
     if (e.ctrlKey || e.altKey) return null;
-    if (Object.hasOwn(CURSOR_KEYS, e.key)) return (appCursor ? "\x1bO" : "\x1b[") + CURSOR_KEYS[e.key];
+    if (Object.hasOwn(CURSOR_KEYS, e.key)) return cursorKey(CURSOR_KEYS[e.key]);
     if (Object.hasOwn(SPECIAL, e.key)) return SPECIAL[e.key];
     return null;
   }
@@ -815,12 +857,26 @@
 
   // Text: typed, composed, pasted. Taken out of the field the moment it is
   // there, so the field never shows what was typed. A pasted line break is the
-  // Enter key, as in an xterm.
+  // Enter key, as in an xterm; every other control character is taken out, so
+  // a paste is text and never keys - an ESC in a copied page would otherwise
+  // drive vi or a shell's line editor. There is no bracketed paste here
+  // (CSI ? 2004 h is not followed), so no paste can break out of one either.
   const flush = () => {
     const text = input.value;
     input.value = "";
-    if (text !== "") send(text.replace(/\r?\n/g, "\r"));
+    const clean = text.replace(/\r?\n/g, "\r").replace(/[\x00-\x08\x0a-\x0c\x0e-\x1f\x7f]/g, "");
+    if (clean !== "") send(clean);
   };
+  // A soft keyboard often sends no keydown for Backspace and Enter (keyCode
+  // 229), and the field is always empty, so there is nothing to delete: the
+  // intent arrives as beforeinput, and becomes the key.
+  input.addEventListener("beforeinput", (e) => {
+    const k = e.inputType === "deleteContentBackward" ? "\x7f"
+      : e.inputType === "insertLineBreak" || e.inputType === "insertParagraph" ? "\r" : null;
+    if (k === null) return;
+    e.preventDefault();
+    send(k);
+  });
   input.addEventListener("input", (e) => {
     if (!e.isComposing) flush();
   });

@@ -2,18 +2,26 @@
    shell's stylesheet, for the same reason the calculator's does: the frame has
    an origin of its own, so nothing of shell.css reaches in here. The shell
    writes data-theme on <html> before the first paint; app.js keeps it and
-   --accent current from what cd.js reports. */
+   --accent current from what cd.js reports.
+
+   The SCREEN has colours of its own (--screen-*, --c0..--c15), on purpose not
+   among the names the shell paints into a frame (appframe.js, APP_COLORS):
+   the sixteen colours are measured against this background, and the shell's
+   field colour (dark #383838, 06.12.2026) would leave four of them under
+   4.5:1. */
 :root{
   --win-bg:#1e2430; --win-fg:#e8ecf3; --win-border:#38414f;
   --field-bg:#151a23; --muted:#97a3b6; --accent:#2f7de1; --alarm:#ff7b72;
-  --c0:#3b4252; --c1:#ff6b6b; --c2:#7ccf6b; --c3:#e5c07b; --c4:#61a6ff; --c5:#c678dd; --c6:#56c8d8; --c7:#d0d6e0;
-  --c8:#6b7689; --c9:#ff8f8f; --c10:#9be58a; --c11:#f2d68f; --c12:#8cc0ff; --c13:#dba0ec; --c14:#7fdcea; --c15:#ffffff;
+  --screen-bg:#151a23; --screen-fg:#e8ecf3;
+  --c0:#7d889b; --c1:#ff6b6b; --c2:#7ccf6b; --c3:#e5c07b; --c4:#61a6ff; --c5:#c678dd; --c6:#56c8d8; --c7:#d0d6e0;
+  --c8:#8d98ab; --c9:#ff8f8f; --c10:#9be58a; --c11:#f2d68f; --c12:#8cc0ff; --c13:#dba0ec; --c14:#7fdcea; --c15:#ffffff;
 }
 html[data-theme="light"]{
   --win-bg:#f6f8fb; --win-fg:#16202e; --win-border:#c9d3e0;
   --field-bg:#ffffff; --muted:#5b6a80; --alarm:#b3261e;
+  --screen-bg:#ffffff; --screen-fg:#16202e;
   --c0:#16202e; --c1:#b3261e; --c2:#1e7a1e; --c3:#8a6100; --c4:#1d5fbf; --c5:#8b2fa8; --c6:#0d7480; --c7:#5b6a80;
-  --c8:#4a5568; --c9:#d0342c; --c10:#2a9a2a; --c11:#a87700; --c12:#2f7de1; --c13:#a83fc7; --c14:#13909e; --c15:#8a96a8;
+  --c8:#4a5568; --c9:#d0342c; --c10:#1f821f; --c11:#8f6600; --c12:#2468c8; --c13:#a83fc7; --c14:#0e7a86; --c15:#5f6b7d;
 }
 *{box-sizing:border-box}
 html,body{height:100%;margin:0}
@@ -28,7 +36,7 @@ body{font:14px/1.45 "Segoe UI",system-ui,-apple-system,Roboto,sans-serif;
    not the box's. It is the one part of this page that may be selected and
    copied - everything else is a control. */
 .term .out{flex:1;overflow:auto;min-height:0;margin:0;padding:8px 10px;
-           background:var(--field-bg);border:1px solid var(--win-border);border-radius:8px;
+           background:var(--screen-bg);color:var(--screen-fg);border:1px solid var(--win-border);border-radius:8px;
            font:13px/1.35 ui-monospace,"Cascadia Mono",Consolas,"DejaVu Sans Mono",monospace;
            scrollbar-gutter:stable;-webkit-user-select:text;user-select:text}
 /* One row of the screen per element, exactly one line high, so the rows the
@@ -36,7 +44,9 @@ body{font:14px/1.45 "Segoe UI",system-ui,-apple-system,Roboto,sans-serif;
    the service was told, so nothing wraps here: the wrapping is the
    terminal's. */
 .term .out div{height:1.35em;white-space:pre;overflow:hidden}
-.term:focus-within .out{border-color:var(--accent)}
+/* The field that takes the keys cannot be seen, so the screen carries the
+   focus ring for it: where the keys go is what has to be visible. */
+.term:focus-within .out{outline:2px solid var(--accent);outline-offset:1px}
 
 /* The keyboard goes into this field, and it never holds a character long
    enough to be seen (app.js). It stays in the layout, 1px and transparent,
@@ -47,15 +57,18 @@ body{font:14px/1.45 "Segoe UI",system-ui,-apple-system,Roboto,sans-serif;
 
 /* The cursor: a block while the terminal has the keyboard, an outline when it
    has not, so the person can tell whether a key will land here. */
-.term .cur{background:var(--win-fg);color:var(--field-bg)}
+.term .cur{background:var(--screen-fg);color:var(--screen-bg)}
 .term:not(:focus-within) .cur{background:none;color:inherit;outline:1px solid var(--muted);outline-offset:-1px}
 
 /* The sixteen colours a program may ask for, as classes out of this fixed
    list (app.js, classOf). fi and bi are the default colours swapped, for
-   inverse text without a colour of its own. */
+   inverse text without a colour of its own. Every one of the sixteen reads
+   at 4.5:1 or more on the screen's background in both themes, measured
+   (terminal.spec.js) - which is why "black" is grey on the dark screen and
+   "white" grey on the light one: a colour that vanishes is text nobody reads. */
 .term .bo{font-weight:700}
 .term .ul{text-decoration:underline}
-.term .fi{color:var(--field-bg)} .term .bi{background:var(--win-fg)}
+.term .fi{color:var(--screen-bg)} .term .bi{background:var(--screen-fg)}
 .term .f0{color:var(--c0)} .term .b0{background:var(--c0)}
 .term .f1{color:var(--c1)} .term .b1{background:var(--c1)}
 .term .f2{color:var(--c2)} .term .b2{background:var(--c2)}
@@ -72,6 +85,15 @@ body{font:14px/1.45 "Segoe UI",system-ui,-apple-system,Roboto,sans-serif;
 .term .f13{color:var(--c13)} .term .b13{background:var(--c13)}
 .term .f14{color:var(--c14)} .term .b14{background:var(--c14)}
 .term .f15{color:var(--c15)} .term .b15{background:var(--c15)}
+
+/* The keys a soft keyboard lacks (app.js). Only where the pointer is a
+   finger: on a machine with a keyboard they would be controls nobody needs,
+   and Tab cannot reach them anyway - it belongs to the shell. */
+.term .bar{display:none;gap:6px;flex-wrap:wrap}
+@media (pointer:coarse){ .term .bar{display:flex} }
+.term .bar button{min-width:44px;min-height:36px;padding:4px 10px;border-radius:7px;
+                  border:1px solid var(--win-border);background:var(--field-bg);color:var(--win-fg);
+                  font:13px/1 ui-monospace,"Cascadia Mono",Consolas,"DejaVu Sans Mono",monospace}
 
 .term .hint{margin:0;color:var(--muted);font-size:12px}
 .term .fail{margin:0;color:var(--alarm);font-size:13px}

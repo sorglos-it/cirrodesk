@@ -272,7 +272,10 @@ function terminalStream(h) {
         line = "";
         // The hook wins over the table: a case about what the shell and the
         // app do with the bytes of a service has to be able to choose them.
-        answer(h.output !== "" ? h.output : shellAnswer(done));
+        // Read anew at every line, so one channel can be fed many answers (the
+        // fuzz case of the terminal's screen).
+        const output = hooks().output;
+        answer(output !== "" ? output : shellAnswer(done));
       } else if (ch === "\x7f") {
         if (line === "") continue;
         line = line.slice(0, -1);
