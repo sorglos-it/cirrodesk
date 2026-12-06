@@ -298,10 +298,14 @@ function nodeID(name, l) {
 // security decision and it belongs to the person who owns the installation,
 // not to this file: a default would hand the right out in the one moment
 // nobody is looking, and there is no way back out of a right nobody noticed
-// being given. So nothing is ticked, the question says what a tick means, and
-// the surface takes a server in even when nothing is ticked - and then says so
-// in the sentence it answers with, because a server that can do nothing is
-// worth saying out loud.
+// being given. So the only box that starts ticked is the one of the person
+// taking the controller in, and only for a controller that is not in the list
+// yet (rootPicker, mine, V1.2 point 71): whoever signs the list holds the
+// installation anyway, so that tick adds no power. No role and no other user is
+// ever pre-ticked. The question says what a tick means, and the surface takes
+// a server in even when nothing is ticked - and then says so in the sentence
+// it answers with, because a server that can do nothing is worth saying out
+// loud.
 //
 // A USER AND A ROLE ARE NOT THE SAME GIFT, and the question says which is
 // which: a user names the one person, a role names every present AND future
@@ -1672,8 +1676,11 @@ class Users {
           ? t("users.join.done.none", { name: n.name })
           : t("users.join.done.root", { name: n.name, list: [...want.rootUsers.map((uid) => userOf(v.list, uid)),
             ...want.rootRoles.map((r) => t("users.role.named", { name: r }))].join(", ") });
-        Users.say(box, this.keep);
-        from.disabled = true;
+        // The waiting lists are asked again (A7): the server that was just
+        // taken in must not stand in "wartend" any more, and the desktop's
+        // tell during joinNode came BEFORE this.keep was set, so it could not
+        // have carried the sentence over.
+        this.rebuild("servers");
       },
       failed: t("users.join.failed"),
       msg: box.querySelector(".note"),
@@ -1709,8 +1716,7 @@ class Users {
           });
         });
         this.keep = t("users.joinapi.done", { name: n.node });
-        Users.say(box, this.keep);
-        from.disabled = true;
+        this.rebuild("servers");
       },
       failed: t("users.join.failed"),
       msg: box.querySelector(".note"),

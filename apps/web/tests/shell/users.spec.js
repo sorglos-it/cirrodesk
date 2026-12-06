@@ -502,6 +502,12 @@ async function mount(page, cfg = {}) {
 
 const app = (page) => page.locator("#mount");
 
+// What the server panel says about the take-up that just finished. The panel is
+// built again after it (A7: the waiting lists are asked again), so the sentence
+// stands in the panel's own status line and not in the section of the row that
+// was clicked - that row is gone.
+const said = (page) => app(page).locator("[role=tabpanel]:not([hidden]) > p.note");
+
 async function openTab(page, name) {
   await app(page).getByRole("tab", { name, exact: true }).click();
 }
@@ -708,7 +714,7 @@ test("the trust list goes over cd.users/api/trust as one signed version", async 
   await sign(page);
   // The sentence says the rest too: the box of the person doing this starts
   // ticked (V1.2 point 71), so the answer names them and nobody else.
-  await expect(app(page).locator(".pending .note")).toHaveText(
+  await expect(said(page)).toHaveText(
     "Der Server »dienste« ist aufgenommen. Aufgaben mit Systemrechten dürfen dort: admin.");
 
   const sent = await page.evaluate(async () => {
@@ -753,14 +759,14 @@ test("two servers taken in one after the other give n+1 and n+2, not two at one 
     await app(page).getByRole("button", { name: "Server dienste aufnehmen" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Server aufnehmen" }).click();
     await sign(page);
-    await expect(app(page).locator(".pending .note"))
+    await expect(said(page))
       .toHaveText("Der Server »dienste« ist aufgenommen. "
         + "Aufgaben mit Systemrechten dürfen dort: admin.");
 
     await app(page).getByRole("button", { name: "Server api-2 aufnehmen" }).click();
     await page.getByRole("dialog").getByRole("button", { name: "Server aufnehmen" }).click();
     await sign(page);
-    await expect(app(page).locator(".pendapi .note"))
+    await expect(said(page))
       .toHaveText("Der Server »api-2« ist aufgenommen.");
 
     const out = await page.evaluate(async () => {
@@ -787,6 +793,26 @@ test("two servers taken in one after the other give n+1 and n+2, not two at one 
     expect(out.hints).toEqual([2, 3]);
     expect(out.inForce).toBe(3);
   });
+
+// A7: after "Aufnehmen" the two waiting lists are asked again, and the sentence
+// that says what happened survives the rebuild. The harness has no desktop to
+// tell the change, so only the surface's own asking can make these calls.
+test("taking a server in asks the waiting lists again", async ({ page }) => {
+  await skipWithoutLogin(page);
+  await mount(page, { signable: true });
+  await openTab(page, "Server");
+  const asked = () => page.evaluate(() => ({
+    pending: window.__cdCalls.filter((c) => c.name === "pending").length,
+    api: window.__cdCalls.filter((c) => c.name === "pending-api").length,
+  }));
+  const before = await asked();
+  expect(before).toEqual({ pending: 1, api: 1 });
+  await app(page).getByRole("button", { name: "Server dienste aufnehmen" }).click();
+  await page.getByRole("dialog").getByRole("button", { name: "Server aufnehmen" }).click();
+  await sign(page);
+  await expect(said(page)).toContainText("Der Server »dienste« ist aufgenommen.");
+  expect(await asked()).toEqual({ pending: 2, api: 2 });
+});
 
 test("a version this browser did not follow to stops the surface instead of forking it",
   async ({ page }) => {
@@ -1683,7 +1709,7 @@ test("the box of the person taking the server in starts ticked, and only theirs"
     await expect(dlg).toContainText("Ihr Haken ist gesetzt.");
     await dlg.getByRole("button", { name: "Server aufnehmen" }).click();
     await sign(page);
-    await expect(app(page).locator(".pending .note")).toHaveText(
+    await expect(said(page)).toHaveText(
       "Der Server »dienste« ist aufgenommen. Aufgaben mit Systemrechten dürfen dort: admin.");
     const first = await sentRoot(page, "dienste");
     expect(first.users).toEqual([first.me]);
@@ -1708,7 +1734,7 @@ test("the tick can be taken off again, and then the server grants root to nobody
     expect(await dlg.locator(".rootpick input:checked").count()).toBe(0);
     await dlg.getByRole("button", { name: "Server aufnehmen" }).click();
     await sign(page);
-    await expect(app(page).locator(".pending .note")).toHaveText(
+    await expect(said(page)).toHaveText(
       "Der Server »dienste« ist aufgenommen. Auf diesem Server darf noch niemand Apps einrichten.");
     const got = await sentRoot(page, "dienste");
     expect(got.count).toBe(1);
@@ -1728,7 +1754,7 @@ test("the person ticked at the take-up is the one who may run root tasks there",
       .check();
     await dlg.getByRole("button", { name: "Server aufnehmen" }).click();
     await sign(page);
-    await expect(app(page).locator(".pending .note")).toHaveText(
+    await expect(said(page)).toHaveText(
       "Der Server »dienste« ist aufgenommen. Aufgaben mit Systemrechten dürfen dort: admin.");
     const got = await sentRoot(page, "dienste");
     // WHOSE SESSION THIS IS, asked of the page and not written down here: the
@@ -1760,7 +1786,7 @@ test("a role can be ticked instead, and then it is the role that stands in the l
       .uncheck();
     await dlg.getByRole("button", { name: "Server aufnehmen" }).click();
     await sign(page);
-    await expect(app(page).locator(".pending .note")).toHaveText(
+    await expect(said(page)).toHaveText(
       "Der Server »dienste« ist aufgenommen. Aufgaben mit Systemrechten dürfen dort: Rolle admin.");
     const got = await sentRoot(page, "dienste");
     expect(got.users).toEqual([]);
@@ -1783,7 +1809,7 @@ test("a listed server carries no root lists at all where it is an API server",
     expect(await dlg.locator(".rootpick").count()).toBe(0);
     await dlg.getByRole("button", { name: "Server aufnehmen" }).click();
     await sign(page);
-    await expect(app(page).locator(".pendapi .note"))
+    await expect(said(page))
       .toHaveText("Der Server »api-2« ist aufgenommen.");
     const got = await sentRoot(page, "api-2");
     expect(got.users).toEqual([]);
