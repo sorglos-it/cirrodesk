@@ -446,6 +446,37 @@ func TestAppsRoundTrip(t *testing.T) {
 	}
 }
 
+// TestAppsTakeOnlyAnImageTheEngineWouldTake: the image of a row is handed to
+// Engine.RemoveImage, so it is held to the one grammar runtime has for a
+// reference (runtime.ValidRef), on the way in and on the way out.
+func TestAppsTakeOnlyAnImageTheEngineWouldTake(t *testing.T) {
+	ctx := context.Background()
+	s := newStore(t)
+	for _, ref := range []string{"", "cd/terminal:1.0.0"} {
+		if err := s.PutApp(ctx, dbapi.App{ID: "org.sorglos.wiki", Version: "1.0.0", Image: ref}); err != nil {
+			t.Errorf("image %q: %v", ref, err)
+		}
+		if a, err := s.App(ctx, "org.sorglos.wiki"); err != nil || a.Image != ref {
+			t.Errorf("image %q read back as %q, %v", ref, a.Image, err)
+		}
+	}
+	// An option for the engine, two arguments in one, a tag inside a tag, no tag.
+	for _, ref := range []string{"--rm", "cd/terminal:1.0.0 x", "cd/a:b:c", "cd/terminal"} {
+		if err := s.PutApp(ctx, dbapi.App{ID: "org.sorglos.wiki", Version: "1.0.0", Image: ref}); !errors.Is(err, dbapi.ErrInvalid) {
+			t.Errorf("PutApp with image %q: %v, want ErrInvalid", ref, err)
+		}
+	}
+	db := memstore.New()
+	raw := New(db)
+	t.Cleanup(func() { _ = raw.Close() })
+	if err := db.AppPut(ctx, dbapi.App{ID: "org.sorglos.wiki", Version: "1.0.0", Image: "--rm"}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := raw.App(ctx, "org.sorglos.wiki"); !errors.Is(err, ErrDocument) {
+		t.Errorf("App with an image that is none: %v, want ErrDocument", err)
+	}
+}
+
 // TestAppsRefuseDamagedRow writes past the store, the way a broken database or
 // a root shell would: an app row is input from outside on the way out too.
 func TestAppsRefuseDamagedRow(t *testing.T) {
