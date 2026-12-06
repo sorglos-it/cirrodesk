@@ -260,12 +260,11 @@ func (s *store) query(ctx context.Context, fn func() error) error {
 // matched. That writing the same values again counts as a hit and does not
 // turn into an INSERT is the driver's word and not this method's: the driver
 // has to count the rows the UPDATE matched and not the ones it really
-// changed, which on MariaDB is the ClientFoundRows flag of the DSN. No
-// MariaDB connection is opened anywhere in this repository yet, so nothing
-// sets it today, and whoever writes that DSN has to - the same debt LockTake
-// names.
+// changed, which on MariaDB is the ClientFoundRows flag of the DSN. nodeConfig
+// in classes/mariadb sets it today, and every other DSN written for this
+// store has to as well - the same flag LockTake names.
 //
-// Whoever writes it owes something before it, and this is the place that says
+// Whoever writes such a DSN owes something before it, and this is the place that says
 // so, because after the connection stands it is too late. UserPut had this
 // very shape and stopped resting on the count: it asks the database whether a
 // row carries this key instead of reading it off n, and so it answers the
