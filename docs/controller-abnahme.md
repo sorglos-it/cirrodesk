@@ -357,6 +357,9 @@ mehr sucht. Jeder Punkt kommt aus dem Bericht der Aufgabe, die ihn gemessen hat.
     berichtigt. **Die Zahl selbst liegt in eingefrorenem `shared/tunnel` und ist nicht
     geändert.** Wer über `hidepid` oder über die Dauer des Codes entscheidet, entscheidet hier.
 
+    **Entschieden am 24.10.2026:** eine Stunde (`docs/thomas-entscheidet.md`, Frage 18). Gebaut
+    am 02.12.2026: `tunnel.PairLifetime = 3600`, gehalten von `TestAPairCodeIsGoodForOneHour`.
+
 ## Was ungemessen bleibt
 
 Abschließend, damit niemand es für geprüft hält:

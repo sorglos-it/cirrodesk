@@ -29,9 +29,8 @@ async function area(shell) {
 async function openApp(shell, name) {
   await shell.getByRole("button", { name: "Start" }).click();
   await shell.getByRole("menuitem", { name, exact: true }).click();
-  // By the name in the TITLE BAR and not by any text the window holds: the app
-  // store's own surface says "Rechner" as well - about a machine - and since
-  // task 25 it lists the Rechner among the apps of the store, so a window
+  // By the name in the TITLE BAR and not by any text the window holds: since
+  // task 25 the app store lists the Terminal among the apps of the store, so a window
   // matched by its text would be two windows as soon as both stand open.
   return shell.locator(".win").filter({ has: shell.locator(".titlebar .t", { hasText: name }) });
 }
@@ -68,7 +67,7 @@ const geom = (win) => win.evaluate((w) => ({
 }));
 
 test("a window docks to the left edge and fills half the desktop", async ({ shell }) => {
-  const win = await openApp(shell, "Rechner");
+  const win = await openApp(shell, "Terminal");
   const a = await area(shell);
   await place(win, 300, 200, 360, 260);
   const hint = await dragBarTo(shell, win, 3, a.top + 300);
@@ -81,7 +80,7 @@ test("a window docks to the left edge and fills half the desktop", async ({ shel
 });
 
 test("a window docks to the right edge and fills the other half", async ({ shell }) => {
-  const win = await openApp(shell, "Rechner");
+  const win = await openApp(shell, "Terminal");
   const a = await area(shell);
   await place(win, 300, 200, 360, 260);
   const hint = await dragBarTo(shell, win, a.w - 3, a.top + 300);
@@ -94,7 +93,7 @@ test("a window docks to the right edge and fills the other half", async ({ shell
 });
 
 test("a window docked at the top edge fills the whole desktop", async ({ shell }) => {
-  const win = await openApp(shell, "Rechner");
+  const win = await openApp(shell, "Terminal");
   const a = await area(shell);
   await place(win, 300, 200, 360, 260);
   const hint = await dragBarTo(shell, win, Math.round(a.w / 2), a.top + 3);
@@ -106,7 +105,7 @@ test("a window docked at the top edge fills the whole desktop", async ({ shell }
 });
 
 test("a window dropped in the middle docks nowhere", async ({ shell }) => {
-  const win = await openApp(shell, "Rechner");
+  const win = await openApp(shell, "Terminal");
   const a = await area(shell);
   await place(win, 300, 200, 360, 260);
   const hint = await dragBarTo(shell, win, Math.round(a.w / 2), a.top + Math.round(a.h / 2));
@@ -122,7 +121,7 @@ test("a window dropped in the middle docks nowhere", async ({ shell }) => {
 // window.js and a test that drags only the corner leaves four of them
 // unwatched.
 test("every edge of a window pulls it bigger and smaller", async ({ shell }) => {
-  const win = await openApp(shell, "Rechner");
+  const win = await openApp(shell, "Terminal");
   const pull = async (dir, dx, dy) => {
     await place(win, 400, 200, 400, 300);
     const h = win.locator(".rs." + dir);
@@ -148,7 +147,7 @@ test("every edge of a window pulls it bigger and smaller", async ({ shell }) => 
 });
 
 test("a window never gets smaller than 240 x 150", async ({ shell }) => {
-  const win = await openApp(shell, "Rechner");
+  const win = await openApp(shell, "Terminal");
   await place(win, 400, 200, 400, 300);
   const h = win.locator(".rs.se");
   const hb = await h.boundingBox();
@@ -166,14 +165,14 @@ test("a window never gets smaller than 240 x 150", async ({ shell }) => {
 });
 
 test("a maximized window has no handles to pull", async ({ shell }) => {
-  const win = await openApp(shell, "Rechner");
+  const win = await openApp(shell, "Terminal");
   await win.getByRole("button", { name: "Maximieren" }).click();
   await expect(win).toHaveClass(/max/);
   await expect(win.locator(".rs.se")).toBeHidden();
 });
 
 test("Fenster anordnen lays the windows out without overlap", async ({ shell }) => {
-  await openApp(shell, "Rechner");
+  await openApp(shell, "Terminal");
   await openApp(shell, "App-Store");
   await openApp(shell, "Benutzer und Rechte");
   const a = await area(shell);
@@ -206,17 +205,17 @@ test("Fenster anordnen lays the windows out without overlap", async ({ shell }) 
 });
 
 test("Fenster anordnen leaves a minimized window minimized", async ({ shell }) => {
-  const calc = await openApp(shell, "Rechner");
+  const term = await openApp(shell, "Terminal");
   await openApp(shell, "App-Store");
   await openApp(shell, "Benutzer und Rechte");
-  await calc.getByRole("button", { name: "Minimieren" }).click();
-  await expect(calc).toBeHidden();
-  const before = await calc.evaluate((w) => w.style.left + "/" + w.style.top);
+  await term.getByRole("button", { name: "Minimieren" }).click();
+  await expect(term).toBeHidden();
+  const before = await term.evaluate((w) => w.style.left + "/" + w.style.top);
   await shell.getByRole("button", { name: "Start" }).click();
   await shell.getByRole("button", { name: "Fenster anordnen" }).click();
   await shell.waitForTimeout(300);
-  await expect(calc).toBeHidden();
-  expect(await calc.evaluate((w) => w.style.left + "/" + w.style.top)).toBe(before);
+  await expect(term).toBeHidden();
+  expect(await term.evaluate((w) => w.style.left + "/" + w.style.top)).toBe(before);
   // The two that are on screen share the desktop between them.
   const a = await area(shell);
   expect(await shell.locator(".win:not(.min)").evaluateAll((ws) => ws.map((w) => w.style.width + "x" + w.style.height)))
@@ -224,10 +223,10 @@ test("Fenster anordnen leaves a minimized window minimized", async ({ shell }) =
 });
 
 test("Alle schließen closes every window and empties the taskbar", async ({ shell }) => {
-  const calc = await openApp(shell, "Rechner");
+  const term = await openApp(shell, "Terminal");
   await openApp(shell, "App-Store");
   await openApp(shell, "Benutzer und Rechte");
-  await calc.getByRole("button", { name: "Minimieren" }).click();
+  await term.getByRole("button", { name: "Minimieren" }).click();
   await expect(shell.locator(".win")).toHaveCount(3);
   await shell.getByRole("button", { name: "Start" }).click();
   await shell.getByRole("button", { name: "Alle schließen" }).click();
@@ -237,7 +236,7 @@ test("Alle schließen closes every window and empties the taskbar", async ({ she
   await expect(shell.locator("#tasks .task")).toHaveCount(0);
   await expect(shell.locator("#startmenu")).not.toHaveClass(/open/);
   // And the desktop is still a desktop afterwards.
-  await openApp(shell, "Rechner");
+  await openApp(shell, "Terminal");
   await expect(shell.locator(".win")).toHaveCount(1);
 });
 
@@ -248,12 +247,12 @@ test("Alle schließen with nothing open does nothing and breaks nothing", async 
   await shell.getByRole("button", { name: "Start" }).click();
   await shell.getByRole("button", { name: "Fenster anordnen" }).click();
   await expect(shell.locator(".win")).toHaveCount(0);
-  await openApp(shell, "Rechner");
+  await openApp(shell, "Terminal");
   await expect(shell.locator(".win")).toHaveCount(1);
 });
 
 test("a window left outside is pulled back when the desktop shrinks", async ({ shell }) => {
-  const win = await openApp(shell, "Rechner");
+  const win = await openApp(shell, "Terminal");
   await place(win, 900, 600, 300, 150);
   await shell.setViewportSize({ width: 700, height: 500 });
   // The desktop answers the resize event; give the layout a frame.
@@ -270,7 +269,7 @@ test("a window left outside is pulled back when the desktop shrinks", async ({ s
 });
 
 test("a maximized window keeps filling the desktop when it changes size", async ({ shell }) => {
-  const win = await openApp(shell, "Rechner");
+  const win = await openApp(shell, "Terminal");
   await win.getByRole("button", { name: "Maximieren" }).click();
   for (const size of [{ width: 700, height: 500 }, { width: 1100, height: 900 }]) {
     await shell.setViewportSize(size);
@@ -288,7 +287,7 @@ test("a double click on the title bar maximizes and restores, over and over", as
   // K1. Four double clicks used to leave the window maximized four times:
   // pointerdown tore the maximized window loose and dblclick put it straight
   // back. This is the first gesture anybody tries on a window.
-  const win = await openApp(shell, "Rechner");
+  const win = await openApp(shell, "Terminal");
   await place(win, 300, 200, 360, 260);
   const bar = win.locator(".titlebar");
   // 20 px in from the right end of a bar 360 wide: clear of the buttons, which
@@ -311,7 +310,7 @@ test("a maximized window torn loose keeps the spot that was grabbed", async ({ s
   // K2. The width was read in the middle of the .win.anim cross-fade, so it
   // was still the maximized one and the window jumped to left:0 - the left
   // edge of the screen, where it is easy to lose.
-  const win = await openApp(shell, "Rechner");
+  const win = await openApp(shell, "Terminal");
   const a = await area(shell);
   await place(win, 300, 200, 360, 260);
   await win.getByRole("button", { name: "Maximieren" }).click();
@@ -338,7 +337,7 @@ test("a press on a maximized title bar alone does not tear it loose", async ({ s
   // The other half of K1: only a real drag tears a maximized window loose.
   // A press that goes nowhere is a click, and a click on a title bar does
   // nothing at all.
-  const win = await openApp(shell, "Rechner");
+  const win = await openApp(shell, "Terminal");
   await win.getByRole("button", { name: "Maximieren" }).click();
   await expect(win).toHaveClass(/max/);
   await shell.waitForTimeout(300);
@@ -354,7 +353,7 @@ test("a press on a maximized title bar alone does not tear it loose", async ({ s
 test("pulling the north edge past the top leaves the bottom edge where it was", async ({ shell }) => {
   // K4. The top was clamped at the desktop's edge but the height kept
   // growing, so the bottom edge walked down the screen with it.
-  const win = await openApp(shell, "Rechner");
+  const win = await openApp(shell, "Terminal");
   await place(win, 400, 10, 400, 300);
   const h = win.locator(".rs.n");
   const hb = await h.boundingBox();
@@ -384,7 +383,7 @@ test("pulling the north edge past the top leaves the bottom edge where it was", 
 // a hand that keeps going, and the pointer leaving the desktop is the normal
 // case of this gesture.
 test("a window cannot be pushed over any edge of the desktop", async ({ shell }) => {
-  const win = await openApp(shell, "Rechner");
+  const win = await openApp(shell, "Terminal");
   await expect(win).toBeVisible();
   const a = await area(shell);
 
@@ -440,10 +439,10 @@ test("a desktop that shrinks pulls a whole window back in, not just its corner",
   // desktop and leave the rest of the window off the screen. The same clamp
   // as the drag now, so a window that was inside stays inside.
   //
-  // The Rechner opens 560 x 400 and the desktop below is wider than that: the
+  // The Terminal opens 600 x 360 and the desktop below is wider than that: the
   // window FITS, which is the case this measures. The one that does not fit
   // is the case below it.
-  const win = await openApp(shell, "Rechner");
+  const win = await openApp(shell, "Terminal");
   await expect(win).toBeVisible();
   await shell.setViewportSize({ width: 640, height: 520 });
   await shell.waitForTimeout(300);

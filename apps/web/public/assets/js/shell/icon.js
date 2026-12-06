@@ -114,7 +114,6 @@ const BY_APP = {
   "cd.users": "benutzer",
   "org.sorglos.terminal": "terminal",
   "org.sorglos.uhr": "uhr",
-  "org.sorglos.calculator": "rechner",
 };
 
 // The two states the desktop already knows (core.AppUnreachable,

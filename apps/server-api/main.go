@@ -6,6 +6,8 @@
 //	cd-api -join <code>        join an installation and fetch its shared keys
 //	cd-api migrate -node <id>  bring the database schema up to this release
 //	cd-api backup <file>       write a copy of the database to <file>
+//	cd-api anchor              root only: set the trust anchor outside the
+//	                           database to the newest version in the database
 //
 // migrate is a subcommand of this program and not a library the controller
 // calls: one runner over one schema (Verträge V1.2, Punkt 28). The controller
@@ -27,8 +29,11 @@ import (
 
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/apitls"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/dbopen"
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/dbwait"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/join"
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/journal"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/server"
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/state"
 	"github.com/sorglos-it/cirrodesk/shared/config"
 
 	// The database part of this installation. Blank, because nothing of this
@@ -92,6 +97,8 @@ func run(args []string) int {
 		return migrate(ctx, *node, os.Stdin)
 	case cmd == "backup":
 		return backupRun(ctx, *path, arg)
+	case cmd == "anchor":
+		return anchorRun(ctx, *path)
 	case *joinCode != "":
 		return joinRun(ctx, *path, *joinCode)
 	}
@@ -131,7 +138,7 @@ func subcommand(args []string) (rest []string, cmd, arg string, ok bool) {
 		// two and say nothing about the other.
 		switch {
 		case cmd == "":
-			if a != "migrate" && a != "backup" {
+			if a != "migrate" && a != "backup" && a != "anchor" {
 				fmt.Fprintf(os.Stderr, "cd-api: unbekannter Befehl %q\n", a)
 				return nil, "", "", false
 			}
@@ -350,5 +357,69 @@ func backupRun(ctx context.Context, path, target string) int {
 		"Er steht in %s. Ohne diese Konfiguration lässt sich die Sicherung auf keinem\n"+
 		"Rechner mehr öffnen - von niemandem, auch nicht von CirroDesk. Bewahren Sie\n"+
 		"beide Dateien auf, und den Schlüssel an einem anderen Ort als die Sicherung.\n", path)
+	return 0
+}
+
+// anchorRun is cd-api anchor, the way back of A29 (E). After a backup of the
+// database was put back, the trust anchor outside it (config.AnchorFile) can
+// name a version the database no longer holds, and every API of this server
+// answers E_NOT_SET_UP. This sets the anchor onto the newest version in the
+// database, once that list verified from version 1 on (state.ResetAnchor), and
+// says so in the journal: which file, from which version to which.
+//
+// Root's step and nobody else's, said here before anything is opened: the
+// file decides which trust list the APIs of this server take, and the refusal
+// of the file system would come later and name less. os.Geteuid is -1 on
+// windows, so it refuses there as well.
+//
+// A journal that does not answer does not undo the step: the anchor is set by
+// then, and a way back that fails over its own record is the wall this step is
+// for. The line goes to stdout either way, and stderr says it missed the
+// journal.
+func anchorRun(ctx context.Context, path string) int {
+	if os.Geteuid() != 0 {
+		fmt.Fprintln(os.Stderr, "cd-api: anchor darf nur root aufrufen.")
+		return 1
+	}
+	cfg, ok := load(path)
+	if !ok {
+		return 1
+	}
+	// As server.Build opens it, and for its reasons: the deadline of the
+	// start, and no error text, which may carry the address of the database.
+	octx, ocancel := dbwait.Start(ctx)
+	db, err := dbopen.Open(octx, cfg.DB, dbopen.OwnerOf(cfg.Node))
+	ocancel()
+	if err != nil {
+		slog.Error("die Datenbank ist nicht erreichbar; der Anker bleibt, wie er war")
+		return 1
+	}
+	defer db.Close()
+	s := state.New(cfg, db, nil, nil)
+	was := "keine lesbare Datei"
+	if a, err := config.LoadAnchor(s.AnchorPath()); err == nil {
+		was = fmt.Sprintf("Fassung %d, %s", a.Seq, tunnel.Fingerprint(a.Hash))
+	}
+	a, err := s.ResetAnchor(ctx)
+	if errors.Is(err, state.ErrNoTrust) {
+		slog.Error("in der Datenbank steht keine Vertrauensliste, auf die der Anker zeigen könnte; er bleibt, wie er war. "+
+			"Ist die Datenbank leer, ist die Ersteinrichtung der Weg: sie setzt den Anker selbst.",
+			"file", s.AnchorPath())
+		return 1
+	}
+	if err != nil {
+		slog.Error("die Vertrauensliste in der Datenbank hält der Prüfung nicht stand, oder die Datei lässt sich nicht schreiben; der Anker bleibt, wie er war",
+			"file", s.AnchorPath(), "error", err)
+		return 1
+	}
+	line := fmt.Sprintf("Der Vertrauensanker %s steht jetzt auf Fassung %d, %s (vorher: %s); gesetzt mit cd-api anchor.",
+		s.AnchorPath(), a.Seq, tunnel.Fingerprint(a.Hash), was)
+	if err := journal.Notice(line); err != nil {
+		fmt.Fprintln(os.Stderr, "cd-api: der Eintrag ins Journal ist nicht gelungen; die Zeile darunter ist alles, was davon bleibt.")
+	}
+	fmt.Println(line)
+	// A running API keeps the list it holds in memory (state.Trust) and does
+	// not read the file again, so the step takes hold with the next start.
+	fmt.Println("Starten Sie cd-api danach neu (systemctl restart cd-api), damit der Dienst die Liste neu liest.")
 	return 0
 }

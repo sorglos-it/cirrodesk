@@ -105,7 +105,7 @@ const FORBIDDEN = "\"'<>\\#";
 // shows as a shop link: "https://", a host by validHost with an optional ":"
 // and port (validHostPort), then nothing, or "/" and a path and query of
 // printable ASCII without " ' < > \ and #; at most MAX_URL bytes
-// (Go: store.validHTTPSURL).
+// (Go: store.ValidDownloadURL).
 //
 // It follows the address grammar of url.js and calls it, so a host is judged
 // the same everywhere. Unlike validStoreURL it allows a query, since stores

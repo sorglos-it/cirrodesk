@@ -83,7 +83,7 @@ test("the desktop on a phone", async ({ page }) => {
   await shot(page, "09-handy-startmenue");
   await page.keyboard.press("Escape");
   await page.getByRole("button", { name: "Start" }).click();
-  await page.getByRole("menuitem", { name: "Rechner", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Terminal", exact: true }).click();
   await expect(page.locator(".win")).toBeVisible();
   await shot(page, "10-handy-fenster");
 });
@@ -108,14 +108,14 @@ test("the desktop with no apps on it", async ({ page }) => {
 test("a message over the window it belongs to", async ({ page }) => {
   await page.setViewportSize(WIDE);
   // The default list of the stand-in, not a list of this test's own: the
-  // picture needs the Rechner AND the App-Store side by side.
+  // picture needs the Terminal AND the App-Store side by side.
   await page.goto("/");
   await skipWithoutLogin(page);
   await signIn(page);
   await expectDesktop(page);
   // Two windows, so the picture shows the thing the decision is about: the
   // message covers ONE of them and the other goes on being usable.
-  for (const name of ["Rechner", "App-Store"]) {
+  for (const name of ["Terminal", "App-Store"]) {
     await page.getByRole("button", { name: "Start" }).click();
     await page.getByRole("menuitem", { name, exact: true }).click();
   }
@@ -126,7 +126,7 @@ test("a message over the window it belongs to", async ({ page }) => {
   // body of the control channel, with the app it belongs to named in it.
   await page.evaluate(() => window.__cdSendNotice(
     "error", "Das hat der Rechner nicht angenommen. Bitte es noch einmal versuchen.",
-    "org.sorglos.calculator"));
+    "org.sorglos.terminal"));
   await page.waitForTimeout(150);
   await shot(page, "14-meldung-im-fenster");
 });
@@ -138,7 +138,7 @@ test("a window pushed at the edge", async ({ page }) => {
   await signIn(page);
   await expectDesktop(page);
   await page.getByRole("button", { name: "Start" }).click();
-  await page.getByRole("menuitem", { name: "Rechner", exact: true }).click();
+  await page.getByRole("menuitem", { name: "Terminal", exact: true }).click();
   const win = page.locator(".win");
   await expect(win).toBeVisible();
   // Point 2, and the picture is of the price: pushed hard past the bottom

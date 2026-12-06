@@ -660,7 +660,7 @@ if [ "$offen" = offen ]; then
 	unmeasurable 5 "Systemrechte setzen" "needs station 4"
 	unmeasurable 8 "App erscheint im Menue" "needs station 7, and a second user to show that the rights page offers an app one cannot see yet - and v0.2.1 can make no second user at all (see the other branch of this station)"
 else
-	[ "$drei" = getan ] || unmeasurable 3 "$s3" "no controller is paired yet: the code is shown in the browser (Benutzer und Server -> Server -> Kopplungscode), is good ONCE (dbapi.OncePair) and for 24 hours - a script cannot be the admin that mints it"
+	[ "$drei" = getan ] || unmeasurable 3 "$s3" "no controller is paired yet: the code is shown in the browser (Benutzer und Server -> Server -> Kopplungscode), is good ONCE (dbapi.OncePair) and for one hour - a script cannot be the admin that mints it"
 	unmeasurable 5 "Systemrechte setzen" "the servers are adopted, and giving one its system rights is a click of a signed-in admin on the rights page - there is no file on a machine that says it was done"
 	# NOT "needs a second user" any more. There is no way to make one.
 	# Measured 24.10.2026 against v0.2.1 at three places that would each have
