@@ -820,3 +820,33 @@ func TestPairNamesNoValueWhateverGoesWrong(t *testing.T) {
 		}
 	}
 }
+
+// On a server with an API, that API may have moved trust-anchor.json past the
+// version the code names (state.advanceAnchor). A pairing leaves such a pin
+// where it is; the code's anchor still goes into controller.json, the root of
+// this controller's own chain.
+func TestPairLeavesANewerPinOfTheAPI(t *testing.T) {
+	api := newAPI(t)
+	dir := t.TempDir()
+	cfgPath, anchorPath := filepath.Join(dir, "controller.json"), filepath.Join(dir, "trust-anchor.json")
+	writeController(t, cfgPath)
+	newer := trust.Anchor{Seq: api.code.Anchor.Seq + 2, Hash: bytes.Repeat([]byte{7}, sha256.Size)}
+	if err := config.SaveAnchor(anchorPath, newer); err != nil {
+		t.Fatal(err)
+	}
+
+	var out, errOut bytes.Buffer
+	if code := pair(cfgPath, anchorPath, nil, typed(api.code.String()), &out, &errOut); code != 0 {
+		t.Fatalf("pair = %d, stderr = %q", code, errOut.String())
+	}
+	api.srv.Close()
+
+	a, err := config.LoadAnchor(anchorPath)
+	if err != nil || a.Seq != newer.Seq || !bytes.Equal(a.Hash, newer.Hash) {
+		t.Fatalf("anchor file = %+v, %v; want the newer pin %+v kept", a, err, newer)
+	}
+	cfg, err := config.LoadController(cfgPath)
+	if err != nil || cfg.Anchor.Seq != api.code.Anchor.Seq {
+		t.Fatalf("controller.json anchor = %+v, %v; want the code's", cfg.Anchor, err)
+	}
+}

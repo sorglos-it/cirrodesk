@@ -284,7 +284,9 @@ func pair(cfgPath, anchorPath string, args []string, stdin io.Reader, stdout, st
 		fmt.Fprintln(stderr, msgNotSaved)
 		return 1
 	}
-	if err := config.SaveAnchor(anchorPath, res.Anchor); err != nil {
+	// Only forward: on a server with an API, that API may have moved this file
+	// past the version the code names, and a pairing must not pull it back.
+	if err := config.AdvanceAnchor(anchorPath, res.Anchor); err != nil {
 		fmt.Fprintln(stderr, msgNoAnchor)
 		return 1
 	}
