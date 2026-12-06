@@ -97,30 +97,7 @@ func (n *Node) Clean() error {
 // Backup starts a run and answers its name; the run goes on in the background
 // and List says how it ended.
 func (n *Node) Backup(ctx context.Context) (string, error) {
-	now := n.Now()
-	run := backup.RunName(now)
-	apps, err := n.Apps.Apps(ctx)
-	if err != nil {
-		return "", err
-	}
-	// shortcut: the estimate is the plain size of what is packed; encryption
-	// adds a header per part, tar its blocks. The reserve covers both, and a
-	// part that gets there anyway stops (backup.Store, reserveWriter).
-	var need int64
-	for _, a := range n.backedUp(apps) {
-		need += size(n.DataDir(a.ID))
-	}
-	if n.MariaDB != nil {
-		db := size(MariaDBData)
-		need += db
-		if err := room(n.Tmp, db); err != nil {
-			return "", err
-		}
-	}
-	if err := n.Store.Room(need); err != nil {
-		return "", err
-	}
-	unlock, err := n.Store.Lock()
+	run, apps, unlock, err := n.begin(ctx)
 	if err != nil {
 		return "", err
 	}
@@ -133,6 +110,49 @@ func (n *Node) Backup(ctx context.Context) (string, error) {
 		unlock()
 	}
 	return run, err
+}
+
+// Run writes a run and returns when it is complete: "cd-controller sicherung"
+// of the timer, which has no list to look at.
+func (n *Node) Run(ctx context.Context) (run, msg string, err error) {
+	run, apps, unlock, err := n.begin(ctx)
+	if err != nil {
+		return "", "", err
+	}
+	defer unlock()
+	msg, err = n.write(ctx, run, apps)
+	return run, msg, err
+}
+
+// begin checks the room for a run and takes the folder for it.
+func (n *Node) begin(ctx context.Context) (run string, apps []dbapi.App, unlock func(), err error) {
+	run = backup.RunName(n.Now())
+	apps, err = n.Apps.Apps(ctx)
+	if err != nil {
+		return "", nil, nil, err
+	}
+	// shortcut: the estimate is the plain size of what is packed; encryption
+	// adds a header per part, tar its blocks. The reserve covers both, and a
+	// part that gets there anyway stops (backup.Store, reserveWriter).
+	var need int64
+	for _, a := range n.backedUp(apps) {
+		need += size(n.DataDir(a.ID))
+	}
+	if n.MariaDB != nil {
+		db := size(MariaDBData)
+		need += db
+		if err := room(n.Tmp, db); err != nil {
+			return "", nil, nil, err
+		}
+	}
+	if err := n.Store.Room(need); err != nil {
+		return "", nil, nil, err
+	}
+	unlock, err = n.Store.Lock()
+	if err != nil {
+		return "", nil, nil, err
+	}
+	return run, apps, unlock, nil
 }
 
 // backedUp are the apps whose data goes into a run: installed and active. The
@@ -335,11 +355,17 @@ func (n *Node) restore(ctx context.Context, run, node string, a dbapi.App, p bac
 	if err := n.Stop(ctx, a.ID); err != nil {
 		return err
 	}
-	to, err := n.IDs(a.ID)
+	return n.into(a.ID, run, node, p)
+}
+
+// into puts the data of a part in place of the data of app: unpacked into
+// newDir, owners mapped onto this machine, swapped.
+func (n *Node) into(app, run, node string, p backup.Part) error {
+	to, err := n.IDs(app)
 	if err != nil {
 		return err
 	}
-	root, err := os.OpenRoot(n.DataDir(a.ID))
+	root, err := os.OpenRoot(n.DataDir(app))
 	if err != nil {
 		return err
 	}
@@ -350,7 +376,13 @@ func (n *Node) restore(ctx context.Context, run, node string, a dbapi.App, p bac
 	if err := root.Mkdir(newDir, 0o700); err != nil {
 		return err
 	}
-	if err := n.unpack(root, run, node, p, Mapper(IDs{p.UID, p.GID, p.SubUID, p.SubGID}, to)); err != nil {
+	sub, err := root.OpenRoot(newDir)
+	if err != nil {
+		return err
+	}
+	err = n.unpack(sub, run, node, p, Mapper(IDs{p.UID, p.GID, p.SubUID, p.SubGID}, to), n.Chown)
+	sub.Close()
+	if err != nil {
 		root.RemoveAll(newDir)
 		return err
 	}
@@ -365,10 +397,33 @@ func (n *Node) restore(ctx context.Context, run, node string, a dbapi.App, p bac
 	return nil
 }
 
-// unpack reads the part through both passes of backup.Open into newDir. tar
+// unpack reads the part through both passes of backup.Open into dst. tar
 // sees only what passed the first; a file changed between the passes ends in
-// backup.ErrChanged, and the caller removes newDir.
-func (n *Node) unpack(root *os.Root, run, node string, p backup.Part, own Owner) error {
+// backup.ErrChanged, and the caller removes what was written.
+func (n *Node) unpack(dst *os.Root, run, node string, p backup.Part, own Owner, chown bool) error {
+	pr, pw := io.Pipe()
+	done := make(chan error, 1)
+	go func() {
+		err := Unpack(pr, dst, own, chown)
+		if err == nil {
+			// tar stops at its end marker; the rest still goes through, so
+			// the second pass reaches the tag.
+			_, err = io.Copy(io.Discard, pr)
+		}
+		pr.CloseWithError(err)
+		done <- err
+	}()
+	err := n.decrypt(run, node, p, pw)
+	pw.CloseWithError(err)
+	if uerr := <-done; err == nil {
+		err = uerr
+	}
+	return err
+}
+
+// decrypt writes the plain text of a part to w, through both passes of
+// backup.Open, with every field of its header held against the index.
+func (n *Node) decrypt(run, node string, p backup.Part, w io.Writer) error {
 	f, _, _, err := n.Store.OpenPart(run, p.Part)
 	if err != nil {
 		return err
@@ -378,34 +433,13 @@ func (n *Node) unpack(root *os.Root, run, node string, p backup.Part, own Owner)
 	if err != nil {
 		return err
 	}
-	sub, err := root.OpenRoot(newDir)
-	if err != nil {
-		return err
-	}
-	defer sub.Close()
-	pr, pw := io.Pipe()
-	done := make(chan error, 1)
-	go func() {
-		err := Unpack(pr, sub, own, n.Chown)
-		if err == nil {
-			// tar stops at its end marker; the rest still goes through, so
-			// the second pass reaches the tag.
-			_, err = io.Copy(io.Discard, pr)
-		}
-		pr.CloseWithError(err)
-		done <- err
-	}()
 	want := backup.Header{Version: backup.Version, Node: node, Part: p.Part, Run: run, AppVersion: p.AppVersion}
 	_, err = backup.Open(f, st.Size(), n.Store.Keys(), func(h backup.Header) error {
 		if !h.Same(want) {
 			return backup.ErrHeader
 		}
 		return nil
-	}, pw)
-	pw.CloseWithError(err)
-	if uerr := <-done; err == nil {
-		err = uerr
-	}
+	}, w)
 	return err
 }
 

@@ -156,6 +156,10 @@ func Main(version string, args []string, stdin io.Reader, stdout, stderr io.Writ
 		return pair(*cfgPath, config.AnchorFile, fs.Args()[1:], stdin, stdout, stderr)
 	case "backup":
 		return backup(*cfgPath, fs.Args()[1:], stdout, stderr)
+	case "sicherung":
+		return sicherung(version, *cfgPath, fs.Args()[1:], stdout, stderr)
+	case "restore":
+		return restoreRun(version, *cfgPath, fs.Args()[1:], stdout, stderr)
 	case "terminal":
 		return runTerminal(fs.Args()[1:], stdin, stdout, stderr)
 	case "hold":
@@ -202,6 +206,13 @@ Kommandos:
   backup <Datei>                           die eigene Datenbank dieses Servers
                                            sichern; der Controller darf dabei
                                            weiterlaufen
+  sicherung                                eine ganze Sicherung dieses Servers
+                                           nach /var/backups/cd/controller
+                                           schreiben (Datenbank, App-Daten,
+                                           MariaDB); der Controller läuft weiter
+  restore <Lauf>                           eine solche Sicherung auf diesem
+                                           Server zurückspielen; nur bei
+                                           gestopptem Controller
   terminal                                 Dienst des Terminals, läuft im Container
   hold                                     im Container warten, bis er beendet wird
   image -arch <amd64|arm64> -out <Datei>   Abbild der Terminal-App schreiben;

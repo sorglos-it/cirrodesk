@@ -160,3 +160,21 @@ func TestTheUsageNamesTheBackup(t *testing.T) {
 		}
 	}
 }
+
+// The two commands of A22 take exactly what they say, and a run is only ever
+// the name of a run, never a path.
+func TestSicherungAndRestoreTakeNoOtherArguments(t *testing.T) {
+	for _, args := range [][]string{
+		{"sicherung", "/tmp/x"},
+		{"restore"},
+		{"restore", "../2026-12-06T121000Z"},
+		{"restore", "/var/backups/cd/controller/2026-12-06T121000Z"},
+		{"restore", "2026-12-06T121000Z", "noch"},
+	} {
+		var out, errOut bytes.Buffer
+		if code := Main("1.2.3", append([]string{"-config", filepath.Join(t.TempDir(), "fehlt.json")}, args...),
+			noInput(), &out, &errOut); code != 2 {
+			t.Errorf("%v: code %d, %s", args, code, errOut.String())
+		}
+	}
+}

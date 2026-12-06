@@ -2,6 +2,8 @@ package node
 
 import (
 	"context"
+	"errors"
+	"fmt"
 	"io"
 	"log/slog"
 	"os"
@@ -10,6 +12,7 @@ import (
 	"time"
 
 	cbackup "github.com/sorglos-it/cirrodesk/apps/server-controller/classes/backup"
+	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/chain"
 	ctrlrt "github.com/sorglos-it/cirrodesk/apps/server-controller/classes/runtime"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/state"
 	"github.com/sorglos-it/cirrodesk/apps/server-db/classes/dbcli"
@@ -75,4 +78,116 @@ func backupNode(version string, cfg *config.Controller, st *state.Store, engine 
 		slog.Warn("what a stopped backup left could not be removed", "dir", cbackup.Tmp, "err", err)
 	}
 	return n
+}
+
+const (
+	usageSicherung = "Aufruf: cd-controller sicherung\n" +
+		"Schreibt eine Sicherung dieses Servers nach " + cbackup.Dir + "; der Controller darf dabei weiterlaufen."
+	usageRestore = "Aufruf: cd-controller restore <Lauf>\n" +
+		"Der Lauf ist der Name eines Ordners in " + cbackup.Dir + ", etwa 2026-12-06T121000Z. Der Controller muss gestoppt sein."
+	msgNoFolder = "Der Sicherungsordner " + cbackup.Dir + " fehlt oder ist nicht lesbar. Bitte den Server mit ulh einrichten."
+)
+
+// sicherung writes one run and waits for it: the nightly timer of ulh calls it,
+// beside the running controller (the folder's lock keeps the two apart).
+func sicherung(version, cfgPath string, args []string, stdout, stderr io.Writer) int {
+	if len(args) != 0 {
+		fmt.Fprintln(stderr, usageSicherung)
+		return 2
+	}
+	ctx, stop := stopOnSignal()
+	defer stop()
+	cfg, err := config.LoadController(cfgPath)
+	if err != nil {
+		fmt.Fprintln(stderr, msgNoConfig)
+		return 1
+	}
+	st, err := openState(cfg)
+	if err != nil {
+		fmt.Fprintln(stderr, msgNoState)
+		return 1
+	}
+	defer st.Close()
+	node := cfg.Node
+	if key, err := staticKey(cfg); err == nil {
+		k := chain.New(st, cfg.Anchor)
+		if k.Load(ctx) == nil {
+			if id := k.NodeID(key.Public); id != "" {
+				node = id
+			}
+		}
+	}
+	n := backupNode(version, cfg, st, ctrlrt.NewPodman(podmanOf(cfg)), func() string { return node }, nil)
+	if n == nil {
+		fmt.Fprintln(stderr, msgNoFolder)
+		return 1
+	}
+	run, msg, err := n.Run(ctx)
+	if err != nil {
+		fmt.Fprintf(stderr, "Die Sicherung ist fehlgeschlagen: %v\n", err)
+		return 1
+	}
+	fmt.Fprintf(stdout, "Sicherung %s geschrieben: %s.\n", run, msg)
+	return 0
+}
+
+// restoreRun puts a whole run back on this machine, with the controller
+// stopped (design A22, section 5).
+func restoreRun(version, cfgPath string, args []string, stdout, stderr io.Writer) int {
+	if len(args) != 1 || !sbackup.ValidRun(args[0]) {
+		fmt.Fprintln(stderr, usageRestore)
+		return 2
+	}
+	ctx, stop := stopOnSignal()
+	defer stop()
+	cfg, err := config.LoadController(cfgPath)
+	if err != nil {
+		fmt.Fprintln(stderr, msgNoConfig)
+		return 1
+	}
+	unlock, err := lockRun(cfg.DB)
+	if err != nil {
+		if errors.Is(err, errRunning) {
+			fmt.Fprintln(stderr, msgRunning+" Für das Zurückspielen muss er gestoppt sein.")
+			return 1
+		}
+		fmt.Fprintln(stderr, msgNoState)
+		return 1
+	}
+	defer unlock()
+	// No state.db yet: the node of every header comes from the index of the
+	// run, and Apps is asked only of the state.db that is put back.
+	n := backupNode(version, cfg, nil, ctrlrt.NewPodman(podmanOf(cfg)), func() string { return cfg.Node }, nil)
+	if n == nil {
+		fmt.Fprintln(stderr, msgNoFolder)
+		return 1
+	}
+	m := cbackup.Machine{
+		StateFile: cfg.DB,
+		OpenApps: func() (cbackup.Apps, func(), error) {
+			st, err := openState(cfg)
+			if err != nil {
+				return nil, nil, err
+			}
+			return st, func() { st.Close() }, nil
+		},
+		Ensure: func(ctx context.Context, app string) error {
+			u, err := ctrlrt.EnsureUser(ctx, app)
+			if err != nil {
+				return err
+			}
+			_, err = ctrlrt.EnsureData(ctx, app, u, cfg.DBKey.Bytes())
+			return err
+		},
+	}
+	if slices.Contains(cfg.Roles, tunnel.RoleDB) {
+		m.MariaDB = func(ctx context.Context, dir string) error {
+			return dbcli.Restore(ctx, dir, stdout, stderr)
+		}
+	}
+	if err := n.RestoreMachine(ctx, args[0], m, stdout); err != nil {
+		fmt.Fprintf(stderr, "Das Zurückspielen ist fehlgeschlagen: %v\n", err)
+		return 1
+	}
+	return 0
 }
