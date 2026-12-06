@@ -84,10 +84,11 @@ install -d -m 0700 /var/backups/cd/controller
 install -d -m 0700 -o <cd-api-Benutzer> /var/backups/cd/api
 ```
 
-(Nur auf einem Rechner mit API.) **Rechte:** Der Benutzer von `cd-api` (`systemctl cat cd-api` zeigt
-`User=`) braucht auf `/var/backups/cd` selbst mindestens `x`, sonst kommt er nicht bis `api/`. Setze
-den Einhängepunkt also nicht auf `0750 root:root`, sondern auf `0755` (oder gib dem Benutzer die
-Gruppe). *Die genauen Rechte sind noch mit `cd-ulh` abzugleichen, der die Ordner anlegt.*
+(Nur auf einem Rechner mit API.) **Rechte:** CirroDesk prüft Besitzer und Modus des Ordners nicht;
+es legt darin als der Benutzer des Dienstes an (Lauf-Ordner `0700`, Dateien `0600`). Darum gilt:
+Der Benutzer jedes Dienstes braucht Schreibrecht auf **seinem** Unterordner und mindestens `x` auf
+`/var/backups/cd` selbst, sonst kommt er nicht bis dorthin. Sonst darf **niemand** Schreibrecht
+haben; empfohlen ist `0700` je Unterordner und `0755` für `/var/backups/cd`.
 
 - **root** muss in `/var/backups/cd` schreiben können; die Sicherung schreibt als root.
 - Der Benutzer von `cd-api` braucht Schreibrecht auf `api/`. Auf einer NFS-Freigabe heißt das:
