@@ -672,6 +672,23 @@ test("a cd-api update migrates on the migration node first, then installs", asyn
   expect(i.params).toEqual({ target: "cd-api", version: "1.1.0", sha256: API_SHA });
 });
 
+// SQLite has no migration node, so the API sends no row with migrate: true
+// (shared/README.md, "Updates per Klick"): the click installs cd-api at once,
+// with no migrate in front of it and no sentence about a database server.
+// The MariaDB case without a node is "needsmigration" below, and has no button.
+test("a cd-api update without a migration row installs at once", async ({ page }) => {
+  await store(page, { updates: [apiRows()[0]] });
+  await tab(page, "Updates").click();
+  await page.locator(".store").getByRole("button", { name: "Jetzt aktualisieren" }).click();
+  await expect.poll(() => names(page)).toContain("cd.store/install");
+  expect(await names(page)).not.toContain("cd.store/migrate");
+  const i = await sentTask(page, "install");
+  expect(i.node).toBe("api-1");
+  expect(i.params).toEqual({ target: "cd-api", version: "1.1.0", sha256: API_SHA });
+  await expect(page.getByText("Der Datenbankserver hat diese Fassung noch nicht bereit.", { exact: false }))
+    .toHaveCount(0);
+});
+
 test("a migration that did not run through installs no API", async ({ page }) => {
   await store(page, { updates: apiRows(), refuseMigrate: "E_INTERNAL" });
   await tab(page, "Updates").click();
