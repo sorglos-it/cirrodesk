@@ -1,0 +1,192 @@
+package backup
+
+import (
+	"bytes"
+	"errors"
+	"io"
+	"os"
+	"path/filepath"
+	"testing"
+	"time"
+)
+
+func newStore(t *testing.T, free int64) *Store {
+	t.Helper()
+	s, err := OpenStore(t.TempDir(), keys(t, 1))
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { s.Close() })
+	s.Free = func(string) (int64, error) { return free, nil }
+	return s
+}
+
+func writeRun(t *testing.T, s *Store, at time.Time) string {
+	t.Helper()
+	r, err := s.Begin(RunName(at))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Part(Header{Node: node1, Part: PartState}, Part{}, func(w io.Writer) error {
+		_, err := w.Write([]byte("state"))
+		return err
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Finish(node1, "cd-controller 1.2.3"); err != nil {
+		t.Fatal(err)
+	}
+	return r.Name()
+}
+
+func TestARunIsCompleteOnlyWithItsIndex(t *testing.T) {
+	s := newStore(t, 1<<40)
+	now := time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)
+	done := writeRun(t, s, now)
+	if _, err := s.Begin(done); !errors.Is(err, ErrRunExists) {
+		t.Fatalf("a run of the same name: %v", err)
+	}
+	// A run cut off before its index, one with an index of another key, a
+	// folder of another name and a link named like a run: none of them count.
+	if _, err := s.Begin(RunName(now.Add(time.Second))); err != nil {
+		t.Fatal(err)
+	}
+	other, err := OpenStore(s.Dir(), keys(t, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	other.Free = s.Free
+	writeRun(t, other, now.Add(2*time.Second))
+	os.Mkdir(filepath.Join(s.Dir(), "fremd"), 0o700)
+	link := RunName(now.Add(3 * time.Second))
+	if err := os.Symlink(filepath.Join(s.Dir(), done), filepath.Join(s.Dir(), link)); err != nil {
+		t.Log("no symlink on this system:", err)
+	}
+	runs, err := s.Complete()
+	if err != nil || len(runs) != 1 || runs[0].Run != done {
+		t.Fatalf("complete runs %v, %v", runs, err)
+	}
+	f, _, p, err := s.OpenPart(done, PartState)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	st, _ := f.Stat()
+	var out bytes.Buffer
+	if _, err := Open(f, st.Size(), s.Keys(), func(h Header) error {
+		if !h.Same(Header{Version: Version, Node: node1, Part: PartState, Run: done}) {
+			return ErrHeader
+		}
+		return nil
+	}, &out); err != nil || out.String() != "state" || p.Size != st.Size() {
+		t.Fatalf("%v %q %d", err, out.String(), p.Size)
+	}
+}
+
+func TestPruneKeepsSevenAndAWeek(t *testing.T) {
+	s := newStore(t, 1<<40)
+	start := time.Date(2026, 11, 1, 3, 0, 0, 0, time.UTC)
+	var runs []string
+	for i := range 10 {
+		runs = append(runs, writeRun(t, s, start.Add(time.Duration(i)*24*time.Hour)))
+	}
+	// Ten runs, but the oldest is not a week old yet: none goes.
+	gone, err := s.Prune(start.Add(6 * 24 * time.Hour))
+	if err != nil || len(gone) != 0 {
+		t.Fatalf("within a week: removed %v, %v", gone, err)
+	}
+	gone, err = s.Prune(start.Add(30 * 24 * time.Hour))
+	if err != nil || len(gone) != 3 || gone[0] != runs[2] {
+		t.Fatalf("a month later: removed %v, %v", gone, err)
+	}
+	left, _ := s.Complete()
+	if len(left) != Keep {
+		t.Fatalf("%d runs left", len(left))
+	}
+}
+
+func TestQuickRunsDoNotPushTheGoodOnesOut(t *testing.T) {
+	s := newStore(t, 1<<40)
+	old := time.Date(2026, 11, 1, 3, 0, 0, 0, time.UTC)
+	good := writeRun(t, s, old)
+	now := old.Add(30 * 24 * time.Hour)
+	for i := range 6 {
+		writeRun(t, s, now.Add(time.Duration(i)*time.Second))
+	}
+	// Seven runs, the good one old: it stays, because only six are newer.
+	if gone, _ := s.Prune(now); len(gone) != 0 {
+		t.Fatalf("removed %v", gone)
+	}
+	writeRun(t, s, now.Add(time.Minute))
+	// Now seven newer ones exist and the good one is older than a week: it may
+	// go - which is why seven fast runs alone still need a week to do harm.
+	if gone, _ := s.Prune(now); len(gone) != 1 || gone[0] != good {
+		t.Fatalf("removed %v", gone)
+	}
+}
+
+func TestReserve(t *testing.T) {
+	s := newStore(t, Reserve+10)
+	if err := s.Room(100); !errors.Is(err, ErrSpace) {
+		t.Fatalf("room: %v", err)
+	}
+	if err := s.Room(5); err != nil {
+		t.Fatalf("room for 5: %v", err)
+	}
+	// The device fills while a part is written: the part stops.
+	var free int64 = Reserve + checkEvery*2
+	s.Free = func(string) (int64, error) { return free, nil }
+	r, err := s.Begin(RunName(time.Date(2026, 12, 6, 12, 0, 0, 0, time.UTC)))
+	if err != nil {
+		t.Fatal(err)
+	}
+	err = r.Part(Header{Node: node1, Part: PartState}, Part{}, func(w io.Writer) error {
+		chunk := make([]byte, 1<<20)
+		for range 200 {
+			if _, err := w.Write(chunk); err != nil {
+				return err
+			}
+			free -= 1 << 20
+		}
+		return nil
+	})
+	if !errors.Is(err, ErrSpace) {
+		t.Fatalf("a part that fills the disk: %v", err)
+	}
+	if err := r.Abort(); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(s.Dir(), r.Name())); !os.IsNotExist(err) {
+		t.Fatalf("the run is still there: %v", err)
+	}
+}
+
+func TestOneJobAtATime(t *testing.T) {
+	var s Slot
+	now := func() time.Time { return time.Unix(1796558600, 0) }
+	release := make(chan struct{})
+	if err := s.Start(Job{Kind: "backup", Run: "r"}, now, func() (string, error) {
+		<-release
+		return "", errors.New("kaputt")
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Start(Job{Kind: "backup"}, now, func() (string, error) { return "", nil }); !errors.Is(err, ErrBusy) {
+		t.Fatalf("second job: %v", err)
+	}
+	if j, _ := s.Last(); j.State != JobRunning {
+		t.Fatalf("state %s", j.State)
+	}
+	close(release)
+	for range 1000 {
+		if j, _ := s.Last(); j.State != JobRunning {
+			if j.State != JobError || j.Message != "kaputt" || j.Ended == 0 {
+				t.Fatalf("%+v", j)
+			}
+			return
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("the job did not end")
+}

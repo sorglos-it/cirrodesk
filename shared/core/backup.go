@@ -19,9 +19,9 @@ const (
 	JobBackup     = ActBackup
 	JobRestoreApp = ActRestoreApp
 
-	JobRunning = "running"
-	JobOK      = "ok"
-	JobError   = "error"
+	JobRunning = backup.JobRunning
+	JobOK      = backup.JobOK
+	JobError   = backup.JobError
 )
 
 // backupActions are added to the table of core.go. On a controller every one of
@@ -70,16 +70,8 @@ type BackupList struct {
 	Runs []BackupRun `json:"runs"` // complete runs, newest first
 }
 
-// BackupJob is a backup or a restore-app of one machine.
-type BackupJob struct {
-	Kind    string `json:"kind"` // JobBackup, JobRestoreApp
-	Run     string `json:"run"`
-	App     string `json:"app,omitzero"`
-	State   string `json:"state"` // JobRunning, JobOK, JobError
-	Message string `json:"message,omitzero"`
-	Started int64  `json:"started"`
-	Ended   int64  `json:"ended,omitzero"`
-}
+// BackupJob is a backup or a restore-app of one machine (backup.Job).
+type BackupJob = backup.Job
 
 // BackupRun is a complete run: its index was written last and its tag matches.
 type BackupRun struct {

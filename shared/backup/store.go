@@ -1,0 +1,366 @@
+package backup
+
+import (
+	"errors"
+	"fmt"
+	"io"
+	"io/fs"
+	"os"
+	"runtime"
+	"slices"
+	"sync"
+	"time"
+)
+
+// The folder of the runs of one machine, shared by controller and API: where a
+// run is begun, how its parts and its index are written, which runs count and
+// which may go. Everything inside the folder goes through an os.Root, so no
+// name - and no link someone put into a share - leads out of it.
+
+const (
+	// Keep is how many complete runs stay at least, and KeepAge how old a run
+	// must be before it may go: both, so that seven quick runs in a row (a
+	// hijacked session needs no confirmation for a backup) cannot push every
+	// good run out.
+	Keep    = 7
+	KeepAge = 7 * 24 * time.Hour
+	// Reserve is what the device of the folder keeps free. A run that would
+	// go below it does not start, and one that gets there while it writes is
+	// stopped and removed: where the folder lies on the disk of the running
+	// machine, a backup must not fill it.
+	Reserve = 512 << 20
+	// checkEvery is how often a part asks for the free space while it writes.
+	checkEvery = 64 << 20
+)
+
+var (
+	ErrRunExists = errors.New("backup: a run of this name is already there")
+	ErrSpace     = errors.New("backup: not enough free space for the backup")
+	ErrBusy      = errors.New("backup: a backup or a restore is already running on this machine")
+)
+
+// Free answers the free bytes of the device of dir. Tests replace it.
+var Free = free
+
+// Store is the folder of the runs of one machine.
+type Store struct {
+	root *os.Root
+	k    Keys
+	// Free answers the free bytes of the device of the folder. It is Free
+	// unless a test sets another.
+	Free func(dir string) (int64, error)
+	dir  string
+}
+
+// OpenStore opens the folder dir, which must be there (ulh makes it).
+func OpenStore(dir string, k Keys) (*Store, error) {
+	if !k.valid() {
+		return nil, ErrKey
+	}
+	r, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, err
+	}
+	return &Store{root: r, k: k, Free: Free, dir: dir}, nil
+}
+
+// Close closes the folder.
+func (s *Store) Close() error { return s.root.Close() }
+
+// Dir is the folder.
+func (s *Store) Dir() string { return s.dir }
+
+// Keys are the keys of the store.
+func (s *Store) Keys() Keys { return s.k }
+
+// Room checks that need more bytes fit and Reserve stays free.
+func (s *Store) Room(need int64) error {
+	f, err := s.Free(s.dir)
+	if err != nil {
+		return err
+	}
+	if f-need < Reserve {
+		return fmt.Errorf("%w: %d MiB frei, gebraucht etwa %d MiB und %d MiB Reserve",
+			ErrSpace, f>>20, need>>20, Reserve>>20)
+	}
+	return nil
+}
+
+// Run is a run being written.
+type Run struct {
+	s     *Store
+	name  string
+	parts []Part
+}
+
+// Begin makes the folder of a new run. A folder of that name is never reused:
+// a backup written over an older one would be neither.
+func (s *Store) Begin(run string) (*Run, error) {
+	if !ValidRun(run) {
+		return nil, ErrFormat
+	}
+	if err := s.root.Mkdir(run, 0o700); err != nil {
+		if errors.Is(err, fs.ErrExist) {
+			return nil, ErrRunExists
+		}
+		return nil, err
+	}
+	return &Run{s: s, name: run}, nil
+}
+
+// Name is the name of the run.
+func (r *Run) Name() string { return r.name }
+
+// reserveWriter stops a part when the device gets below Reserve.
+type reserveWriter struct {
+	w       io.Writer
+	s       *Store
+	written int64
+	next    int64
+}
+
+func (w *reserveWriter) Write(p []byte) (int, error) {
+	if w.written >= w.next {
+		if err := w.s.Room(0); err != nil {
+			return 0, err
+		}
+		w.next = w.written + checkEvery
+	}
+	n, err := w.w.Write(p)
+	w.written += int64(n)
+	return n, err
+}
+
+// Part writes the file of one part: fill gets the writer of the plain text.
+// The file is synced before Part answers; p says the part and what the index
+// keeps of it besides its size.
+func (r *Run) Part(h Header, p Part, fill func(io.Writer) error) error {
+	h.Run = r.name
+	name := r.name + "/" + FileOf(h.Part)
+	f, err := r.s.root.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	rw := &reserveWriter{w: f, s: r.s}
+	w, err := NewWriter(rw, r.s.k, h)
+	if err != nil {
+		return err
+	}
+	if err := fill(w); err != nil {
+		return err
+	}
+	if err := w.Close(); err != nil {
+		return err
+	}
+	if err := f.Sync(); err != nil {
+		return err
+	}
+	st, err := f.Stat()
+	if err != nil {
+		return err
+	}
+	p.Part, p.File, p.Size, p.AppVersion = h.Part, FileOf(h.Part), st.Size(), h.AppVersion
+	r.parts = append(r.parts, p)
+	return nil
+}
+
+// Finish writes the index, last: under a temporary name, synced, then renamed.
+// Only now is the run complete.
+func (r *Run) Finish(node, program string) error {
+	b, err := EncodeIndex(r.s.k, Index{Node: node, Run: r.name, Program: program, Parts: r.parts})
+	if err != nil {
+		return err
+	}
+	tmp := r.name + "/" + IndexFile + ".tmp"
+	f, err := r.s.root.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o600)
+	if err != nil {
+		return err
+	}
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err != nil {
+		return err
+	}
+	if err := r.s.root.Rename(tmp, r.name+"/"+IndexFile); err != nil {
+		return err
+	}
+	return r.s.syncDir(r.name)
+}
+
+// Abort removes the run. Only a run this process began is ever removed this
+// way.
+func (r *Run) Abort() error { return r.s.root.RemoveAll(r.name) }
+
+// syncDir makes a rename durable. Windows cannot sync a directory and is no
+// target of CirroDesk; there the call is left out.
+func (s *Store) syncDir(name string) error {
+	if runtime.GOOS == "windows" {
+		return nil
+	}
+	d, err := s.root.Open(name)
+	if err != nil {
+		return err
+	}
+	defer d.Close()
+	return d.Sync()
+}
+
+// Complete answers the complete runs, newest first: a folder (not a link) with
+// the name of a run and an index that holds under the keys of this store.
+// Everything else in the folder is somebody else's and stays as it is.
+func (s *Store) Complete() ([]Index, error) {
+	entries, err := fs.ReadDir(s.root.FS(), ".")
+	if err != nil {
+		return nil, err
+	}
+	var out []Index
+	for _, e := range entries {
+		idx, ok := s.complete(e.Name())
+		if ok {
+			out = append(out, idx)
+		}
+	}
+	slices.SortFunc(out, func(a, b Index) int { return -compareRuns(a.Run, b.Run) })
+	return out, nil
+}
+
+func compareRuns(a, b string) int {
+	switch {
+	case a < b:
+		return -1
+	case a > b:
+		return 1
+	}
+	return 0
+}
+
+// complete reports whether name is a complete run, with its index.
+func (s *Store) complete(name string) (Index, bool) {
+	if !ValidRun(name) {
+		return Index{}, false
+	}
+	st, err := s.root.Lstat(name)
+	if err != nil || !st.IsDir() {
+		return Index{}, false
+	}
+	f, err := s.root.Open(name + "/" + IndexFile)
+	if err != nil {
+		return Index{}, false
+	}
+	defer f.Close()
+	b, err := io.ReadAll(io.LimitReader(f, MaxIndex+1))
+	if err != nil {
+		return Index{}, false
+	}
+	idx, err := ParseIndex(b, s.k)
+	if err != nil || idx.Run != name {
+		return Index{}, false
+	}
+	return idx, true
+}
+
+// Prune removes the runs that may go: complete, older than KeepAge, and with at
+// least Keep complete runs newer than they are. It answers the runs it removed.
+func (s *Store) Prune(now time.Time) ([]string, error) {
+	runs, err := s.Complete()
+	if err != nil {
+		return nil, err
+	}
+	var gone []string
+	for i, idx := range runs {
+		t, _ := time.Parse(RunLayout, idx.Run)
+		if i < Keep || now.Sub(t) < KeepAge {
+			continue
+		}
+		// Asked again right before: a run is removed only while it is still
+		// one, so nothing that changed since the list goes with it.
+		if _, ok := s.complete(idx.Run); !ok {
+			continue
+		}
+		if err := s.root.RemoveAll(idx.Run); err != nil {
+			return gone, err
+		}
+		gone = append(gone, idx.Run)
+	}
+	return gone, nil
+}
+
+// OpenPart opens the file of part in a complete run and answers its entry of
+// the index. The caller reads it with Open and compares the header.
+func (s *Store) OpenPart(run, part string) (*os.File, Index, Part, error) {
+	idx, ok := s.complete(run)
+	if !ok {
+		return nil, Index{}, Part{}, fmt.Errorf("die Sicherung %s ist nicht da oder nicht vollständig", run)
+	}
+	p, ok := idx.Find(part)
+	if !ok {
+		return nil, Index{}, Part{}, fmt.Errorf("die Sicherung %s enthält %s nicht", run, part)
+	}
+	f, err := s.root.Open(run + "/" + p.File)
+	if err != nil {
+		return nil, Index{}, Part{}, err
+	}
+	return f, idx, p, nil
+}
+
+// States of a Job.
+const (
+	JobRunning = "running"
+	JobOK      = "ok"
+	JobError   = "error"
+)
+
+// Job is a backup or a restore of one machine; core.BackupJob is this type.
+type Job struct {
+	Kind    string `json:"kind"`
+	Run     string `json:"run"`
+	App     string `json:"app,omitzero"`
+	State   string `json:"state"`
+	Message string `json:"message,omitzero"`
+	Started int64  `json:"started"`
+	Ended   int64  `json:"ended,omitzero"`
+}
+
+// Slot holds the one job a machine runs at a time, and the last one.
+type Slot struct {
+	mu   sync.Mutex
+	job  Job
+	busy bool
+	seen bool
+}
+
+// Start runs fn in the background as job j. A second job while one runs is
+// ErrBusy. fn answers the message that stays with the job.
+func (s *Slot) Start(j Job, now func() time.Time, fn func() (string, error)) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.busy {
+		return ErrBusy
+	}
+	j.State, j.Started, j.Ended, j.Message = JobRunning, now().Unix(), 0, ""
+	s.job, s.busy, s.seen = j, true, true
+	go func() {
+		msg, err := fn()
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		s.job.State, s.job.Message, s.job.Ended = JobOK, msg, now().Unix()
+		if err != nil {
+			s.job.State, s.job.Message = JobError, err.Error()
+		}
+		s.busy = false
+	}()
+	return nil
+}
+
+// Last answers the running or the last job.
+func (s *Slot) Last() (Job, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.job, s.seen
+}
