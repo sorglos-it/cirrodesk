@@ -44,6 +44,20 @@ func init() {
 	dbopen.Register(open)
 	dbopen.RegisterMigrator(migrate)
 	dbopen.RegisterBackuper(backup)
+	dbopen.RegisterProbe(probe)
+}
+
+// probe asks the MariaDB nodes how they are. SQLite has no nodes and gets no
+// rows: nil, which the minute round reads as "nothing to watch".
+func probe(ctx context.Context, cfg config.DB) []dbopen.NodeState {
+	if cfg.Driver != config.DriverMariaDB {
+		return nil
+	}
+	var out []dbopen.NodeState
+	for _, st := range mariadb.Status(ctx, cfg) {
+		out = append(out, dbopen.NodeState{Node: st.Node, Up: st.Up, Size: st.Size})
+	}
+	return out
 }
 
 // open picks the driver and opens the store.
@@ -57,10 +71,10 @@ func init() {
 // production code (Verträge V1.2, Punkt 38), so that would be the whole
 // process.
 //
-// ctx is not passed on, and that is the signature of the two Opens and not an
-// oversight: database/sql opens its connections from a context of its own
-// (see the head of sqlite.OpenDB's connector), so neither Open takes one.
-func open(_ context.Context, cfg config.DB, owner string) (dbapi.Store, error) {
+// ctx goes to mariadb.Open only, for its read of the ledger: database/sql opens
+// its connections from a context of its own (see the head of sqlite.OpenDB's
+// connector), and sqlite.Open migrates under its own lock and deadline.
+func open(ctx context.Context, cfg config.DB, owner string) (dbapi.Store, error) {
 	switch cfg.Driver {
 	case config.DriverSQLite:
 		// now is read here, at the open, because the migration lock this
@@ -71,7 +85,7 @@ func open(_ context.Context, cfg config.DB, owner string) (dbapi.Store, error) {
 		// job and the API does not have it. owner is therefore unused on this
 		// side, and that asymmetry is the contract of the two files, not a
 		// gap here.
-		return mariadb.Open(cfg)
+		return mariadb.Open(ctx, cfg)
 	}
 	return nil, fmt.Errorf("register: the configuration names the database driver %q, and there is none of that name", cfg.Driver)
 }

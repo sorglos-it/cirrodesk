@@ -586,11 +586,6 @@ class Conn {
     this.state = state;          // the logged-in session: client cert and keys
     this.transport = null;
     this.channels = new Map();
-    // Numbers whose CLOSE has come from the client. The contract says what a
-    // side does with a frame that is still under way for one of them: drop it
-    // without an answer (shared/wire, "Closing"). Not knowing the number is
-    // a different case and stays an error.
-    this.gone = new Set();
     this.queue = Promise.resolve();   // one chain, so no two seals overlap
     this.dead = false;
   }
@@ -665,8 +660,18 @@ class Conn {
     }
     if (frame.type === wire.TYPE_OPEN) { await this.onOpen(frame); return; }
     const ch = this.channels.get(frame.channel);
-    if (ch === undefined && this.gone.has(frame.channel)) return;
     if (ch === undefined) throw new Error("mock: unknown channel");
+    // holdEOF: the client's EOF is taken late, as on a slow link. The wait is
+    // BEFORE the check below, so by the time it is looked at the service has
+    // ended and said CLOSE, and the EOF is dropped as the contract wants;
+    // frames stay in order because this chain takes one message at a time.
+    if (frame.type === wire.TYPE_EOF && ch.behaviour.holdEOF > 0) {
+      await new Promise((r) => setTimeout(r, ch.behaviour.holdEOF));
+    }
+    // After its own CLOSE a side drops what is still under way for the channel
+    // without an answer; the other side's CLOSE among it still counts
+    // (shared/wire, "Closing").
+    if (ch.sentClose && frame.type !== wire.TYPE_CLOSE) return;
     if (frame.type === wire.TYPE_GRANT) { ch.addCredit(wire.parseGrant(frame.payload).credit); return; }
     if (frame.type === wire.TYPE_DATA) { await this.onData(ch, frame.payload); return; }
     if (frame.type === wire.TYPE_EOF) { await this.onEOF(ch); return; }
@@ -676,7 +681,6 @@ class Conn {
       ch.closed = true;
       ch.addCredit(0);
       this.channels.delete(ch.number);
-      this.gone.add(ch.number);
       return;
     }
     throw new Error("mock: frame");
@@ -697,7 +701,6 @@ class Conn {
     if (this.channels.size >= wire.MAX_SESSION_CHANNELS) throw new Error("mock: too many channels");
     const open = wire.parseOpen(frame.payload);
     if (this.channels.has(frame.channel)) throw new Error("mock: channel in use");
-    this.gone.delete(frame.channel);
     const ch = new MockChannel(this, frame.channel, open);
     this.channels.set(frame.channel, ch);
     if (wire.CORE_APP(open.app)) {
@@ -1385,6 +1388,7 @@ export async function startMockAPI({ world, port, phpPort }) {
           state.behaviour = {
             failAfterData: url.searchParams.get("failAfterData") === "1",
             closeAfter: url.searchParams.get("closeAfter") ?? "",
+            holdEOF: Math.min(Number(url.searchParams.get("holdEOF")) || 0, 1000),
           };
         }
         sendJSON(res, 200, utf8("{}"));
