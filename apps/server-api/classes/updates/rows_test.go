@@ -650,3 +650,45 @@ func TestMigrationRowBesideTheInstallRow(t *testing.T) {
 		t.Fatalf("cd-api rows on %s: migrate %v, want [false true]", ctlNode, flags)
 	}
 }
+
+// No cd-api offered, no migration row: the row exists only for an update of
+// cd-api by click. Here the release carries cd-api for the migration node's
+// architecture, but every API server runs it already.
+func TestNoMigrationRowWithoutACDAPIOffer(t *testing.T) {
+	fx := newFixture(t)
+	fx.theFleet()
+	fx.Fleet.put(ctlNode, "amd64", "1.0.0", []string{tunnel.RoleAPI, tunnel.RoleServices},
+		map[string]string{trust.AutoAPI: "1.1.0", trust.AutoController: "1.0.0"})
+	fx.S.Cfg.DB.Driver = config.DriverMariaDB
+	fx.serveRelease(t, relPriv, 3, "1.1.0", map[string][]byte{partFile: []byte("the api of 1.1.0")})
+	rows, err := fx.U.Rows(ctx)
+	if err != nil {
+		t.Fatalf("Rows: %v", err)
+	}
+	for _, r := range rows {
+		if r.Migrate || r.State == core.UpdateNeedsMigration {
+			t.Fatalf("row %+v without a cd-api on offer", r)
+		}
+	}
+}
+
+// A migration node of an architecture the release carries no cd-api for can
+// play nothing in: the cd-api rows read needsmigration, as without a node.
+func TestAMigrationNodeWithoutAFileForItsArchitecture(t *testing.T) {
+	fx := newFixture(t)
+	fx.theFleet()
+	fx.Fleet.put(dbNode, "arm64", "1.0.0", []string{tunnel.RoleDB}, map[string]string{trust.AutoController: "1.0.0"})
+	fx.S.Cfg.DB.Driver = config.DriverMariaDB
+	fx.serveRelease(t, relPriv, 3, "1.1.0", map[string][]byte{partFile: []byte("the api of 1.1.0")})
+	fx.U.Report(ctx, ctlNode, store.UpdateReport{Target: trust.AutoAPI, Version: "1.1.0", State: store.UpdateDownloaded})
+	rows, err := fx.U.Rows(ctx)
+	if err != nil {
+		t.Fatalf("Rows: %v", err)
+	}
+	if _, ok := findRow(rows, trust.AutoAPI, dbNode); ok {
+		t.Fatalf("a migration row with no file for %s: %v", dbNode, names(rows))
+	}
+	if r := rowOf(t, rows, trust.AutoAPI, ctlNode); r.State != core.UpdateNeedsMigration || len(r.SHA256) != 0 {
+		t.Fatalf("cd-api without a file for the migration node: %+v", r)
+	}
+}

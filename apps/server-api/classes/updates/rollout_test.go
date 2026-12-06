@@ -1092,6 +1092,38 @@ func TestMariaDBSemiLaysTheFileReadyOnTheMigrationNode(t *testing.T) {
 	}
 }
 
+// The migration node is an API server itself and already runs the new cd-api
+// (updated by click): stageAndInstall lays nothing ready there any more, so
+// the round must, or every other API server waits for the file for ever.
+func TestMariaDBSemiLaysTheFileReadyOnAnUpdatedAPIAndDBNode(t *testing.T) {
+	fx := readyToRoll(t)
+	fx.S.Cfg.DB.Driver = config.DriverMariaDB
+	fx.Fleet.put(dbNode, "amd64", "1.0.0", []string{tunnel.RoleAPI, tunnel.RoleDB},
+		map[string]string{trust.AutoAPI: "1.1.0", trust.AutoController: "1.0.0"})
+	if err := fx.U.SetSetting(ctx, core.UpdateSetting{Target: trust.AutoAPI, Mode: store.ModeSemi}); err != nil {
+		t.Fatalf("SetSetting: %v", err)
+	}
+	if err := fx.U.Rollout(ctx); err != nil {
+		t.Fatalf("Rollout: %v", err)
+	}
+	if got := steps(fx, t); !slices.Contains(got, "stage "+trust.AutoAPI+" "+dbNode) {
+		t.Fatalf("nothing laid ready on the migration node: %v", got)
+	}
+	rows, err := fx.U.Rows(ctx)
+	if err != nil {
+		t.Fatalf("Rows: %v", err)
+	}
+	for _, r := range rows {
+		if r.Migrate {
+			if r.Node != dbNode || r.State != store.UpdateDownloaded || len(r.SHA256) == 0 {
+				t.Fatalf("migration row %+v", r)
+			}
+			return
+		}
+	}
+	t.Fatalf("no migration row: %v", names(rows))
+}
+
 // Nothing of cd-api is due (the API waits for a click): no migrate either.
 func TestNoMigrateWithoutAnAPIInstall(t *testing.T) {
 	fx := readyToRoll(t)

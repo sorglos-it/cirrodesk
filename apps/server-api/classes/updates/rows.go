@@ -186,7 +186,9 @@ func (u *Updates) Rows(ctx context.Context) ([]core.UpdateInfo, error) {
 // into a migrate task before the install. Without a migration node every
 // cd-api row that offers a version reads core.UpdateNeedsMigration and loses
 // its checksum, so no install by click can be signed for an API that would
-// meet an old schema. Nothing is added while no cd-api row offers anything.
+// meet an old schema, and so does a migration node whose architecture the
+// release carries no cd-api for. Nothing is added while no cd-api row offers
+// anything.
 func (u *Updates) migration(ctx context.Context, out []core.UpdateInfo, rel *store.Release) []core.UpdateInfo {
 	offered := false
 	for _, r := range out {
@@ -196,7 +198,10 @@ func (u *Updates) migration(ctx context.Context, out []core.UpdateInfo, rel *sto
 		return out
 	}
 	node, found := u.MigrationNode()
-	if !found {
+	hello, _, _ := u.seenOf(node)
+	// A migration node whose architecture the release carries no cd-api for
+	// can migrate nothing: for the cd-api rows that is the same as no node.
+	if _, ok := releaseFile(rel, trust.AutoAPI, hello.Arch); !found || !ok {
 		for i := range out {
 			if out[i].Target == trust.AutoAPI && out[i].Available != "" {
 				out[i].State, out[i].SHA256 = core.UpdateNeedsMigration, nil
@@ -204,11 +209,8 @@ func (u *Updates) migration(ctx context.Context, out []core.UpdateInfo, rel *sto
 		}
 		return out
 	}
-	hello, _, _ := u.seenOf(node)
-	row := core.UpdateInfo{Target: trust.AutoAPI, Node: node, Key: enc.Bytes(u.S.Cfg.ReleaseKey), Migrate: true}
-	if _, ok := releaseFile(rel, trust.AutoAPI, hello.Arch); ok {
-		row.Available = rel.Version
-	}
+	row := core.UpdateInfo{Target: trust.AutoAPI, Node: node, Key: enc.Bytes(u.S.Cfg.ReleaseKey),
+		Available: rel.Version, Migrate: true}
 	u.fill(ctx, &row, rel, nil)
 	return append(out, row)
 }

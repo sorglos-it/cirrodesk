@@ -163,8 +163,10 @@ Der Vermittler und die Firewall zwischen Oberfläche und Servern. Führt nie App
   Node-ID; scheitert er, den nächsten. Er bekommt dafür die Datei `cd-api` seiner Architektur.
   Bei MariaDB im Modus `semi` legst du sie ihm in jeder Runde bereit und zeigst sie in
   `cd.store/updates` als eigene Zeile mit `migrate` (`core.UpdateInfo.Migrate`): Ein Update von
-  `cd-api` per Klick schickt dorthin zuerst `migrate`, dann `install`. Ist kein Controller mit
-  Rolle `db` verbunden, stehen die Zeilen von `cd-api` auf `needsmigration`
+  `cd-api` per Klick schickt dorthin zuerst `migrate`, dann `install`. Das gilt auch, wenn er
+  selbst API-Server ist und die neue `cd-api` schon hat. Ist kein Controller mit Rolle `db`
+  verbunden oder führt die Release für seine Architektur keine `cd-api`, stehen die Zeilen von
+  `cd-api` auf `needsmigration`
   (`core.UpdateNeedsMigration`), ohne `sha256`.
 - `cd.store/updates` rechnest du je Ziel und Controller aus Releases, Katalogen, den Meldungen der
   Controller und der Einstellung des Ziels (`dbapi.SettingUpdate`: `core.UpdateSetting` mit Modus

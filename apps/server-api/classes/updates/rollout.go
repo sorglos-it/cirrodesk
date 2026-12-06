@@ -145,10 +145,13 @@ func (u *Updates) Rollout(ctx context.Context) error {
 	// an update of cd-api by click sends migrate there before the install
 	// (core.UpdateInfo.Migrate), and the controller migrates only out of a
 	// file lying ready on it. In the mode auto migrate() lays it ready itself.
+	// That holds also when the migration node is an API server itself: once
+	// its own cd-api is new, stageAndInstall lays nothing ready there any
+	// more, and every other API server would wait for the file for ever.
 	migrated := false
 	mariaDB := u.S.Cfg.DB.Driver == config.DriverMariaDB
-	if node, found := u.MigrationNode(); found && !slices.Contains(u.nodesFor(trust.AutoAPI), node) &&
-		(!mariaDB || u.semi(ctx, trust.AutoAPI)) {
+	if node, found := u.MigrationNode(); found && (mariaDB && u.semi(ctx, trust.AutoAPI) ||
+		!mariaDB && !slices.Contains(u.nodesFor(trust.AutoAPI), node)) {
 		if err := u.renewLease(ctx); err != nil {
 			return err
 		}
