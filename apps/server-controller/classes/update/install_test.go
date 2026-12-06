@@ -109,6 +109,12 @@ type fakeServices struct {
 	restartErr map[string]error
 	running    bool
 	runErr     error
+	// ids are the InvocationIDs one after another, the last one again once
+	// they run out; none is one ID that never changes. idErr fails the read -
+	// and still hands an ID along, so that only the error can say it failed.
+	ids   []string
+	idErr error
+	asked int
 }
 
 func (s *fakeServices) Restart(_ context.Context, unit string) error {
@@ -121,6 +127,17 @@ func (s *fakeServices) Restart(_ context.Context, unit string) error {
 
 func (s *fakeServices) Running(_ context.Context, _ string) (bool, error) {
 	return s.running, s.runErr
+}
+
+func (s *fakeServices) Invocation(_ context.Context, _ string) (string, error) {
+	s.asked++
+	if s.idErr != nil {
+		return "invocation-1", s.idErr
+	}
+	if len(s.ids) == 0 {
+		return "invocation-1", nil
+	}
+	return s.ids[min(s.asked, len(s.ids))-1], nil
 }
 
 // fakeApps is the installer of app packages (AppInstaller).
@@ -591,8 +608,11 @@ func TestRollbackFromAnAbortedInstall(t *testing.T) {
 }
 
 func TestRollbackWhileTheServiceDoesNotStayUp(t *testing.T) {
-	// The new program names the right version and then dies: the service is
-	// not running after Alive.
+	// The new program names the right version and then dies, and the one
+	// sample after Alive finds the unit not active. That is all this case
+	// holds: with Restart=on-failure a crash loop is "active" again for a
+	// while after every restart, and a sample that falls there is caught by
+	// the InvocationID (TestRollbackWhenSystemdRestartedTheService), not here.
 	f := apiFixture(t)
 	f.svc.running = false
 	if _, err := f.run(); !errors.Is(err, ErrHealth) {
@@ -603,6 +623,57 @@ func TestRollbackWhileTheServiceDoesNotStayUp(t *testing.T) {
 	}
 	if !slices.Equal(f.slept, []time.Duration{time.Second}) {
 		t.Errorf("waited %v, want one wait of Alive", f.slept)
+	}
+}
+
+func TestRollbackWhenSystemdRestartedTheService(t *testing.T) {
+	// A crash loop sampled in one of its "active" moments: the unit is active
+	// after Alive, but in another start than the one right after the restart.
+	f := apiFixture(t)
+	f.svc.ids = []string{"invocation-1", "invocation-2"}
+	_, err := f.run()
+	if !errors.Is(err, ErrHealth) || !errors.Is(err, errRestarted) {
+		t.Fatalf("%v, want ErrHealth for a unit systemd restarted", err)
+	}
+	if f.whichProgram() != "old" {
+		t.Errorf("the program is %s, want the old one back", f.whichProgram())
+	}
+}
+
+func TestHealthyIsActiveInTheSameInvocation(t *testing.T) {
+	// Active after Alive and the same start as before it: the install stays,
+	// and the ID was read twice - once is no comparison.
+	f := apiFixture(t)
+	f.svc.ids = []string{"invocation-7", "invocation-7"}
+	if _, err := f.run(); err != nil {
+		t.Fatalf("install: %v", err)
+	}
+	if f.whichProgram() != "new" {
+		t.Errorf("the program is %s, want the new one", f.whichProgram())
+	}
+	if f.svc.asked != 2 {
+		t.Errorf("InvocationID read %d times, want before and after Alive", f.svc.asked)
+	}
+}
+
+func TestRollbackWhenTheInvocationCannotBeRead(t *testing.T) {
+	// No ID to compare proves nothing: a failed read and an empty answer -
+	// what systemctl show gives for a unit it does not know - both roll back.
+	for name, bend := range map[string]func(*fakeServices){
+		"the read fails":      func(s *fakeServices) { s.idErr = errors.New("no bus") },
+		"the answer is empty": func(s *fakeServices) { s.ids = []string{""} },
+		"empty after Alive":   func(s *fakeServices) { s.ids = []string{"invocation-1", ""} },
+	} {
+		t.Run(name, func(t *testing.T) {
+			f := apiFixture(t)
+			bend(f.svc)
+			if _, err := f.run(); !errors.Is(err, ErrHealth) {
+				t.Fatalf("%v, want ErrHealth", err)
+			}
+			if f.whichProgram() != "old" {
+				t.Errorf("the program is %s, want the old one back", f.whichProgram())
+			}
+		})
 	}
 }
 

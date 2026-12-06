@@ -376,6 +376,9 @@ type noServices struct{ t *testing.T }
 func (noServices) Restart(context.Context, string) error {
 	return errors.New("no service was to be restarted")
 }
+func (noServices) Invocation(context.Context, string) (string, error) {
+	return "", errors.New("no service was to be asked")
+}
 func (noServices) Running(context.Context, string) (bool, error) {
 	return false, errors.New("no service was to be asked")
 }
