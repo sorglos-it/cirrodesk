@@ -8,6 +8,7 @@ import (
 	"errors"
 	"os"
 	"os/exec"
+	"runtime"
 	"slices"
 	"strconv"
 	"strings"
@@ -1859,6 +1860,72 @@ func TestUnpackTakesAReadErrorOfTheFileForTheDiskWhereverItComes(t *testing.T) {
 			}
 			if left, _ := os.ReadDir(dir); len(left) != 0 {
 				t.Errorf("left behind: %v", left)
+			}
+		})
+	}
+}
+
+// peekReader calls peek once, when the read first reaches byte at: behind the
+// tar's end blocks every program is written and the sum not yet checked.
+type peekReader struct {
+	r    *bytes.Reader
+	at   int64
+	peek func()
+}
+
+func (p *peekReader) Read(b []byte) (int, error) {
+	if pos := p.r.Size() - int64(p.r.Len()); p.peek != nil && pos >= p.at {
+		p.peek()
+		p.peek = nil
+	}
+	return p.r.Read(b)
+}
+
+func TestUnpackMakesNothingExecutableBeforeTheSumHasPassed(t *testing.T) {
+	archive := partArchive(t, trust.AutoAPI, newProgram)
+	padded := append(slices.Clone(archive), make([]byte, 1024)...)
+	execs := func(dir string) []string {
+		var x []string
+		es, _ := os.ReadDir(dir)
+		for _, e := range es {
+			if fi, err := e.Info(); err == nil && fi.Mode().Perm()&0o111 != 0 {
+				x = append(x, e.Name())
+			}
+		}
+		return x
+	}
+	for name, sum := range map[string][]byte{"the right sum": sha(padded), "a wrong sum": sha(archive)} {
+		t.Run(name, func(t *testing.T) {
+			dir := t.TempDir()
+			var before []string
+			peeked := false
+			src := &peekReader{r: bytes.NewReader(padded), at: int64(len(archive)), peek: func() {
+				peeked, before = true, execs(dir)
+			}}
+			got, err := unpackFrom(src, trust.AutoAPI, dir, sum)
+			if !peeked {
+				t.Fatal("the read never got behind the end blocks")
+			}
+			if len(before) != 0 {
+				t.Errorf("executable before the sum was checked: %v", before)
+			}
+			if name == "a wrong sum" {
+				if !errors.Is(err, ErrVerify) {
+					t.Fatalf("%v, want ErrVerify", err)
+				}
+				if left, _ := os.ReadDir(dir); len(left) != 0 {
+					t.Errorf("left behind: %v", left)
+				}
+				return
+			}
+			if err != nil || len(got) != 3 {
+				t.Fatalf("%v %v", got, err)
+			}
+			// Windows has no execute bit; there the check above is all there is.
+			if runtime.GOOS != "windows" {
+				if x := execs(dir); len(x) != 3 {
+					t.Errorf("executable after the check: %v, want all three", x)
+				}
 			}
 		})
 	}

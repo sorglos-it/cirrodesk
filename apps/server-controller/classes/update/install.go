@@ -1053,7 +1053,8 @@ func (w *fileWriter) Write(p []byte) (int, error) {
 
 // unpackPart unpacks the staged release archive of part (store.WalkRelease)
 // into dir, every program under a temporary name "unpack-*" of its own, mode
-// 0700, and returns the program names with their paths. Temporary and never
+// 0600 until the sum has passed and 0700 after, and returns the program names
+// with their paths. Temporary and never
 // the name of a program, for the same reason a staged file gets its name by a
 // rename (stage.go): nothing may be able to start a file that is still being
 // written. On any error nothing of it is left in dir.
@@ -1114,12 +1115,9 @@ func unpackFrom(src io.Reader, part, dir string, sum []byte) (map[string]string,
 			diskErr = fw.err
 			return err
 		}
+		// Still 0600 from CreateTemp: nothing is executable before the sum
+		// over the whole file has passed.
 		if err := w.Close(); err != nil {
-			diskErr = err
-			return err
-		}
-		// Root runs it from here (the migrations); nobody else needs to.
-		if err := os.Chmod(w.Name(), 0o700); err != nil {
 			diskErr = err
 			return err
 		}
@@ -1130,6 +1128,15 @@ func unpackFrom(src io.Reader, part, dir string, sum []byte) (map[string]string,
 		// the file the checksum covers.
 		if _, err = io.Copy(io.Discard, r); err == nil && (len(sum) == 0 || !bytes.Equal(h.Sum(nil), sum)) {
 			err = ErrVerify
+		}
+	}
+	if err == nil {
+		// Root runs it from here (the migrations); nobody else needs to.
+		for _, p := range out {
+			if err = os.Chmod(p, 0o700); err != nil {
+				diskErr = err
+				break
+			}
 		}
 	}
 	// A read error of the file is the disk's, wherever in the file it came.
