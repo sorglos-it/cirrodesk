@@ -104,6 +104,9 @@ const (
 	NodeAway    Reason = "Der Rechner für diese Aktion ist gerade nicht verbunden."
 	NodeRefused Reason = "Der Rechner hat die Aufgabe abgelehnt."
 
+	// Of a backup: the words of backup.MovedText, held equal by a case.
+	BackupMoved Reason = "Der Sicherungsordner wurde nach dem Start eingehängt oder ersetzt. Bitte den Dienst neu starten."
+
 	// Of a pairing or a join that spent a one-time code. Two sentences and
 	// not one, because the two codes come from two different steps of an
 	// installation and an administrator has to know which of his codes is
@@ -128,7 +131,7 @@ var all = []Reason{Trust, Defect, Link, DB, Result, Deliver, OwnTask, OwnProof,
 	TaskSpent, WithParams,
 	UserUnknown, RoleUnknown, RowGone, ProofGone, Factor, FactorBusy, FactorOn, FactorLocked, FactorMoved, TrustRefused,
 	StoreAnswer, Signature, License, NodeAway, NodeRefused, PairProof, JoinProof,
-	JoinWaits, InsideAPI, InsideNode}
+	JoinWaits, BackupMoved, InsideAPI, InsideNode}
 
 // All returns the whole list. It is a copy, so no caller can bend the list a
 // case measures.
