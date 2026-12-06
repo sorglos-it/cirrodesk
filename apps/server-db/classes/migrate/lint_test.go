@@ -1,6 +1,7 @@
 package migrate
 
 import (
+	"errors"
 	"fmt"
 	"go/ast"
 	"go/parser"
@@ -48,9 +49,7 @@ func TestCheckStatement(t *testing.T) {
 		"CREATE TABLE cd_blob (kind {{key}} NOT NULL, PRIMARY KEY (kind)){{opts}}",
 		"CREATE INDEX cd_blob_seq ON cd_blob (kind, seq, id)",
 		"CREATE UNIQUE INDEX cd_user_name ON cd_user (name)",
-		"ALTER TABLE cd_app ADD COLUMN node {{key}}",
-		// MariaDB, MySQL and SQLite all take ADD without the word COLUMN, so
-		// the rules take it too - and measure the column all the same.
+		// ADD alone, the one form all five databases take (errAddColumn).
 		"ALTER TABLE cd_app ADD node {{key}}",
 	} {
 		if _, err := checkStatement(s, fromMigration); err != nil {
@@ -679,7 +678,6 @@ func TestTheOracleSeesWhatTheDialectBringsAlong(t *testing.T) {
 // break.
 func TestAColumnIsAddedNullable(t *testing.T) {
 	for _, s := range []string{
-		"ALTER TABLE cd_app ADD COLUMN node {{key}}",
 		"ALTER TABLE cd_app ADD node {{key}}",
 	} {
 		if _, err := checkStatement(s, fromMigration); err != nil {
@@ -687,7 +685,6 @@ func TestAColumnIsAddedNullable(t *testing.T) {
 		}
 	}
 	for _, s := range []string{
-		"ALTER TABLE cd_app ADD COLUMN node {{key}} NOT NULL",
 		"ALTER TABLE cd_app ADD node {{key}} NOT NULL",
 	} {
 		_, err := checkStatement(s, fromMigration)
@@ -1029,3 +1026,18 @@ const (
 	fromMigrationName = "fromMigration"
 	fromRunnerName    = "fromRunner"
 )
+
+// TestAColumnIsAddedWithADDAlone: MSSQL and Oracle do not know ADD COLUMN, and
+// a migration is SQL all five databases take. The answer names the rule, so
+// an author does not have to guess which word fell.
+func TestAColumnIsAddedWithADDAlone(t *testing.T) {
+	for _, s := range []string{
+		"ALTER TABLE cd_app ADD COLUMN node {{key}}",
+		"ALTER TABLE cd_app ADD column node {{key}}",
+		"ALTER TABLE cd_app ADD COLUMN node {{key}} NOT NULL",
+	} {
+		if _, err := checkStatement(s, fromMigration); !errors.Is(err, errAddColumn) {
+			t.Errorf("%q: %v, want errAddColumn", s, err)
+		}
+	}
+}

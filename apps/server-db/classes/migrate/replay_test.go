@@ -146,7 +146,7 @@ func columnMigration(t *testing.T) File {
 	var stmts []string
 	for _, s := range []string{
 		"CREATE TABLE cd_blob ( kind {{key}} NOT NULL , PRIMARY KEY ( kind ) ) {{opts}}",
-		"ALTER TABLE cd_blob ADD COLUMN seq {{int}}",
+		"ALTER TABLE cd_blob ADD seq {{int}}",
 	} {
 		form, err := checkStatement(s, fromMigration)
 		if err != nil {
