@@ -35,6 +35,7 @@ import (
 	"io"
 	"math/big"
 	"net"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -48,7 +49,7 @@ const (
 	nodeNoTLS                  // greets without CLIENT_SSL: a server that only speaks plain text
 	nodeHandshakeDies          // accepts the connection and closes it without a greeting
 	nodeSilent                 // accepts and never answers at all
-	nodeNonPrimary             // greets and authenticates, then refuses with Galera's 1047
+	nodeNonPrimary             // authenticates and takes the SET, then refuses what a node outside the primary component refuses
 )
 
 // The capability bits of the MySQL 10 handshake this test needs, by their
@@ -235,19 +236,34 @@ func (n *fakeNode) handle(c net.Conn) {
 			n.mu.Lock()
 			n.queries = append(n.queries, string(body[1:]))
 			n.mu.Unlock()
-			if n.mode == nodeNonPrimary {
+			if n.mode == nodeNonPrimary && !runsOutsidePrimary(string(body[1:])) {
 				// What a Galera node answers while it is not part of the
-				// primary component. The number and the text are ours, not a
-				// cluster's: that a real Galera says exactly this is NOT
-				// measured here.
+				// primary component, word for word as db-1 answered a SELECT
+				// and an INSERT on 25.10.2026 (docs/ausfall-nachtrag.md). It
+				// fails the statement and keeps the connection: an error
+				// packet, no hang-up (sql_parse.cc, read, not measured).
 				_ = writePacket(rw, seq+1, errPacket(1047, "WSREP has not yet prepared node for application use"))
-				return
+				continue
 			}
 		}
 		if err := writePacket(rw, seq+1, okPacket()); err != nil {
 			return
 		}
 	}
+}
+
+// runsOutsidePrimary is what a MariaDB 11.8 node outside the primary component
+// still runs, read in sql_parse.cc (mysql_execute_command, the check that sends
+// "WSREP has not yet prepared node"): SET, SHOW and a SELECT that touches no
+// table pass, everything else is refused. The node used to refuse the SET
+// already, and so the cases measured an earlier wall than a real node has: the
+// SET of nodeConfig passes there. SELECT and SHOW are mirrored so that a probe
+// a real node lets through cannot pass here as a refusal; that SELECT 1 passes
+// is measured too, on db-1 on 25.10.2026.
+func runsOutsidePrimary(q string) bool {
+	q = strings.ToUpper(strings.TrimSpace(q))
+	return strings.HasPrefix(q, "SET ") || strings.HasPrefix(q, "SHOW ") ||
+		(strings.HasPrefix(q, "SELECT ") && !strings.Contains(q, " FROM "))
 }
 
 // counts reads the recorded numbers under the lock.

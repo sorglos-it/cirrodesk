@@ -26,6 +26,15 @@ binlog_format=ROW
 default_storage_engine=InnoDB
 innodb_autoinc_lock_mode=2
 
+# Dirty reads stay off (A19, decided 20.11.2026). Switched on, MariaDB skips
+# wsrep_sync_wait for every statement that changes nothing, in normal
+# operation too (read in the 11.8 source, wsrep_must_sync_wait; not measured),
+# and the API sets wsrep_sync_wait=1 so that another node finds a session that
+# was just written. Without the majority they would win almost nothing - every
+# signed-in request writes, and writing stays refused - but they would serve
+# stale sessions, rights, locks and versions of the trust list.
+wsrep_dirty_reads=OFF
+
 # The replication between the nodes runs over TLS against the CA of the
 # installation - the same CA the API and the controller check.
 #
