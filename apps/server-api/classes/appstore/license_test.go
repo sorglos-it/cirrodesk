@@ -572,6 +572,29 @@ func TestPushLicensesSendsToEveryNodeRunningTheApp(t *testing.T) {
 	}
 }
 
+// An inactive app - deactivated, or only its data kept - gets no licence: its
+// controller would refuse it with E_NOTFOUND at every hello.
+func TestPushLicensesSkipsAnInactiveApp(t *testing.T) {
+	lf := newLicenseFixture(t)
+	if _, err := lf.St.TakeLicense(ctx, lf.App, mint(t, lf.App, nil)); err != nil {
+		t.Fatalf("licence: %v", err)
+	}
+	a, err := lf.S.DB.AppGet(ctx, lf.App)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Active = false
+	if err := lf.S.DB.AppPut(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if err := lf.St.PushLicenses(ctx, func(node, app string, _ sign.Envelope) error {
+		t.Errorf("a licence was sent for the inactive %s on %s", app, node)
+		return nil
+	}); err != nil {
+		t.Fatalf("push: %v", err)
+	}
+}
+
 func TestInstallKeyGivesOnlyThePublicHalf(t *testing.T) {
 	lf := newLicenseFixture(t)
 	k, err := lf.St.InstallKey(ctx)

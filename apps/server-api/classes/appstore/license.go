@@ -384,6 +384,11 @@ func (st *Stores) PushLicenses(ctx context.Context, send func(node, app string, 
 	}
 	var failed []error
 	for _, a := range apps {
+		// A controller takes no licence for an app it does not run (E_NOTFOUND),
+		// and an inactive row would put that refusal into the log at every hello.
+		if !a.Active {
+			continue
+		}
 		_, env, ok, err := st.License(ctx, a.ID)
 		if errors.Is(err, ErrLicense) {
 			// A licence this API cannot judge is not sent on; the app stays

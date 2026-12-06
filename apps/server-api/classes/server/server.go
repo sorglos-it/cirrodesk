@@ -877,9 +877,25 @@ func (s *Server) pushLicense(node, app string, env sign.Envelope) error {
 	defer cancel()
 	// cd.store/controller/license is one of core.WithoutUser: it carries no
 	// user, so CallController and not CallAs.
-	if _, code := s.relay.CallController(ctx, t, core.AppStore, core.ServiceController,
-		core.ActLicense, params, body); code != "" {
+	out, code := s.relay.CallController(ctx, t, core.AppStore, core.ServiceController,
+		core.ActLicense, params, body)
+	return licenceAnswer(app, out, code)
+}
+
+// licenceAnswer reads what a controller answered to a licence for app: a
+// refusal, an answer that does not parse, or one for another app is an error.
+// The state in it is the controller's to act on; an expired one here is the
+// newest licence this API holds, so there is nothing to send instead.
+func licenceAnswer(app string, out []byte, code wire.Code) error {
+	if code != "" {
 		return fmt.Errorf("server: the controller refused the licence: %s", code)
+	}
+	r, err := core.ParseLicenseResult(out)
+	if err != nil {
+		return err
+	}
+	if r.App != app {
+		return errors.New("server: the controller answered for another app")
 	}
 	return nil
 }
