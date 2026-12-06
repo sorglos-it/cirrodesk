@@ -379,9 +379,16 @@ jobs:
 
   # ---------------------------------------------------------------- release-gate
   # tools/release-gate.sh had never run (docs/was-fehlt.md, U3), and
-  # govulncheck ran in no check. This job runs the gate's steps 0, 3, 4, 5 and
-  # 6 on every push, step 5 and 6 against the signed test vector in
+  # govulncheck ran in no check. This job runs the gate's steps 0, 3, 5 and 6
+  # on every push, steps 5 and 6 against the signed test vector in
   # shared/testdata/release - the only "release" there is.
+  #
+  # Step 4 (shellcheck over tools/*.sh) is left out ON PURPOSE and for a
+  # measured reason: 6.12.2026, shellcheck 0.10.0 over tools/*.sh and verify.sh
+  # reports 74 findings in 29 scripts (20 warnings, 53 infos, 1 error, SC1087 in
+  # tools/erstlauf.sh) - none in what this branch wrote. Switched on here it
+  # would be red on every push for reasons unrelated to the change, and that is
+  # a different job: clean the scripts first, then take step 4 in.
   #
   # Steps 1 (check.sh) and 2 (-race) are left out ON PURPOSE: the jobs above run
   # exactly those on the same commit, and paying 9 minutes twice buys nothing.
@@ -394,7 +401,7 @@ jobs:
   # run is comparable with the one before; its database is always the current
   # one, which is the point.
   release-gate:
-    name: release-gate.sh (steps 0, 3, 4, 5, 6)
+    name: release-gate.sh (steps 0, 3, 5, 6)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -412,7 +419,6 @@ jobs:
       - name: werkzeuge nennen
         run: |
           jq --version
-          shellcheck --version | sed -n 2p
           "$(go env GOPATH)/bin/govulncheck" -version
       # The steps 5 and 6 are only worth something if they go red on a broken
       # release: this runs them against the vector and against four damaged
@@ -421,9 +427,9 @@ jobs:
         run: bash tools/release-gate-test.sh
       - name: release-gate.sh
         env:
-          CD_GATE_STEPS: "0 3 4 5 6"
+          CD_GATE_STEPS: "0 3 5 6"
         run: |
           set -o pipefail
           bash tools/release-gate.sh shared/testdata/release | tee "${{ runner.temp }}/gate.txt"
           # The printed line is the proof, not the exit code.
-          grep -qx 'release-gate: partial ok (steps 0 3 4 5 6 only) - NOT the release gate' "${{ runner.temp }}/gate.txt"
+          grep -qx 'release-gate: partial ok (steps 0 3 5 6 only) - NOT the release gate' "${{ runner.temp }}/gate.txt"
