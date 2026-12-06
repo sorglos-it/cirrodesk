@@ -56,6 +56,7 @@ import * as trust from "../contracts/trust.js";
 import * as tunnel from "../contracts/tunnel.js";
 import * as proof from "../contracts/proof.js";
 import { askSignature } from "../shell/confirm.js";
+import { MIN_PASSWORD, passwordProblem } from "../auth/password.js";
 import { PURPOSE_TRUST_LIST, keyIDAsync } from "../contracts/sign.js";
 import { b64decode, b64encode } from "../contracts/b64.js";
 import { validOrigin, validTunnelURL } from "../contracts/url.js";
@@ -832,6 +833,11 @@ class Users {
     if (pass === "" || pass !== pw2.input.value) {
       text(msg, pass === "" ? t("users.new.nopw")
         : t("users.new.pwdiffer"));
+      return;
+    }
+    const bad = passwordProblem(pass, login);
+    if (bad !== "") {
+      text(msg, t("password." + bad, { min: MIN_PASSWORD }));
       return;
     }
 

@@ -421,6 +421,24 @@ test("a password login is told to switch to passkeys", async ({ shell }) => {
   await expect(shell.getByText("Umstellen auf Passkeys empfohlen")).toBeVisible();
 });
 
+// U19: an account that logs in with its password and has no second factor is
+// told to add one, in the same paragraph; one with TOTP is not.
+test("a password login without TOTP is told to add it, one with TOTP is not", async ({ shell }) => {
+  await skipWithoutLogin(shell);
+  await fillLogin(shell, "anna", PASSWORD);
+  await expect(shell.locator("#taskbar")).toBeVisible();
+  await expect(shell.locator(".passkeyhint")).toContainText("Anmeldung in zwei Schritten (TOTP) empfohlen");
+});
+
+test("a password login with TOTP gets the passkey advice alone", async ({ shell }) => {
+  await skipWithoutLogin(shell);
+  await fillLogin(shell, "bernd", PASSWORD);
+  await shell.getByLabel("Code aus der Authenticator-App").fill(TOTP_CODE);
+  await press(shell, shell.getByRole("button", { name: "Anmelden", exact: true }));
+  await expect(shell.locator("#taskbar")).toBeVisible();
+  await expect(shell.locator(".passkeyhint")).toHaveText("Umstellen auf Passkeys empfohlen");
+});
+
 // ---- the mask of an engine without password keys -------------------------
 //
 // bootOver waits for shell/main.js to have FINISHED, and the heading is what
