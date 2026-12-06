@@ -167,7 +167,12 @@
     if (a === input) return;
     if (a !== null && a !== document.body && a !== document.documentElement) return;
     input.focus();
-    requestAnimationFrame(putCursor);
+    // Only while the cursor has not arrived. A frame asked for AFTER it did
+    // arrives late on a busy machine - measured on WebKit with the frame
+    // delayed 400 ms - finds this document's own activeElement back at the
+    // body, because the shell has moved the keyboard to one of its menus in
+    // between, and takes the keyboard back from it.
+    if (document.activeElement !== input) requestAnimationFrame(putCursor);
   };
 
   const hint = el("p", "hint", CONNECTING);
