@@ -19,6 +19,7 @@ import (
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/audit"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/dbwait"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/httpapi"
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/once"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/reason"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/secrets"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/state"
@@ -88,8 +89,9 @@ func (j *Join) NewJoinCode(ctx context.Context) (tunnel.JoinCode, int64, error) 
 // the secret spends it with OnceUse. Before, the value was spent FIRST, so
 // whoever knew the hash in the query could burn every waiting join code with a
 // wrong MAC. Guessing at the MAC instead gains nothing: it is keyed with a
-// secret of tunnel.SecretSize random bytes. OnceUse still decides alone which
-// of two requests with the right secret wins.
+// secret of tunnel.SecretSize random bytes, and once.Limit wrong MACs lock the
+// code (once.Miss), so nobody guesses at one code while it is good. OnceUse still
+// decides alone which of two requests with the right secret wins.
 //
 // Nothing here puts the new server anywhere near the trust list: the request
 // is kept for the admin to compare and sign.
@@ -166,8 +168,11 @@ func (j *Join) Accept(w http.ResponseWriter, r *http.Request) {
 	if req.Verify(secret, pub) != nil {
 		// THE line Frage 23 is about: somebody who knew the hash of a real
 		// code and not its secret. The code stays valid for the server that
-		// holds it.
+		// holds it, until once.Limit such misses lock it. The count is a write
+		// after the MAC, where the line is one already: only a request with a
+		// real hash reaches it, and the answer is the same either way.
 		j.note(ctx, wire.CodeVerify, reason.JoinProof)
+		_, _ = once.Miss(ctx, j.S.DB, dbapi.OnceJoin, dbapi.OnceJoinMiss, hash, j.S.Now())
 		httpapi.Fail(w, wire.CodeVerify)
 		return
 	}

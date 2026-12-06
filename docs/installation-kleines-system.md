@@ -423,7 +423,11 @@ Einmal-Code eintippen, `Weiter`.
   Bildschirm des Servers?" mit **Kennung der Anlage**, **Name und Adresse des API-Servers**
   (`wss://<host>:7443/tunnel`) und dem **Fingerabdruck**. Genau die Werte, die `cd-all.sh`
   gedruckt hat. Felder: ein Name, zweimal Passwort, ein Haken für den App-Store (Punkt 59).
-- Name und Passwort eintragen, `Einrichten`.
+- Name und Passwort eintragen, `Einrichten`. Das Passwort braucht **mindestens 12 Zeichen** und
+  darf nicht der Name sein: Jeder, der sich anmelden kann, kann es offline raten (U19,
+  `docs/superpowers/specs/2026-12-06-u19-pruefwerte.md`). **Admin-Konten bekommen deshalb einen
+  Passkey oder TOTP**, sobald es geht. TOTP lässt sich in der Oberfläche heute noch nicht
+  einschalten (Stand 06.12.2026), der Passkey schon (`Benutzer & Rechte`).
 - **Geht:** der **Schreibtisch**. Startleiste mit `Start`, Uhr, die Kacheln **App-Store** und
   **Benutzer & Rechte**, Hinweis „Umstellen auf Passkeys empfohlen". Die Sitzung liegt in
   **einem** Keks: `cd_session`, `httpOnly` und `secure` (Punkt 59).
@@ -969,8 +973,10 @@ Außer den zwei Punkten aus Abschnitt 1:
   denen andere Sitzungen arbeiten. Solange das offen ist, braucht jede Installation den
   Drop-in aus Schritt 3 — eine Anleitung, die einen Handgriff gegen einen bekannten Fehler
   verlangt, ist die zweitbeste Lösung.
-- **`noexec` auf `/data`.** Punkt 36 nennt es nicht, und es ist eine Verhaltensänderung für
-  jede App, die unter `/data` Skripte hält (Punkt 51).
+- ~~**`noexec` auf `/data`.**~~ Entschieden am 24.10.2026 (`docs/thomas-entscheidet.md`,
+  Frage 25), gebaut im Dezember 2026: `/data` ist `rw,nosuid,nodev,noexec`
+  (`runtime/podman.go`, `docs/apps-bauen.md`). Das gilt erst ab dem nächsten Aktivieren einer
+  App: ein Behälter von vorher behält den alten Mount, ein Neustart ruft nur `start`.
 - **Die fünf ulh-Skripte nach `main` zusammenführen.** Ein Push dorthin erreicht sofort alle
   Nutzer (Punkt 47).
 - **Wo gemessen wird:** entweder weiter mit selbst unterschriebenem Zertifikat, oder auf

@@ -377,13 +377,78 @@
       "valid": true
     },
     {
-      "name": "status ok with a code",
-      "payload": "eyJzdGF0dXMiOiJvayIsImNvZGUiOiJFX0VYSVQifQ",
+      "name": "unknown code",
+      "payload": "eyJzdGF0dXMiOiJlcnJvciIsImNvZGUiOiJFX1dIQVQifQ",
+      "valid": true
+    },
+    {
+      "name": "unknown code with a message",
+      "payload": "eyJzdGF0dXMiOiJlcnJvciIsImNvZGUiOiJFX1dIQVQiLCJtZXNzYWdlIjoiRXR3YXMgTmV1ZXMuIn0",
+      "valid": true
+    },
+    {
+      "name": "unknown code with digits and groups",
+      "payload": "eyJzdGF0dXMiOiJlcnJvciIsImNvZGUiOiJFX1RMU18xMyJ9",
+      "valid": true
+    },
+    {
+      "name": "code of MaxCode bytes",
+      "payload": "eyJzdGF0dXMiOiJlcnJvciIsImNvZGUiOiJFX0FBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQSJ9",
+      "valid": true
+    },
+    {
+      "name": "code over MaxCode bytes",
+      "payload": "eyJzdGF0dXMiOiJlcnJvciIsImNvZGUiOiJFX0FBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUEifQ",
       "valid": false
     },
     {
-      "name": "unknown code",
-      "payload": "eyJzdGF0dXMiOiJlcnJvciIsImNvZGUiOiJFX1dIQVQifQ",
+      "name": "error without a code",
+      "payload": "eyJzdGF0dXMiOiJlcnJvciJ9",
+      "valid": false
+    },
+    {
+      "name": "code in lower case",
+      "payload": "eyJzdGF0dXMiOiJlcnJvciIsImNvZGUiOiJFX3doYXQifQ",
+      "valid": false
+    },
+    {
+      "name": "code without E_",
+      "payload": "eyJzdGF0dXMiOiJlcnJvciIsImNvZGUiOiJXSEFUIn0",
+      "valid": false
+    },
+    {
+      "name": "code E_ alone",
+      "payload": "eyJzdGF0dXMiOiJlcnJvciIsImNvZGUiOiJFXyJ9",
+      "valid": false
+    },
+    {
+      "name": "code with a double underscore",
+      "payload": "eyJzdGF0dXMiOiJlcnJvciIsImNvZGUiOiJFX05PVF9fU0VUIn0",
+      "valid": false
+    },
+    {
+      "name": "code ending in an underscore",
+      "payload": "eyJzdGF0dXMiOiJlcnJvciIsImNvZGUiOiJFX1dIQVRfIn0",
+      "valid": false
+    },
+    {
+      "name": "code with a space",
+      "payload": "eyJzdGF0dXMiOiJlcnJvciIsImNvZGUiOiJFX05PVCBTRVQifQ",
+      "valid": false
+    },
+    {
+      "name": "code ending in a line feed",
+      "payload": "eyJzdGF0dXMiOiJlcnJvciIsImNvZGUiOiJFX1dIQVRcbiJ9",
+      "valid": false
+    },
+    {
+      "name": "code toString",
+      "payload": "eyJzdGF0dXMiOiJlcnJvciIsImNvZGUiOiJ0b1N0cmluZyJ9",
+      "valid": false
+    },
+    {
+      "name": "status ok with a code",
+      "payload": "eyJzdGF0dXMiOiJvayIsImNvZGUiOiJFX0VYSVQifQ",
       "valid": false
     },
     {

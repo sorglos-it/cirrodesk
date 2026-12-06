@@ -410,6 +410,17 @@ Absender die Leitung. `trust` ist nur ein Hinweis: Die Fassungen holt die Shell 
 `GET /api/v1/trust?from=N` (`session.TrustChain`, seitenweise mit `more`); ein Controller bekommt
 sie über den Kanal `cd.users/controller/trust`.
 
+Die Kette geht an **jede Sitzung**, gleich welcher Rolle, ab jeder Nummer bis zurück zu Fassung 1:
+Jeder Browser prüft sie selbst ab seinem Anker (U18). Damit sieht jede Sitzung `pub` und `kdf`
+aller Passwortschlüssel (`proof.UserKey`), auch der alten, und die Unterschrift jeder Fassung.
+Jeder dieser Werte ist ein Prüfwert, mit dem sich das Passwort offline raten lässt: Ein
+geratenes Passwort ergibt über `proof.DeriveKey` einen Schlüssel, der zu `pub` passt oder nicht,
+und Ed25519 unterschreibt deterministisch. Eine Sperre greift dabei nicht. Schutz gibt nur ein
+Passwort, das sich nicht raten lässt (das Webinterface verlangt beim Setzen mindestens 12
+Codepunkte nach NFC, nicht gleich dem Anmeldenamen), ein Passkey statt des Passworts oder TOTP:
+Dessen Geheimnis steht nicht in der Liste, also hält es eine Anmeldung mit geratenem Passwort
+noch auf. Abwägung: `docs/superpowers/specs/2026-12-06-u19-pruefwerte.md`.
+
 ### Öffnen, Schließen, Freigabe
 
 - **Öffnen:** nur der Browser (Sitzung) bzw. die API (Tunnel), mit einer freien Nummer ab 1.
@@ -424,6 +435,14 @@ sie über den Kanal `cd.users/controller/trust`.
   Gegenseite darunter zählt trotzdem als empfangen. Protokollfehler sind: ein Frame für eine
   Nummer, die weder offen ist noch schließt, ein OPEN für eine offene Nummer und ein OPEN von der
   Seite, die keine Kanäle öffnet. Die Antwort ist CLOSE `E_PROTOCOL` für diese Nummer.
+- **Codes:** Ein CLOSE mit `status` `error` nennt einen Code (`wire.Code`): `E_`, dann Gruppen aus
+  `A-Z` und `0-9`, getrennt durch je ein `_`, höchstens `wire.MaxCode` (32) Byte. Die Liste wächst
+  mit späteren Fassungen, und API, Controller und Webinterface werden einzeln aktualisiert. Ein
+  Leser nimmt darum einen Code dieser Form an, den er nicht kennt, und behandelt ihn als
+  unbekannten Fehler: Der Kanal endet mit einem Fehler, nur der Grund ist unbekannt
+  (`wire.Code.Message` ist leer, die Shell sagt „Beendet aus einem Grund, den diese Version nicht
+  kennt.“). Die API gibt ihn unverändert weiter. Abgelehnt wird nur ein Code, der die Form bricht.
+  Felder bleiben streng (Regel 3 unter „Striktes JSON“). Gilt ab Vertragsfassung 1.3 (P10).
 - **Grenzen:** Eine Nummer zählt, bis sie wieder frei ist, auch beim Schließen: höchstens
   `wire.MaxSessionChannels` (64) je Sitzung und `wire.MaxTunnelChannels` (1024) je Tunnel. Ein
   Frame, der darüber führen würde (ein OPEN oder ein Frame, dessen CLOSE `E_PROTOCOL` eine Nummer zu

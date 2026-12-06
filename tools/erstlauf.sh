@@ -259,7 +259,7 @@ else
 			restw=${w#*|}
 			where=${restw%%|*}
 			why=${restw#*|}
-			path=$(sed -n "s/^[[:space:]]*$const[[:space:]]*=[[:space:]]*\"\([^\"]*\)\".*/\1/p" shared/config/config.go)
+			path=$(sed -n "s/^[[:space:]]*${const}[[:space:]]*=[[:space:]]*\"\([^\"]*\)\".*/\1/p" shared/config/config.go)
 			[ -n "$path" ] || broken 1 "$s1" "shared/config/config.go no longer defines $const"
 			grep -q "$const" "$where" || broken 1 "$s1" "$where no longer names config.$const - this run would be asking about a path nobody writes"
 			dir=$(dirname "$path")

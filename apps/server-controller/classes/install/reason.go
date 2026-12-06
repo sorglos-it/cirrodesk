@@ -25,6 +25,13 @@
 // character a foreign program put in there. The price is paid where it is
 // cheap: the step says WHERE, the reason says WHAT KIND, and the two together
 // are what the strace said.
+//
+// One exception, decided on 06.12.2026 (A11): podman's own stderr of a failed
+// engine call (runtime.Said), under the key "podman", as printable ASCII.
+// It is the text that names why a create or start failed, and without it the
+// line is "something else" - stability before the cleaner rule. Its writer is
+// named by the key; what a package could put into it is bounded by the image
+// reference and names of createArgs and by 512 bytes.
 package install
 
 import (
@@ -34,6 +41,7 @@ import (
 	"log/slog"
 	"syscall"
 
+	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/runtime"
 	"github.com/sorglos-it/cirrodesk/shared/store"
 )
 
@@ -138,9 +146,29 @@ func reasonFor(err error) string {
 // line for the steps that worked - an activation that works says so by the app
 // being there, and a journal full of progress is a journal nobody reads.
 func (m *Manager) why(app string, at step, err error) error {
-	m.log().Error("an app was not set up and every step was taken back",
-		"app", app, "step", string(at), "reason", reasonFor(err))
+	attrs := []any{"app", app, "step", string(at), "reason", reasonFor(err)}
+	// The one exception to the closed lists (A11, head of this file).
+	var said *runtime.Said
+	if errors.As(err, &said) {
+		attrs = append(attrs, "podman", printable(said.Text))
+	}
+	m.log().Error("an app was not set up and every step was taken back", attrs...)
 	return err
+}
+
+// printable keeps the bytes a terminal shows as they are and nothing else:
+// a line break becomes "|", every other byte outside space..tilde "?".
+func printable(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		switch {
+		case c == '\n':
+			b[i] = '|'
+		case c < ' ' || c > '~':
+			b[i] = '?'
+		}
+	}
+	return string(b)
 }
 
 // log is the logger of this Manager, or the default one.

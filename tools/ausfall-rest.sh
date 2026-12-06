@@ -1,6 +1,9 @@
 #!/usr/bin/env bash
 # Die drei verbleibenden Faelle: api-2, svc-1, svc-2. api-1 bleibt dabei oben,
 # die Oberflaeche ist also messbar - anders als in den beiden harten Faellen.
+# Seit S11 traegt api-2 auch das zweite Web: im Fall api-2 faellt es mit aus.
+# Gemessen wird weiter nur ueber api-1; was ein Browser mit beiden Adressen im
+# DNS in dieser Zeit erlebt, ist nicht gemessen.
 #
 # Messregeln wie in den anderen Blaettern: von diesem PC aus, immer gegen die
 # nackte IP oder mit --resolve (AAAA :: im DNS), Container von root aus an den
