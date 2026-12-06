@@ -270,9 +270,11 @@ trägt.
   Namen dasselbe tragen, ist weder gebaut noch gemessen.
 - **Die Größe von api-2** (Tabelle oben): 2048 MiB sind nur für eine Maschine
   gemessen, die diese Rollen trägt, nämlich web-api-1.
-- **`tools/ausfall-*.sh`** (zum Beispiel `ausfall-api1.sh:59`: „api-2:443 …
-  voller Betrieb: 000, dort liegt kein Web") nennen api-2 als Maschine ohne Web.
-  Sie gelten für die Anlage vor S11, nicht für die neu aufgesetzte.
+- **`tools/ausfall-*.sh`** sind für S11 nachgezogen (Erwartung und Texte, kein
+  neuer Lauf): `ausfall-api1.sh` erwartet auf api-2:443 jetzt 200 und misst den
+  Weg über api-2 unter dem Namen; der Wert **während api-1 aus ist** steht noch
+  aus. Alle Ausfall-Skripte messen sonst weiter über api-1; was ein Browser mit
+  zwei Adressen im DNS erlebt, messen sie nicht.
 
 ---
 

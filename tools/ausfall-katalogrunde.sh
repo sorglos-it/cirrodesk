@@ -7,7 +7,8 @@
 #
 # Der Takt steht in server.go: FirstCatalog = time.Minute, danach stuendlich.
 # Ein Neustart von cd-api holt die erste Runde also in einer Minute. Gemessen
-# wird auf api-2, weil api-1 der einzige Eingang der Anlage ist.
+# wird auf api-2, weil api-1 der Eingang ist, ueber den diese Blaetter messen.
+# Seit S11 hat auch api-2 ein Web; hier startet dort nur cd-api neu, Apache bleibt.
 #
 # Das Skript prueft seine eigene Vorbereitung an drei Stellen und bricht ab,
 # statt eine Zahl zu nennen: der Laden muss nachweisbar aus sein, cd-api muss
