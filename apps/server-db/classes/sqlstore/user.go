@@ -13,9 +13,20 @@ const (
 	userByID   = "SELECT id, name, roles, totp, locked, failures, last_login FROM cd_user WHERE id = ?"
 	userByName = "SELECT id, name, roles, totp, locked, failures, last_login FROM cd_user WHERE name = ?"
 	userIDOf   = "SELECT id FROM cd_user WHERE name = ?"
-	userWithID = "SELECT id FROM cd_user WHERE id = ?"
-	userUpdate = "UPDATE cd_user SET name = ?, roles = ?, totp = ?, locked = ?, failures = ?, last_login = ? WHERE id = ?"
-	userInsert = "INSERT INTO cd_user (id, name, roles, totp, locked, failures, last_login) VALUES (?, ?, ?, ?, ?, ?, ?)"
+	// The two reads that a write to the same row follows in one transaction,
+	// once more for a database that wants such a row held (Dialect.RowLock).
+	// MariaDB 11.8 with innodb_snapshot_isolation answered UserSetTOTP without
+	// it "Error 1020: Record has changed since last read in table 'cd_user'"
+	// under concurrent switches (dbtest "concurrent totp", measured by
+	// cd-tools on 06.12.2026), which Retry does not know and which reached
+	// the caller in place of ErrUsed. userIDOfLocked is the same case not
+	// measured: the row of the name is the row the UPDATE writes whenever the
+	// name stays.
+	userIDOfLocked   = "SELECT id FROM cd_user WHERE name = ? FOR UPDATE"
+	userTOTPOfLocked = "SELECT totp FROM cd_user WHERE id = ? FOR UPDATE"
+	userWithID       = "SELECT id FROM cd_user WHERE id = ?"
+	userUpdate       = "UPDATE cd_user SET name = ?, roles = ?, totp = ?, locked = ?, failures = ?, last_login = ? WHERE id = ?"
+	userInsert       = "INSERT INTO cd_user (id, name, roles, totp, locked, failures, last_login) VALUES (?, ?, ?, ?, ?, ?, ?)"
 	// userLogin is userUpdate without the TOTP (dbapi.Store.UserLogin).
 	userLogin  = "UPDATE cd_user SET name = ?, roles = ?, locked = ?, failures = ?, last_login = ? WHERE id = ?"
 	userTOTPOf = "SELECT totp FROM cd_user WHERE id = ?"
@@ -166,7 +177,13 @@ func (s *store) userWrite(ctx context.Context, u dbapi.User, login bool) error {
 	}
 	err := s.write(ctx, func(tx *sql.Tx) error {
 		var other string
-		switch err := tx.QueryRowContext(ctx, userIDOf, []byte(u.Name)).Scan(&other); {
+		var err error
+		if s.d.RowLock() {
+			err = tx.QueryRowContext(ctx, userIDOfLocked, []byte(u.Name)).Scan(&other)
+		} else {
+			err = tx.QueryRowContext(ctx, userIDOf, []byte(u.Name)).Scan(&other)
+		}
+		switch {
 		case err != nil && !errors.Is(err, sql.ErrNoRows):
 			return err
 		case other != "" && other != u.ID:
@@ -244,7 +261,13 @@ func (s *store) UserSetTOTP(ctx context.Context, id string, was, next []byte) er
 	}
 	return s.write(ctx, func(tx *sql.Tx) error {
 		var have []byte
-		switch err := tx.QueryRowContext(ctx, userTOTPOf, []byte(id)).Scan(&have); {
+		var err error
+		if s.d.RowLock() {
+			err = tx.QueryRowContext(ctx, userTOTPOfLocked, []byte(id)).Scan(&have)
+		} else {
+			err = tx.QueryRowContext(ctx, userTOTPOf, []byte(id)).Scan(&have)
+		}
+		switch {
 		case errors.Is(err, sql.ErrNoRows):
 			return dbapi.ErrNotFound
 		case err != nil:
