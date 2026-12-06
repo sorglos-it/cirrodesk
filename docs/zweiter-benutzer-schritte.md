@@ -20,12 +20,16 @@ Es gibt seit dem 24.10.2026 **zwei**, und nur auf einer liegt dieser Stand.
 - **Neue Einzel-Maschine `cd-ein`** (10.2.3.216, Name wieder `cd.test`, CirroDesk `0.2.2`, seit
   24.10.2026): läuft, aber sie läuft **`origin/main`** und hat die beiden Formulare **nicht**.
   Die zwei geänderten Dateien sind dort **nicht** eingespielt. Die Schritte unten sind auch
-  hier **nicht** zu gehen, solange dieser Zweig nicht verschmolzen und ausgerollt ist. Die
+  hier **nicht** zu gehen, solange die Änderung nicht ausgerollt ist. Die
   Sicherung von vor der Änderung liegt auf der alten Platte und im Schnappschuss
   `vor-bergung-20261024` (siehe `docs/alte-vm-verweise.md`, Abschnitt 6).
 - **Verteilte Anlage `https://cd.mein.lan`** (api-1 … store, CirroDesk `0.2.1`): läuft **exakt
   `origin/main`** und hat die beiden Formulare **nicht**. Dort sind die Schritte unten
-  **nicht** zu gehen, solange dieser Zweig nicht verschmolzen und ausgerollt ist.
+  **nicht** zu gehen, solange die Änderung nicht ausgerollt ist.
+
+**Wo die Änderung heute steht:** Pull Request 118 ist seit dem 24.10.2026 in `main` verschmolzen.
+Auf den Anlagen liegt sie erst, wenn ein neues Release (das erste mit den cd-Namen) sie dorthin
+bringt; bis dahin gilt alles oben unverändert.
 
 Und gegen den **Namen** messen, nie gegen die IP: Zertifikat und Passkey hängen am Namen.
 
