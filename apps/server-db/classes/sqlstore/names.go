@@ -15,12 +15,13 @@ var Tables = []string{
 	"cd_user", "cd_session", "cd_pending", "cd_log",
 }
 
-// Columns are the columns of each table, in the order of the CREATE TABLE.
+// Columns are the columns of each table, in the order of the CREATE TABLE and
+// then of the ALTER TABLEs after it (cd_app.image: 0002).
 var Columns = map[string][]string{
 	"cd_schema":  {"version", "step", "done", "applied"},
 	"cd_lock":    {"name", "owner", "until"},
 	"cd_blob":    {"kind", "id", "seq", "data", "updated"},
-	"cd_app":     {"id", "version", "store", "node", "active", "manifest", "sha256", "grants", "kept_data", "updated"},
+	"cd_app":     {"id", "version", "store", "node", "active", "manifest", "sha256", "grants", "kept_data", "updated", "image"},
 	"cd_once":    {"kind", "token", "data", "expires", "used"},
 	"cd_user":    {"id", "name", "roles", "totp", "locked", "failures", "last_login"},
 	"cd_session": {"token", "user_id", "cert", "proof", "api_key", "api_cert", "created", "expires", "seen"},
@@ -57,7 +58,7 @@ var ColumnType = map[string]map[string]string{
 	"cd_lock":   {"name": "key", "owner": "text", "until": "int"},
 	"cd_blob":   {"kind": "key", "id": "key", "seq": "int", "data": "data", "updated": "int"},
 	"cd_app": {"id": "key", "version": "key", "store": "key", "node": "key", "active": "int",
-		"manifest": "doc", "sha256": "key", "grants": "doc", "kept_data": "int", "updated": "int"},
+		"manifest": "doc", "sha256": "key", "grants": "doc", "kept_data": "int", "updated": "int", "image": "key"},
 	"cd_once": {"kind": "key", "token": "key", "data": "key", "expires": "int", "used": "int"},
 	"cd_user": {"id": "key", "name": "key", "roles": "doc", "totp": "doc", "locked": "int",
 		"failures": "int", "last_login": "int"},
