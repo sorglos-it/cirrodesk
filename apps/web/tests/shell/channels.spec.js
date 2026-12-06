@@ -157,31 +157,27 @@ test("two overlapping writes arrive unfalsified and in order", async ({ shell })
   expect(out.status).toBe("ok");
 });
 
-// The service ends first: its inner END, EOF and CLOSE are out before the
-// client's own EOF has left, and the client's CLOSE answer is on its way. The
-// contract drops what arrives for a number after its CLOSE; a peer that took it
-// for a protocol error shut the whole link, and the client - which fails every
-// channel the moment the socket closes - reported "unreachable" for an answer
-// that had already arrived. Here the EOF is held back, so the order that a
-// loaded machine produces now and then is the order of every run, and a second
-// channel on the same link shows that the link is still standing.
-test("frames still under way after the service's CLOSE do not take the link down", async ({ shell }) => {
+// The service ends first: its inner END, EOF and CLOSE are out while the
+// client's own EOF is still under way to it, and the client's CLOSE answer
+// follows behind. The contract has the mock drop that EOF without an answer, as
+// it drops everything for a channel after its own CLOSE; a mock that forgot the
+// channel when its service ended took the EOF for a protocol error and shut the
+// whole link, and the client - which fails every channel the moment the socket
+// closes - reported "unreachable" for an answer that had already arrived. The
+// mock takes the EOF 300 ms late here (holdEOF), so the order that a loaded
+// machine produces now and then is the order of every run, and a second channel
+// on the same link shows that the link is still standing.
+test("a frame still under way when the service says CLOSE does not take the link down", async ({ shell }) => {
   const out = await shell.evaluate(async () => {
     const { connectForTest } = await import("/assets/js/net/testlink.js");
     const link = await connectForTest();
-    const realSend = link.link.send.bind(link.link);
-    link.link.send = async (frame) => {
-      if (frame.type === 3) await new Promise((r) => setTimeout(r, 300));
-      return realSend(frame);
-    };
     const enc = new TextEncoder();
     const echo = async (text) => {
+      await link.tellMock({ holdEOF: 300 });
       const ch = await link.openE2E("org.sorglos.terminal", "terminal", "shell", { cols: 80, rows: 24 });
-      const seen = [];
-      ch.onData((d) => seen.push(new TextDecoder().decode(d)));
       await ch.write(enc.encode(text));
       await ch.end();
-      return { seen: seen.join(""), status: (await ch.done()).status };
+      return new TextDecoder().decode(await ch.result(1 << 16));
     };
     let first = null, second = null, failed = null;
     try {
@@ -194,8 +190,8 @@ test("frames still under way after the service's CLOSE do not take the link down
     return { first, second, failed };
   });
   expect(out.failed).toBe(null);
-  expect(out.first).toEqual({ seen: "AAAA", status: "ok" });
-  expect(out.second).toEqual({ seen: "BBBB", status: "ok" });
+  expect(out.first).toBe("AAAA");
+  expect(out.second).toBe("BBBB");
 });
 
 // W2. Channel.take() put every piece into this.chunks for a result() that
