@@ -69,7 +69,7 @@ export function freshness(ask, press = ask) {
     text(when, t("stale.at", { ago: ago(Date.now() - at) }));
   };
 
-  const run = (fn) => {
+  const run = (fn = ask) => {
     if (busy || typeof fn !== "function") return;
     busy = true;
     try {
@@ -91,7 +91,7 @@ export function freshness(ask, press = ask) {
     run();
   };
 
-  again.addEventListener("click", run);
+  again.addEventListener("click", () => run(press));
   document.addEventListener("visibilitychange", back);
   window.addEventListener("focus", back);
   timer = setInterval(draw, TICK_MS);

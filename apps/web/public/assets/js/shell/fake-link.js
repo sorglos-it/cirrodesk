@@ -685,6 +685,8 @@ export async function fakeWorld() {
       return enc.encode(JSON.stringify({ seq: next.seq }));
     },
     "cd.store/sources": async () => enc.encode(JSON.stringify(or("sources", SOURCES))),
+    // refresh answers exactly like sources: every store was asked now (A25).
+    "cd.store/refresh": async () => enc.encode(JSON.stringify(or("sources", SOURCES))),
     // knob noCatalog: the API has no catalog row for this store yet, which is
     // every installation for the first hour (V1.2 point 66). The real
     // dispatcher answers that with E_NOTFOUND out of appstore.CodeFor over

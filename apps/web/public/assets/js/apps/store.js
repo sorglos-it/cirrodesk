@@ -51,6 +51,7 @@ class Untrusted extends Error {}
 const A = {
   __proto__: null,
   sources: core.lookup(core.APP_STORE, core.SERVICE_API, core.ACT_SOURCES),
+  refresh: core.lookup(core.APP_STORE, core.SERVICE_API, core.ACT_REFRESH),
   catalog: core.lookup(core.APP_STORE, core.SERVICE_API, core.ACT_CATALOG),
   installed: core.lookup(core.APP_STORE, core.SERVICE_API, core.ACT_INSTALLED),
   upload: core.lookup(core.APP_STORE, core.SERVICE_API, core.ACT_UPLOAD),
@@ -167,6 +168,19 @@ class Store {
     return this.render();
   }
 
+  // refreshNow is the button of stale.js: the API fetches every store now (A25,
+  // at most once a minute on its side) and the screen is drawn from what that
+  // found. A failed fetch must not leave the button dead, so the screen is
+  // read again either way.
+  async refreshNow() {
+    try {
+      await this.ask(A.refresh, null);
+    } catch {
+      // the draw below says what is wrong, in its own words
+    }
+    return this.reload();
+  }
+
   // ---- the frame ---------------------------------------------------------
   build() {
     const box = el("div", "store app");
@@ -196,7 +210,7 @@ class Store {
     // again. The store is built from answers of the API that another admin can
     // change, and no message of the link says so: a screen that can be old must
     // not look fresh (shell/stale.js).
-    this.fresh = freshness(() => this.reload());
+    this.fresh = freshness(() => this.reload(), () => this.refreshNow());
     box.append(bar, this.fresh.el, this.panel);
     clear(this.win.body);
     this.win.body.append(box);

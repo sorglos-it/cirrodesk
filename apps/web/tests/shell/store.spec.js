@@ -932,3 +932,19 @@ test("a name out of the catalog stays text, and nothing of it runs", async ({ pa
   await expect(page.locator(".approw").first()).toContainText("<img src=x onerror=alert(1)>Böse");
   expect(await page.locator(".store img, .store script, .store svg, .store iframe").count()).toBe(0);
 });
+
+// A25: the button asks the API to fetch every store now. The screen is drawn
+// from what that found, and a window coming back into view only reads again.
+test("\"Jetzt nachsehen\" asks the API to fetch the stores, and then draws again", async ({ page }) => {
+  await store(page);
+  await tab(page, "Apps").click();
+  await expect(page.locator(".approw")).toHaveCount(3);
+  expect(await names(page)).not.toContain("cd.store/refresh");
+  await page.locator(".store .standgo").click();
+  await expect.poll(() => names(page)).toContain("cd.store/refresh");
+  // refresh comes before the sources that are read afterwards
+  const seq = await names(page);
+  const at = seq.lastIndexOf("cd.store/refresh");
+  expect(seq.slice(at)).toContain("cd.store/sources");
+  await expect(page.locator(".approw")).toHaveCount(3);
+});
