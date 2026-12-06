@@ -629,6 +629,44 @@ export const BUILT_IN = Object.freeze({
   "look.glass.aus": "No glass",
   "look.glass.normal": "Glass",
   "look.glass.stark": "More glass",
+  "backup.title": "Backup",
+  "backup.lead": "Every machine backs itself up into its own fixed folder: every night and at the press of a button.",
+  "backup.api": "This API",
+  "backup.offline": "This machine is not connected right now.",
+  "backup.wait": "One moment …",
+  "backup.show": "Show backups",
+  "backup.show.for": "Show the backups of {name}",
+  "backup.facts": "Key ID {key} · free {free}",
+  "backup.samedevice": "The backup folder is on the same disk as the data. If that disk fails, both are lost.",
+  "backup.start": "Back up now",
+  "backup.start.for": "Back up {name} now",
+  "backup.none": "No backup yet.",
+  "backup.whole": "The whole machine goes back on its own command line: {cmd}",
+  "backup.restore": "Restore data",
+  "backup.restore.for": "Restore the data of {app} from {run}",
+  "backup.restore.ask": "Replace the data of {app} with the data from {run}? The app stops for this, and its current data is gone afterwards.",
+  "backup.restore.yes": "Restore",
+  "backup.restore.yes.for": "Yes, restore the data of {app} from {run}",
+  "backup.restore.no": "Cancel",
+  "backup.started": "Backup {run} is running.",
+  "backup.restoring": "The data of {app} is being restored.",
+  "backup.job.backup": "Backup",
+  "backup.job.restore": "Restore",
+  "backup.job.running": "running",
+  "backup.job.ok": "done",
+  "backup.job.error": "error",
+  "backup.forbidden": "You lack the rights for this on this machine. Only an administrator with root rights may do it.",
+  "backup.busy": "A backup or restore is already running on this machine, or the backup folder does not have enough free space. Please wait and try again.",
+  "backup.notfound": "This backup or app no longer exists on this machine. Please reload the list.",
+  "backup.confirm": "This has to be confirmed. Please try again.",
+  "backup.failed": "The machine refused.",
+  "backup.broken": "The machine's answer could not be read.",
+  "backup.says": "The machine says: {text}",
+  "backup.api.none": "This API has no database of its own to back up: the database servers back up MariaDB.",
+  "backup.nonodes": "The list of machines did not arrive.",
+  "backup.needlogin": "Please log in again.",
+  "backup.nosign": "The task could not be signed.",
+  "backup.nochange": "Nothing changed.",
 });
 
 // A map of strings, read through the house decoder with a budget: a language
@@ -666,7 +704,7 @@ export function pick(offers) {
 // and the first run; each area that is translated brings its own file
 // (S12). A part that is missing is no error - its keys fall back per key like
 // any other.
-export const PARTS = Object.freeze(["", "desk", "store", "store2", "store3", "users", "users2", "users3", "users4", "shell", "net", "setup"]);
+export const PARTS = Object.freeze(["", "desk", "store", "store2", "store3", "users", "users2", "users3", "users4", "shell", "net", "setup", "backup"]);
 
 async function fetchLang(name) {
   const out = { __proto__: null };
