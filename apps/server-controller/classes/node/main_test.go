@@ -820,3 +820,71 @@ func TestPairNamesNoValueWhateverGoesWrong(t *testing.T) {
 		}
 	}
 }
+
+// On a server with an API, that API may have moved trust-anchor.json past the
+// version the code names (state.advanceAnchor). A pairing there leaves the
+// newer pin where it is and says so, with the way back. The code's anchor still
+// goes into controller.json, the root of this controller's own chain.
+func TestPairLeavesANewerPinOfTheAPI(t *testing.T) {
+	newer, errOut, cfgAnchor, code := pairOverANewerPin(t, true)
+	a, err := config.LoadAnchor(newer.path)
+	if err != nil || a.Seq != newer.pin.Seq || !bytes.Equal(a.Hash, newer.pin.Hash) {
+		t.Fatalf("anchor file = %+v, %v; want the newer pin %+v kept", a, err, newer.pin)
+	}
+	want := fmt.Sprintf(msgAnchorKept, newer.path, newer.pin.Seq, code.Seq)
+	if !strings.Contains(errOut, want) {
+		t.Errorf("stderr = %q, want it to carry %q", errOut, want)
+	}
+	if cfgAnchor.Seq != code.Seq {
+		t.Errorf("controller.json anchor = %+v, want the code's", cfgAnchor)
+	}
+}
+
+// Without an API the pairing is the only writer, and a newer file can only be
+// left over from an installation that is gone (A23): it is overwritten, as
+// before, and nothing is said about it. Kept, it would lock every browser out.
+func TestPairWithoutAnAPIOverwritesALeftOverPin(t *testing.T) {
+	newer, errOut, _, code := pairOverANewerPin(t, false)
+	a, err := config.LoadAnchor(newer.path)
+	if err != nil || a.Seq != code.Seq || !bytes.Equal(a.Hash, code.Hash) {
+		t.Fatalf("anchor file = %+v, %v; want the code's %+v", a, err, code)
+	}
+	if strings.Contains(errOut, "Hinweis:") {
+		t.Errorf("stderr = %q, want no word about a kept pin", errOut)
+	}
+}
+
+type pinFile struct {
+	path string
+	pin  trust.Anchor
+}
+
+// pairOverANewerPin pairs a server whose anchor file names a newer version
+// than the code, with or without an api.json beside it.
+func pairOverANewerPin(t *testing.T, withAPI bool) (pinFile, string, trust.Anchor, trust.Anchor) {
+	t.Helper()
+	api := newAPI(t)
+	dir := t.TempDir()
+	cfgPath, anchorPath := filepath.Join(dir, "controller.json"), filepath.Join(dir, "trust-anchor.json")
+	writeController(t, cfgPath)
+	newer := pinFile{anchorPath, trust.Anchor{Seq: api.code.Anchor.Seq + 2, Hash: bytes.Repeat([]byte{7}, sha256.Size)}}
+	if err := config.SaveAnchor(anchorPath, newer.pin); err != nil {
+		t.Fatal(err)
+	}
+	if withAPI {
+		// Only that it is there counts, not what it says.
+		if err := os.WriteFile(filepath.Join(dir, "api.json"), []byte("{}"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	var out, errOut bytes.Buffer
+	if code := pair(cfgPath, anchorPath, nil, typed(api.code.String()), &out, &errOut); code != 0 {
+		t.Fatalf("pair = %d, stderr = %q", code, errOut.String())
+	}
+	api.srv.Close()
+	cfg, err := config.LoadController(cfgPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return newer, errOut.String(), cfg.Anchor, api.code.Anchor
+}
