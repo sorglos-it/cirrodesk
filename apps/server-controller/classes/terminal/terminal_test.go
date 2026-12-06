@@ -610,6 +610,45 @@ func TestTheShellsExitCodeComesBack(t *testing.T) {
 	}
 }
 
+// TestAShellsOwnExit123IsNoIdleEnd runs exitOf where it counts, through run:
+// a person who types "exit 123" must not end the terminal as if it went idle
+// (P8). Before run asked exitOf it gave the shell's code back as it was, and
+// the controller read 123 as E_IDLE.
+func TestAShellsOwnExit123IsNoIdleEnd(t *testing.T) {
+	skipWithoutPTY(t)
+	goodEnv(t)
+	var out, errOut bytes.Buffer
+	code := run(context.Background(), bytes.NewReader(keys([]byte("exit 123\n"))), &out, &errOut, time.Minute)
+	if code != exitFail {
+		t.Fatalf("exit %d, want %d for the shell's own 123, stderr %q", code, exitFail, errOut.String())
+	}
+}
+
+// TestAnIdleRunEndsWithExitIdle is the other half through run: a terminal
+// nobody types into ends with service.ExitIdle, which the controller answers
+// with E_IDLE. Before P8 it was exitFail and read as a crash. The input stays
+// open, so only the idle limit can end the run.
+func TestAnIdleRunEndsWithExitIdle(t *testing.T) {
+	skipWithoutPTY(t)
+	goodEnv(t)
+	done := make(chan struct{})
+	defer close(done)
+	var errOut bytes.Buffer
+	ended := make(chan int, 1)
+	go func() {
+		ended <- run(context.Background(), holdOpen{bytes.NewReader(nil), done}, io.Discard, &errOut,
+			200*time.Millisecond)
+	}()
+	select {
+	case code := <-ended:
+		if code != service.ExitIdle {
+			t.Fatalf("exit %d, want %d, stderr %q", code, service.ExitIdle, errOut.String())
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the idle limit of 200ms did not end the run in 30s")
+	}
+}
+
 // TestAFaultEndsTheTerminalAtOnce holds the other half of the last word: only
 // a CLEAN end of the input waits for the shell. A pump that broke is a reason
 // to stop at once, and the fault is what the caller hears about.
@@ -993,6 +1032,33 @@ func TestAnEndedTerminalSaysSoAndNotSomethingElse(t *testing.T) {
 	// And the new sentence carries no value either, like every other one.
 	if strings.ContainsAny(msgBug, "%") {
 		t.Fatalf("the sentence has a verb in it: %q", msgBug)
+	}
+}
+
+// TestAnIdleTerminalEndsAsIdleAndNotAsACrash holds the exit code (P8). An idle
+// end is service.ExitIdle, which the controller answers with E_IDLE; until P8
+// it was exitFail and read as E_EXIT, like a crash. A shell that ends with the
+// reserved number itself must not read as idle, so it becomes exitFail; every
+// other code of the shell comes back as it was.
+func TestAnIdleTerminalEndsAsIdleAndNotAsACrash(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		code int
+		err  error
+		want int
+	}{
+		{"idle", 0, errIdle, service.ExitIdle},
+		{"idle, wrapped", 0, errors.Join(errors.New("pump"), errIdle), service.ExitIdle},
+		{"the shell's own exit 123", service.ExitIdle, nil, exitFail},
+		{"the shell's exit 0", 0, nil, 0},
+		{"the shell's exit 122", service.ExitIdle - 1, nil, service.ExitIdle - 1},
+		{"the shell's exit 124", service.ExitIdle + 1, nil, service.ExitIdle + 1},
+		{"cut off", 0, errCut, exitFail},
+		{"programming error", 0, errBug, exitFail},
+	} {
+		if got := exitOf(c.code, c.err); got != c.want {
+			t.Errorf("%s: exit %d, want %d", c.name, got, c.want)
+		}
 	}
 }
 

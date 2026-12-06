@@ -450,6 +450,15 @@ noch auf. Abwägung: `docs/superpowers/specs/2026-12-06-u19-pruefwerte.md`.
   (`wire.Code.Message` ist leer, die Shell sagt „Beendet aus einem Grund, den diese Version nicht
   kennt.“). Die API gibt ihn unverändert weiter. Abgelehnt wird nur ein Code, der die Form bricht.
   Felder bleiben streng (Regel 3 unter „Striktes JSON“). Gilt ab Vertragsfassung 1.3 (P10).
+  Einen neuen Code sendet eine Seite erst, wenn alle Teile P10 haben.
+- **Ende eines Dienstes** (V3, `service.Result`): Exit 0 ist `ok`. Der Exit-Code
+  `service.ExitIdle` (123) ist für **jede** App reserviert und heißt „Ende wegen Leerlauf“: Der
+  Dienst hat sich beendet, weil zu lange nichts kam oder ging. Daraus wird `E_IDLE` („Nach langer
+  Untätigkeit beendet.“, ohne `exitCode`), kein Absturz. Jeder andere Exit 1 bis 255 ist `E_EXIT`
+  mit `exitCode`, ein abgelaufenes Zeitlimit `E_TIMEOUT`, ein Dienst, der nicht startet,
+  `E_UNREACHABLE`. Eine App, die die Codes ihrer Shell durchreicht, bildet deren eigenes 123 auf
+  einen anderen Fehler ab (das Terminal auf 1). Die Shell zeigt `E_IDLE` nur als Text. Gilt ab
+  Vertragsfassung 1.3 (P8).
 - **Grenzen:** Eine Nummer zählt, bis sie wieder frei ist, auch beim Schließen: höchstens
   `wire.MaxSessionChannels` (64) je Sitzung und `wire.MaxTunnelChannels` (1024) je Tunnel. Ein
   Frame, der darüber führen würde (ein OPEN oder ein Frame, dessen CLOSE `E_PROTOCOL` eine Nummer zu

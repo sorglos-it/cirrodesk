@@ -722,6 +722,27 @@ und in `messages` (`:471` ff.):
 **Empfehlung: JA, aber nur zusammen mit P10** — allein ist es ein Bruch für eine
 Bequemlichkeit, mit P10 ist es die billigste Verbesserung der ganzen Liste.
 
+### Gebaut (06.12.2026, Zweig `vertrag-p8-idle`) — Weg A des Koordinators
+
+Oben fehlte, wie der Controller vom Leerlauf erfährt: Das Terminal ist ein Programm im
+Container, und der Controller sieht nur seinen Exit-Code (`service.Result`). Entschieden ist
+Weg A (Koordinator, 06.12.2026), nicht ein Leerlaufwächter im Controller, der jede Stream-App
+änderte:
+
+- **`service.ExitIdle` = 123** ist für **jede** App reserviert, „Ende wegen Leerlauf“.
+  `service.Result` macht daraus `E_IDLE` ohne `exitCode`. 123 und nicht 124–127: `timeout`,
+  podman und die Shell belegen diese schon.
+- **`E_IDLE`** mit „Nach langer Untätigkeit beendet.“ (statt „Wegen Leerlaufs beendet.“ oben),
+  in der Shell in fünf Sprachen, **nur als Text**. Das Protokoll der API (`audit`) kennt ihn als
+  Ergebnis.
+- **Das Terminal** gibt bei Leerlauf `ExitIdle` zurück. Endet die Shell selbst mit 123, wird
+  daraus 1, sonst läse ein getipptes `exit 123` sich als Leerlauf. Das ist der Preis der
+  Reservierung, ein einziger Wert der Shell.
+- **Regel:** Einen neuen Code sendet eine Seite erst, wenn alle Teile P10 haben. Für das erste
+  CirroDesk-Release ist das erfüllt, weil alle Teile zusammen kommen. Ein Leser ohne P10 würfe
+  den Rahmen weg, nicht „liest `E_INTERNAL`“, wie es oben unter „Der Preis“ steht (P10 ist ohne
+  Umschreiben gebaut).
+
 ---
 
 ## P9 — „beschäftigt" braucht einen eigenen Code
