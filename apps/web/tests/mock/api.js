@@ -809,6 +809,7 @@ class Conn {
       await ch.ok();
       return;
     }
+    if (await this.totp(ch, key)) return;
     const body = this.world.results.get(key);
     if (body === undefined) { await ch.fail(wire.CODES.NOTFOUND); return; }
     await ch.data(body);
@@ -817,6 +818,63 @@ class Conn {
     if (ch.behaviour.failAfterData === true) { await ch.fail(wire.CODES.EXIT); return; }
     await ch.eof();
     await ch.ok();
+  }
+
+  // totp answers "who am I" and the three TOTP actions with the API's rules
+  // (coreapp/desktop.go): begin refuses while the factor is on, confirm spends
+  // the begun key right or wrong, off counts wrong codes like a login - two
+  // are free, from the third on even TOTP_CODE is E_LOCKED. THE FACTOR LIVES
+  // ON THE SESSION and never in w.logins: one server answers the whole run,
+  // and a factor switched on here would ask the next case's login for a code.
+  // Answers true where it answered.
+  async totp(ch, key) {
+    const f = this.state.factor ??= { on: false, begun: null, fails: 0 };
+    const of = (name) => `${core.APP_DESKTOP}/${core.SERVICE_API}/${name}`;
+    const said = () => {
+      try {
+        return JSON.parse(new TextDecoder().decode(ch.open.params ?? new Uint8Array(0))).code;
+      } catch {
+        return "";
+      }
+    };
+    const answer = async (value) => {
+      const body = utf8(JSON.stringify(value));
+      core.parseResult(ch.action, body);
+      await ch.data(body);
+      await ch.eof();
+      await ch.ok();
+    };
+    const secret = "JBSWY3DPEHPK3PXPJBSWY3DP";
+    switch (key) {
+      case of(core.ACT_ME):
+        await answer({ ...JSON.parse(new TextDecoder().decode(this.world.results.get(key))), totp: f.on });
+        return true;
+      case of(core.ACT_TOTP_BEGIN):
+        if (f.on) { await ch.fail(wire.CODES.FORBIDDEN); return true; }
+        f.begun = secret;
+        await answer({ secret, uri: `otpauth://totp/CirroDesk:anna?secret=${secret}&issuer=CirroDesk` });
+        return true;
+      case of(core.ACT_TOTP_CONFIRM): {
+        const begun = f.begun;
+        f.begun = null;
+        if (begun === null) { await ch.fail(wire.CODES.NOTFOUND); return true; }
+        if (f.on || said() !== TOTP_CODE) { await ch.fail(wire.CODES.FORBIDDEN); return true; }
+        f.on = true;
+        await answer({});
+        return true;
+      }
+      case of(core.ACT_TOTP_OFF):
+        if (f.fails > 2) { await ch.fail(wire.CODES.LOCKED); return true; }
+        if (!f.on || said() !== TOTP_CODE) {
+          f.fails++;
+          await ch.fail(wire.CODES.FORBIDDEN);
+          return true;
+        }
+        f.on = false;
+        await answer({});
+        return true;
+    }
+    return false;
   }
 
   stop() {
