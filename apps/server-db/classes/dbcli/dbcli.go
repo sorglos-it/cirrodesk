@@ -35,12 +35,13 @@ var run = func(ctx context.Context, stdout, stderr io.Writer, args ...string) er
 const usage = `Aufruf:
   cd-db backup <Ordner>    sichert den MariaDB-Knoten dieses Rechners in einen neuen Ordner
   cd-db restore <Ordner>   spielt eine Sicherung zurück (MariaDB gestoppt, Datenordner leer)
-  cd-db version
+  cd-db version             (auch -version)
 `
 
 // Main is the whole program; it answers the exit code.
 func Main(version string, args []string, stdout, stderr io.Writer) int {
-	if len(args) == 1 && args[0] == "version" {
+	// -version as well: tools/build-release.sh asks every program it ships that way.
+	if len(args) == 1 && (args[0] == "version" || args[0] == "-version") {
 		fmt.Fprintf(stdout, "cd-db %s\n", version)
 		return 0
 	}

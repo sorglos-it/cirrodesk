@@ -90,7 +90,8 @@ var ErrContents = errors.New("cd-store: the release file holds the wrong content
 //     web archive is not, it carries a whole interface.
 //
 // Sources, all in this repo: shared/ulh.md names what each script takes out
-// of a release (cd-api carries "cd-api und cd-store", cd-controller
+// of a release (cd-api carries "cd-api und cd-store", and since S9 cd-db for
+// the database nodes, which take only that one file out; cd-controller
 // carries "cd-controller", cd-web puts the interface under /var/www/cd
 // with public/ as the web root), and docs/STAND.md, "Auslieferungskette",
 // names templates/apache-vhost.conf as the file cd-web.sh reads out of the
@@ -104,7 +105,7 @@ var partContents = map[string]struct {
 	// S7 (decided 15.11.2026): the web archive is a UI tar, everything under
 	// ui/, the form the controller unpacks and store.WalkUI reads.
 	store.ReleaseWeb:        {need: []string{"ui/VERSION", "ui/public/index.php", "ui/templates/apache-vhost.conf"}, ui: true},
-	store.ReleaseAPI:        {need: []string{"cd-api", "cd-store"}, closed: true},
+	store.ReleaseAPI:        {need: []string{"cd-api", "cd-store", "cd-db"}, closed: true},
 	store.ReleaseController: {need: []string{"cd-controller"}, closed: true},
 }
 

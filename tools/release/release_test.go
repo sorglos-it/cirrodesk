@@ -49,10 +49,12 @@ func TestTheContractNamesFiveParts(t *testing.T) {
 }
 
 // 3. There is NO cd-db part, and that is not an oversight: the comment of
-// the contract says the API release "includes cd-store and the database
-// migrations" (shared/store/catalog.go, ReleaseAPI). The case holds it,
-// because a release path that quietly grows a fourth component would ship
-// the migrations twice.
+// the contract says the API release "includes cd-store, cd-db and the
+// database migrations" (shared/store/catalog.go, ReleaseAPI). The case holds
+// it, because a release path that quietly grows a fourth component would ship
+// the migrations twice - and since S9 (06.12.2026) because every installed
+// reader refuses a release that names a part it does not know, so cd-db rides
+// in the cd-api archive instead.
 func TestThereIsNoDatabasePart(t *testing.T) {
 	for _, p := range Parts() {
 		if strings.Contains(p.Name, "db") {

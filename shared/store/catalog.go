@@ -33,7 +33,7 @@ const (
 	// Release files name software components, the same names as update
 	// targets and tunnel.Components.
 	ReleaseWeb        = trust.AutoWeb        // "cd-web", arch "all"
-	ReleaseAPI        = trust.AutoAPI        // "cd-api"; includes cd-store and the database migrations
+	ReleaseAPI        = trust.AutoAPI        // "cd-api"; includes cd-store, cd-db and the database migrations
 	ReleaseController = trust.AutoController // "cd-controller"
 
 	ModeAuto   = "auto"   // install in the maintenance window (default); needs a standing approval
