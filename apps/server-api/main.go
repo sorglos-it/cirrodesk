@@ -250,7 +250,7 @@ const (
 	msgJoinTooSlow   = "Die API hat nicht rechtzeitig geantwortet. Bitte in ein paar Minuten noch einmal versuchen. Ob der Beitrittscode dabei verbraucht wurde, lässt sich von hier aus nicht sagen; falls es wieder scheitert, einen neuen erzeugen."
 	msgJoinWrongAPI  = "Es hat ein anderer Server geantwortet als der, den der Beitrittscode nennt. Bitte nicht wiederholen: in CirroDesk einen neuen Beitrittscode erzeugen und, wenn es wieder geschieht, das Netz dieses Servers prüfen."
 	msgJoinRefused   = "Die API hat den Beitrittscode abgelehnt. Er ist wahrscheinlich schon benutzt oder abgelaufen. Bitte in CirroDesk einen neuen erzeugen und diesen einfügen."
-	msgJoinNameWaits = "Unter dem Namen dieses Servers wartet in CirroDesk schon ein anderer Beitritt. Bitte dort nachsehen, welcher Server das ist: diesen Server unter einem anderen Namen neu einrichten, oder den wartenden zuerst annehmen oder verwerfen. Der Beitrittscode ist verbraucht."
+	msgJoinNameWaits = "Unter dem Namen dieses Servers wartet in CirroDesk schon ein anderer Beitritt. Bitte dort nachsehen, welcher Server das ist: diesen Server unter einem anderen Namen neu einrichten, oder den wartenden zuerst annehmen oder verwerfen. Der Beitrittscode ist noch gültig."
 	msgJoinSecret    = "Ein Schlüssel dieses Servers ließ sich nicht speichern. Bitte Platz und Rechte auf diesem Server prüfen und den Beitritt mit einem neuen Beitrittscode wiederholen."
 	// Nobody signed the server in. Nothing is lost and nothing is spent: the
 	// request stands in the API and waits for an administrator.
