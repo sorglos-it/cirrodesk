@@ -101,6 +101,8 @@ func TestContentsNamesWhatIsMissing(t *testing.T) {
 			files: []string{"cd-api", "cd-store"}, want: "misses cd-db"},
 		{name: "api in a directory", part: store.ReleaseAPI,
 			files: []string{"usr/", "usr/cd-api", "usr/cd-store", "usr/cd-db"}, want: "cd-api, cd-store, cd-db"},
+		{name: "api with ./ names", part: store.ReleaseAPI,
+			files: []string{"./cd-api", "./cd-store", "./cd-db"}, want: "store.WalkRelease"},
 		{name: "api with a fourth file", part: store.ReleaseAPI,
 			files: []string{"cd-api", "cd-store", "cd-db", "README.md"}, want: "holds README.md besides"},
 		{name: "controller complete", part: store.ReleaseController, files: []string{"cd-controller"}},
