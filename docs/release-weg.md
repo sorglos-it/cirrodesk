@@ -391,6 +391,14 @@ schreibt sie in die Nutzlast, `cd-store release -programs` in das ganze Release;
 Release-Nummer, Stufe 2 (unveränderte Teile überspringen) ist offen. `store.ValidVersion` nimmt
 seit dem 17.10.2026 auch vier Stellen.
 
+**Ein alter Release-Ordner:** Liegt im Ausgabeordner ein `release.json` ohne `programs` (ngc
+0.2.x), bricht `cd-store release` mit `ErrSeq` ab, bei jeder Seq: `lastReleaseSeq` liest es über
+`store.VerifyRelease`, und das lehnt ein Release ohne `programs` ab. Die Meldung spricht dann vom
+Katalog („the catalog needs a higher sequence number“), gemeint ist das Release daneben. Das
+erste cd-Release entsteht deshalb in einem frischen Ordner, und seine Seq beginnt neu. Das ist
+zulässig, weil jede Anlage mit dem ersten cd-Release neu aufgesetzt wird und keine sich eine
+höhere Seq gemerkt hat. Gemessen in `TestReleaseRefusesAnOldReleaseBesideIt` (`apps/cli`).
+
 ---
 
 ## 9. Was diese Sitzung gebaut hat

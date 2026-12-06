@@ -195,6 +195,52 @@ func TestReleaseRefusesASequenceThatDoesNotRise(t *testing.T) {
 	}
 }
 
+// TestReleaseRefusesAnOldReleaseBesideIt: a release.json from before
+// "programs" (ngc 0.2.x), signed with the right key, is no longer a release
+// store.VerifyRelease reads, so lastReleaseSeq cannot tell which sequence
+// numbers were handed out and refuses every one. The first cd release is made
+// in a fresh directory (docs/release-weg.md, D4).
+func TestReleaseRefusesAnOldReleaseBesideIt(t *testing.T) {
+	f := newReleaseFixture(t, "cd-web-all")
+	env, err := Release(f.dir, f.keyFile, releaseOpts(3, ""))
+	if err != nil {
+		t.Fatalf("release: %v", err)
+	}
+	var old map[string]json.RawMessage
+	if err := json.Unmarshal(env.Payload, &old); err != nil {
+		t.Fatal(err)
+	}
+	delete(old, "programs")
+	payload, err := json.Marshal(old)
+	if err != nil {
+		t.Fatal(err)
+	}
+	oldEnv, err := sign.Sign(ed25519.NewKeyFromSeed(releaseSeed), sign.PurposeRelease, payload)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := json.Marshal(oldEnv)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(f.dir, ReleaseFile), b)
+	for _, seq := range []uint64{1, 4, 1000} {
+		if _, err := Release(f.dir, f.keyFile, releaseOpts(seq, "")); !errors.Is(err, ErrSeq) {
+			t.Errorf("seq %d beside an old release: %v, want %v", seq, err, ErrSeq)
+		}
+	}
+	// The same release.json with "programs" back in opens the way again, so
+	// the refusal above is about the missing member and nothing else.
+	b, err = json.Marshal(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	write(t, filepath.Join(f.dir, ReleaseFile), b)
+	if _, err := Release(f.dir, f.keyFile, releaseOpts(4, "")); err != nil {
+		t.Errorf("the way is not open with programs: %v", err)
+	}
+}
+
 // TestReleaseRefusesABaseWithAQuery is Release's one rule of its own about
 // an address, and it is about the shape of the base, not its characters:
 // "…?token=x/cd-web-all.tar" stays inside store's grammar and names no
