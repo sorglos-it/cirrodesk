@@ -37,6 +37,10 @@ var (
 	ErrRunExists = errors.New("backup: a run of this name is already there")
 	ErrSpace     = errors.New("backup: not enough free space for the backup")
 	ErrBusy      = errors.New("backup: a backup or a restore is already running on this machine")
+	// ErrMoved: the folder at the path is no longer the one opened, most often
+	// a NAS or a disk mounted over it after the start. Writing on would fill
+	// the hidden folder on the system disk. Restart the program.
+	ErrMoved = errors.New("backup: the backup folder was mounted or replaced after the start; restart the service")
 )
 
 // Free answers the free bytes of the device of dir. Tests replace it.
@@ -81,6 +85,9 @@ const lockFile = ".lock"
 // controller and "cd-controller sicherung" of the timer share the folder and
 // the temporary one. A second job gets ErrBusy; release gives it back.
 func (s *Store) Lock() (release func(), err error) {
+	if err := s.here(); err != nil {
+		return nil, err
+	}
 	f, err := s.root.OpenFile(lockFile, os.O_RDWR|os.O_CREATE, 0o600)
 	if err != nil {
 		return nil, err
@@ -90,6 +97,20 @@ func (s *Store) Lock() (release func(), err error) {
 		return nil, err
 	}
 	return func() { f.Close() }, nil
+}
+
+// here reports ErrMoved when the path names another folder than the one
+// opened: the space and the device of the list are those of the path.
+func (s *Store) here() error {
+	opened, err := s.root.Stat(".")
+	if err != nil {
+		return err
+	}
+	now, err := os.Stat(s.dir)
+	if err != nil || !os.SameFile(opened, now) {
+		return ErrMoved
+	}
+	return nil
 }
 
 // Room checks that need more bytes fit and Reserve stays free.
@@ -243,6 +264,9 @@ func (s *Store) syncDir(name string) error {
 // the name of a run and an index that holds under the keys of this store.
 // Everything else in the folder is somebody else's and stays as it is.
 func (s *Store) Complete() ([]Index, error) {
+	if err := s.here(); err != nil {
+		return nil, err
+	}
 	entries, err := fs.ReadDir(s.root.FS(), ".")
 	if err != nil {
 		return nil, err

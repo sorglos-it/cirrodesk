@@ -217,3 +217,22 @@ func TestOneJobPerFolder(t *testing.T) {
 		t.Fatalf("the lock counts as a run: %v", runs)
 	}
 }
+
+// A disk mounted over the folder after the start: the open folder is the
+// hidden one below, and writing on would fill the system disk.
+func TestAFolderReplacedAfterTheStartIsRefused(t *testing.T) {
+	s := newStore(t, 1<<40)
+	hidden := s.Dir() + ".alt"
+	if err := os.Rename(s.Dir(), hidden); err != nil {
+		t.Skipf("an open folder cannot be renamed here: %v", err)
+	}
+	if err := os.Mkdir(s.Dir(), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := s.Lock(); !errors.Is(err, ErrMoved) {
+		t.Errorf("Lock: %v", err)
+	}
+	if _, err := s.Complete(); !errors.Is(err, ErrMoved) {
+		t.Errorf("Complete: %v", err)
+	}
+}
