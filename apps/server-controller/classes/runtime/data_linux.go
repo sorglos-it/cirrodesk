@@ -5,6 +5,8 @@ package runtime
 import (
 	"encoding/binary"
 	"errors"
+	"io/fs"
+	"os"
 	"syscall"
 	"unsafe"
 )
@@ -216,4 +218,18 @@ func policyOf(dir string) ([keyIdentifierSize]byte, error) {
 	}
 	copy(id[:], buf[8+8:8+8+keyIdentifierSize])
 	return id, nil
+}
+
+// openDirNoFollow opens dir as a directory and refuses a link in its place.
+func openDirNoFollow(dir string) (*os.File, error) {
+	return os.OpenFile(dir, os.O_RDONLY|syscall.O_DIRECTORY|syscall.O_NOFOLLOW|syscall.O_CLOEXEC, 0)
+}
+
+// fileOwner is the owner of fi as the kernel keeps it.
+func fileOwner(fi fs.FileInfo) (uid, gid uint32, ok bool) {
+	st, ok := fi.Sys().(*syscall.Stat_t)
+	if !ok {
+		return 0, 0, false
+	}
+	return st.Uid, st.Gid, true
 }

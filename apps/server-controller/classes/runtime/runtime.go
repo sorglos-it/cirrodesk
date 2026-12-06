@@ -107,8 +107,9 @@ type Container struct {
 	// a container of an app is nobody's root, and Create refuses that too.
 	UID, GID uint32
 	// DataDir is the encrypted data directory of the app
-	// (config.AppDataDir + "/" + app). It becomes /data in the container and
-	// has to be the home directory of the app's user, which is where the engine
+	// (config.AppDataDir + "/" + app). Its folder DataSub becomes /data in the
+	// container, never DataDir itself, and DataDir has to be the home directory
+	// of the app's user, which is where the engine
 	// keeps the image store of that user: Create refuses anything else with
 	// ErrHome, and where the user is not in the database yet it refuses a
 	// directory outside config.AppDataDir.
