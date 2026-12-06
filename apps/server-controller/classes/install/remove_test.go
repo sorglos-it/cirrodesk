@@ -49,6 +49,8 @@ type box struct {
 	// activeAtHangup is what the row said when the channels were ended.
 	activeAtHangup []bool
 	hung           []string
+	// images are the references RemoveImage was handed.
+	images []string
 }
 
 var errBox = errors.New("the box says no")
@@ -72,7 +74,10 @@ func (b *box) did(call string) error {
 func (b *box) LoadImage(context.Context, string, string) (string, error) {
 	return "", b.did("LoadImage")
 }
-func (b *box) RemoveImage(context.Context, string, string) error   { return b.did("RemoveImage") }
+func (b *box) RemoveImage(_ context.Context, _, ref string) error {
+	b.images = append(b.images, ref)
+	return b.did("RemoveImage")
+}
 func (b *box) Create(context.Context, runtime.Container) error     { return b.did("Create") }
 func (b *box) Start(context.Context, string, runtime.Limits) error { return b.did("Start") }
 func (b *box) Stop(context.Context, string) error                  { return b.did("Stop") }
@@ -158,7 +163,7 @@ func (b *box) hangup(app string) {
 func installed() dbapi.App {
 	return dbapi.App{ID: testApp, Version: testVer, Store: testStore, Node: "ctl-1",
 		Active: true, Manifest: []byte(`{"id":"org.sorglos.notes"}`), SHA256: bytes.Repeat([]byte{1}, 32),
-		Grants: []string{"network"}, KeptData: 7, Updated: 1}
+		Grants: []string{"network"}, Image: testImage, KeptData: 7, Updated: 1}
 }
 
 func (b *box) deps() Deps {
@@ -310,12 +315,12 @@ func TestUninstallKeepData(t *testing.T) {
 	if err := run(t, b, core.ActUninstall, true); err != nil {
 		t.Fatal(err)
 	}
-	wantTrail(t, b, "PutApp", "Hangup", "Running", "Stop", "EndCgroup", "Remove", "DropRun",
-		"DataSize", "PutApp")
+	wantTrail(t, b, "PutApp", "Hangup", "Running", "Stop", "EndCgroup", "Remove", "RemoveImage",
+		"DropRun", "DataSize", "PutApp")
 	got := b.rows[testApp]
 	if got.ID != testApp || got.Store != testStore || got.Node != "ctl-1" || got.Version != "" ||
 		got.Active || got.KeptData != 4096 || got.Manifest != nil || got.SHA256 != nil ||
-		got.Grants != nil || got.Updated != testNow {
+		got.Grants != nil || got.Image != "" || got.Updated != testNow {
 		t.Fatalf("row %+v", got)
 	}
 	if _, ok := b.licences[testApp]; !ok {
@@ -330,8 +335,11 @@ func TestUninstallDeleteData(t *testing.T) {
 	if err := run(t, b, core.ActUninstall, false); err != nil {
 		t.Fatal(err)
 	}
-	wantTrail(t, b, "PutApp", "Hangup", "Running", "EndCgroup", "Remove", "DropRun",
+	wantTrail(t, b, "PutApp", "Hangup", "Running", "EndCgroup", "Remove", "RemoveImage", "DropRun",
 		"DropData", "DeleteApp", "DropUser")
+	if !slices.Equal(b.images, []string{testImage}) {
+		t.Fatalf("images removed %v, want the one the row names", b.images)
+	}
 	if _, ok := b.rows[testApp]; ok {
 		t.Fatal("the row is still there")
 	}
@@ -404,6 +412,71 @@ func TestUninstallKeepDataOfKeptDataMeasuresAgain(t *testing.T) {
 	}
 	if got := b.rows[testApp]; got.KeptData != 12 || got.Version != "" {
 		t.Fatalf("row %+v", got)
+	}
+}
+
+// The image goes with the uninstall, in that one place of the trail
+// (Manager.dropImage): a row with no version is kept data, whose image went
+// when it was uninstalled, and a row from before P5 names none - that one is
+// said, since nothing else names it.
+func TestUninstallTakesOnlyTheImageItsRowNames(t *testing.T) {
+	for name, c := range map[string]struct {
+		row  dbapi.App
+		keep bool
+		want []string
+		left bool
+	}{
+		"installed, data dropped": {installed(), false, []string{testImage}, false},
+		"installed, data kept":    {installed(), true, []string{testImage}, false},
+		"kept data only":          {dbapi.App{ID: testApp, Store: testStore, Node: "ctl-1", KeptData: 9}, true, nil, false},
+		"a row from before P5":    {func() dbapi.App { r := installed(); r.Image = ""; return r }(), false, nil, true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			b := newBox()
+			b.rows[testApp] = c.row
+			var buf bytes.Buffer
+			d := b.deps()
+			d.Log = slog.New(slog.NewTextHandler(&buf, nil))
+			if _, err := removeWith(t, d, core.ActUninstall, c.keep); err != nil {
+				t.Fatal(err)
+			}
+			if !slices.Equal(b.images, c.want) {
+				t.Fatalf("images removed %v, want %v", b.images, c.want)
+			}
+			if got := strings.Contains(buf.String(), "was left in the store"); got != c.left {
+				t.Fatalf("journal says the image was left: %v, want %v (%q)", got, c.left, buf.String())
+			}
+		})
+	}
+}
+
+// An image that cannot be removed does not stop the uninstall - it lies in the
+// data directory, which DropData takes now or DeleteData later - but it is said,
+// with the image and the reason.
+func TestAnImageThatStaysIsSaidAndTheUninstallGoesOn(t *testing.T) {
+	for _, keep := range []bool{false, true} {
+		t.Run(map[bool]string{false: "data dropped", true: "data kept"}[keep], func(t *testing.T) {
+			b := newBox()
+			b.rows[testApp], b.fail = installed(), "RemoveImage"
+			var buf bytes.Buffer
+			d := b.deps()
+			d.Log = slog.New(slog.NewTextHandler(&buf, nil))
+			if _, err := removeWith(t, d, core.ActUninstall, keep); err != nil {
+				t.Fatalf("a failed RemoveImage failed the uninstall: %v", err)
+			}
+			last := "DropUser"
+			if keep {
+				last = "PutApp"
+			}
+			if tr := b.after(); tr[len(tr)-1] != last {
+				t.Fatalf("the uninstall stopped: %v", tr)
+			}
+			got := buf.String()
+			if !strings.Contains(got, "could not be removed") || !strings.Contains(got, "image="+testImage) ||
+				!strings.Contains(got, "reason=") {
+				t.Fatalf("journal %q", got)
+			}
+		})
 	}
 }
 
