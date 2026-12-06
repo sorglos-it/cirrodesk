@@ -51,10 +51,13 @@ set -eu
 
 repo=${CD_BASE_REPO:-library/debian}
 tag=${CD_BASE_TAG:-13-slim}
-file=$(dirname "$0")/../apps/server-controller/templates/terminal/Containerfile
+# CD_PIN_FILE points the tool at another Containerfile with one pinned FROM line
+# (tools/ci-mariadb/Containerfile); without it this is the terminal app's, as
+# it always was. CD_BASE_REPO and CD_BASE_TAG name the image that file pins.
+file=${CD_PIN_FILE:-$(dirname "$0")/../apps/server-controller/templates/terminal/Containerfile}
 mode=report
 case "${1:-}" in
-	--write) mode=write ;;
+	--write) mode="write" ;;
 	--verify) mode=verify ;;
 	"") ;;
 	*) echo "pin-base: unknown argument $1 (use --verify or --write)" >&2; exit 1 ;;
