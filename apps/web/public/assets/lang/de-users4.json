@@ -8,5 +8,11 @@
   "users.nochange": "Nichts geändert.",
   "users.unreadable": "Eine Angabe dieses Servers ist unlesbar ({what}).",
   "users.addr.aria": "Adresse {addr}",
-  "users.right.use": "benutzen"
+  "users.right.use": "benutzen",
+  "users.col.kind": "Art",
+  "users.col.since": "Fehlt seit",
+  "users.kind.controller": "Controller",
+  "users.kind.api": "API-Server",
+  "users.kind.db": "Datenbank",
+  "users.missing": "Mir fehlt ein Teil: {kind} »{name}« ist seit {when} nicht erreichbar."
 }

@@ -180,6 +180,16 @@ type Deps struct {
 	// wiring rather than through this comment.
 	Store   Store
 	Updates Updates
+	// Parts is what the minute round found about the nodes of the trust list
+	// (server/missing.go). It may be nil: then every API but this one reads
+	// as offline and no part counts as missing.
+	Parts Parts
+}
+
+// Parts answers for one node of the trust list whether the last minute round
+// found it up, and since when it counts as missing (0 while it does not).
+type Parts interface {
+	Part(node string) (up bool, since int64)
 }
 
 // Call is one core action the API carries out itself.

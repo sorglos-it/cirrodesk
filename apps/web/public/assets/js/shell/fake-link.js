@@ -511,9 +511,9 @@ const INSTALLED = [
     state: "unreachable", license: "none", keptData: 0 },
 ];
 const NODES = [
-  { node: "pi-1", online: true, roles: ["services"], version: "1.0.0", arch: "arm64" },
-  { node: "pi-2", online: false, roles: ["services"], version: "1.0.0", arch: "arm64" },
-  { node: "api-1", online: true, roles: ["api"], version: "1.0.0", arch: "amd64" },
+  { node: "pi-1", kind: "controller", online: true, roles: ["services"], version: "1.0.0", arch: "arm64" },
+  { node: "pi-2", kind: "controller", online: false, roles: ["services"], version: "1.0.0", arch: "arm64" },
+  { node: "api-1", kind: "controller", online: true, roles: ["api"], version: "1.0.0", arch: "amd64" },
 ];
 const UPDATES = [
   { target: "cd-web", node: "web-1", installed: "1.0.0", available: "1.1.0",

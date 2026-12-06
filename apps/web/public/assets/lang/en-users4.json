@@ -8,5 +8,11 @@
   "users.nochange": "Nothing changed.",
   "users.unreadable": "A detail of this server cannot be read ({what}).",
   "users.addr.aria": "Address {addr}",
-  "users.right.use": "use"
+  "users.right.use": "use",
+  "users.col.kind": "Kind",
+  "users.col.since": "Missing since",
+  "users.kind.controller": "Controller",
+  "users.kind.api": "API server",
+  "users.kind.db": "Database",
+  "users.missing": "A part is missing: {kind} “{name}” has been unreachable since {when}."
 }

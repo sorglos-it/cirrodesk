@@ -156,12 +156,19 @@
   "cd.users/nodes": [
     {
       "node": "ctl-1",
+      "kind": "controller",
       "online": true,
       "roles": [
         "services"
       ],
       "version": "1.0.0",
       "arch": "amd64"
+    },
+    {
+      "node": "api-2",
+      "kind": "api",
+      "online": false,
+      "since": 1790000000
     }
   ],
   "cd.users/pair-code": {
