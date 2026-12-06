@@ -423,16 +423,6 @@ func (p *Podman) Start(ctx context.Context, name string, l Limits) error {
 	return nil
 }
 
-// trimSaid cuts what podman wrote to stderr down to what fits in an error.
-// Podman repeats its four warning lines at every call (477 bytes measured on
-// svc-1 on 30.10.2026), and an error that carries all of it every time is read
-// by nobody.
-//
-// They stand at the head, and what went wrong comes after them, so a cut
-// after 512 bytes left the reason 35 bytes on svc-1. Here the reason comes
-// first and the warnings follow as their bare sentences (ownLines) - still in
-// the error, because where a start went past its cgroup they are what names
-// the fault.
 // maxSaid is how much of podman's output on one call is kept: the head
 // trimSaid takes apart (maxOwn lines of maxOwnLine) and the 512 bytes it keeps
 // after it. A podman that writes more must not grow the controller's memory.
@@ -465,6 +455,16 @@ type Said struct{ Text string }
 
 func (s *Said) Error() string { return s.Text }
 
+// trimSaid cuts what podman wrote to stderr down to what fits in an error.
+// Podman repeats its four warning lines at every call (477 bytes measured on
+// svc-1 on 30.10.2026), and an error that carries all of it every time is read
+// by nobody.
+//
+// They stand at the head, and what went wrong comes after them, so a cut
+// after 512 bytes left the reason 35 bytes on svc-1. Here the reason comes
+// first and the warnings follow as their bare sentences (ownLines) - still in
+// the error, because where a start went past its cgroup they are what names
+// the fault.
 func trimSaid(s string) string {
 	var own, rest strings.Builder
 	o := &ownLines{said: &own, rest: &rest}
