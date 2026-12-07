@@ -541,8 +541,10 @@ const INSTALLED = [
   { id: "de.example.fotos", version: "2.1.0", store: "local", node: "pi-2", active: false,
     state: "unreachable", license: "none", keptData: 0 },
   // What an uninstall with keepData leaves: no version, so no app, only data.
-  // keptData is 0 because nobody measures it (the knob keptData sets it for a
-  // case that wants a size).
+  // keptData is 0, which is what an unmeasured row or an answer of {} carries
+  // (the controller measures the kept data on uninstall, the API writes the
+  // number into the row); the knob keptData sets it for a case that wants a
+  // size.
   { id: "de.example.alt", version: "", store: "local", node: "pi-2", active: false,
     state: "unreachable", license: "none", keptData: 0 },
 ];
