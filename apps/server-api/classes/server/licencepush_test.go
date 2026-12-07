@@ -14,7 +14,6 @@ import (
 
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/appstore"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/controllers"
-	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/relay"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
 	"github.com/sorglos-it/cirrodesk/shared/sign"
 )
@@ -62,16 +61,15 @@ func logged(t *testing.T) *bytes.Buffer {
 }
 
 // TestATakenLicenceReachesItsNodeWithoutAHello is A32 (d), first case: the
-// node of the app gets a round of its own, on a deadline no shorter than one
-// call to it may take.
+// node of the app gets a round of its own, with no deadline over it.
 func TestATakenLicenceReachesItsNodeWithoutAHello(t *testing.T) {
 	srv, db, _ := newServer(t)
 	putApp(t, db, paidApp, "ctl-1", true)
 	got := make(chan string, 4)
 	srv.licences = func(c context.Context, node string, send pushedSend) error {
-		dl, ok := c.Deadline()
-		if !ok || time.Until(dl) < relay.CallTimeout-time.Second {
-			t.Errorf("the round has no deadline as long as one call (%v, %v)", dl, ok)
+		// No deadline over the round (P356-1): each call has its own.
+		if dl, ok := c.Deadline(); ok {
+			t.Errorf("the round has a deadline of its own (%v left)", time.Until(dl))
 		}
 		if send == nil {
 			t.Error("the round handed no sender")

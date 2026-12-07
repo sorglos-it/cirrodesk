@@ -8,12 +8,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/dbwait"
 	"github.com/sorglos-it/cirrodesk/shared/core"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
 	"github.com/sorglos-it/cirrodesk/shared/enc"
@@ -591,15 +593,21 @@ func TestPushLicensesStopsAtItsDeadline(t *testing.T) {
 	}
 	for name, c := range map[string]struct {
 		stop      func() (context.Context, context.CancelFunc)
-		cancelled bool // the first send ends the context
+		cancelled bool  // the first send ends the context
+		fail      error // what the first send answers
 		sends     int
 		want      error
 		text      string
 	}{
 		"cancelled during the first send": {func() (context.Context, context.CancelFunc) { return context.WithCancel(ctx) },
-			true, 1, context.Canceled, "2 licences for ctl-1 not sent"},
+			true, nil, 1, context.Canceled, "2 licences for ctl-1 not sent"},
 		"a deadline that ran out before": {func() (context.Context, context.CancelFunc) { return context.WithDeadline(ctx, time.Unix(1, 0)) },
-			false, 0, context.DeadlineExceeded, "3 licences for ctl-1 not sent"},
+			false, nil, 0, context.DeadlineExceeded, "3 licences for ctl-1 not sent"},
+		// P356-1: a send that ran out of its own clock while the pass lives.
+		"a node that is silent": {func() (context.Context, context.CancelFunc) { return context.WithCancel(ctx) },
+			false, fmt.Errorf("no answer: %w", context.DeadlineExceeded), 1, context.DeadlineExceeded, "2 licences for ctl-1 not sent after"},
+		"a node that is gone": {func() (context.Context, context.CancelFunc) { return context.WithCancel(ctx) },
+			false, fmt.Errorf("no tunnel: %w", ErrGone), 1, ErrGone, "2 licences for ctl-1 not sent after"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			pctx, cancel := c.stop()
@@ -614,6 +622,9 @@ func TestPushLicensesStopsAtItsDeadline(t *testing.T) {
 				payloads = append(payloads, env.Payload)
 				if c.cancelled {
 					cancel()
+				}
+				if sends == 1 {
+					return c.fail
 				}
 				return nil
 			})
@@ -632,6 +643,65 @@ func TestPushLicensesStopsAtItsDeadline(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// P356-1: a node that answers stops no pass, whatever it answers -- a refusal
+// of one licence leaves the next ones to be tried.
+func TestPushLicensesGoesOnAfterARefusal(t *testing.T) {
+	lf := newLicenseFixture(t)
+	for _, app := range []string{"org.sorglos.mail", "org.sorglos.notes"} {
+		lf.putApp(t, app, lf.V.Store, "ctl-1")
+	}
+	for _, app := range []string{lf.App, "org.sorglos.mail", "org.sorglos.notes"} {
+		if _, err := lf.St.TakeLicense(ctx, app, mint(t, app, nil)); err != nil {
+			t.Fatalf("licence of %s: %v", app, err)
+		}
+	}
+	sends := 0
+	err := lf.St.PushLicenses(ctx, "ctl-1", func(context.Context, string, string, sign.Envelope) error {
+		sends++
+		if sends == 1 {
+			return errors.New("server: the controller refused the licence: E_TIMEOUT")
+		}
+		return nil
+	})
+	if sends != 3 || err == nil || strings.Contains(err.Error(), "not sent") {
+		t.Fatalf("%d sends and %v, want 3 sends and the one refusal", sends, err)
+	}
+}
+
+// readsSeen records the deadline of every read of a pass.
+type readsSeen struct{ *seenDB }
+
+func (d readsSeen) AppList(ctx context.Context) ([]dbapi.App, error) {
+	d.saw(ctx)
+	return d.seenDB.Store.AppList(ctx)
+}
+
+// P356-1: a pass has no deadline, but its reads do (dbwait.Round), so a read
+// that hangs ends and does not hold the node's rounds for good -- and the
+// sends still get the pass's own ctx, without that deadline.
+func TestPushLicensesBoundsItsReads(t *testing.T) {
+	lf := newLicenseFixture(t)
+	if _, err := lf.St.TakeLicense(ctx, lf.App, mint(t, lf.App, nil)); err != nil {
+		t.Fatalf("licence: %v", err)
+	}
+	seen := &seenDB{Store: lf.S.DB}
+	lf.S.DB = readsSeen{seen}
+	sends := 0
+	if err := lf.St.PushLicenses(ctx, "ctl-1", func(sctx context.Context, _, _ string, _ sign.Envelope) error {
+		sends++
+		if _, ok := sctx.Deadline(); ok {
+			t.Error("a send got the deadline of the reads")
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("push: %v", err)
+	}
+	if sends != 1 || seen.calls == 0 || seen.noneA != 0 || seen.worst > dbwait.RoundWait {
+		t.Fatalf("%d sends; %d reads, %d without a deadline, the longest %v (want at most %v)",
+			sends, seen.calls, seen.noneA, seen.worst, dbwait.RoundWait)
 	}
 }
 

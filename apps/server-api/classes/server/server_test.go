@@ -23,7 +23,6 @@ import (
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/controllers"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/dbopen"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/join"
-	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/relay"
 	"github.com/sorglos-it/cirrodesk/shared/config"
 	"github.com/sorglos-it/cirrodesk/shared/core"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
@@ -428,16 +427,16 @@ func TestHelloPushesTheLicencesOfTheArrivingNode(t *testing.T) {
 	}
 }
 
-// TestHelloBoundsItsLicencesToOneCall is U36 (a): hello waits for its
-// licences, so all of them together get the deadline of one call, not one each.
-func TestHelloBoundsItsLicencesToOneCall(t *testing.T) {
+// TestHelloPutsNoDeadlineOverItsLicences is U36 (a) as P356-1 left it: the
+// bound of a hello's licences is one call's silence, not their sum, so hello
+// hands them the tunnel's own ctx and no deadline of its own.
+func TestHelloPutsNoDeadlineOverItsLicences(t *testing.T) {
 	srv, _, _ := newServer(t)
 	calls := 0
 	srv.licences = func(c context.Context, _ string, _ func(context.Context, string, string, sign.Envelope) error) error {
 		calls++
-		dl, ok := c.Deadline()
-		if left := time.Until(dl); !ok || left > relay.CallTimeout || left < relay.CallTimeout-time.Second {
-			t.Errorf("hello's licences have %v left (deadline %v), want one relay.CallTimeout", left, ok)
+		if dl, ok := c.Deadline(); ok {
+			t.Errorf("hello's licences have a deadline (%v left)", time.Until(dl))
 		}
 		return nil
 	}

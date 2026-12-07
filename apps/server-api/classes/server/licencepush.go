@@ -7,24 +7,19 @@ import (
 	"sync"
 
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/guard"
-	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/relay"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
 )
-
-// licenceRoundWait bounds one round of pushing a node's licences after one was
-// taken, the whole round and not each call: pushLicense ends its call with
-// this deadline or its own relay.CallTimeout, whichever comes first, and
-// PushLicenses stops at it (U36). It is relay.CallTimeout and not less, so
-// the first call of a round gets all the time a call may take, and not more,
-// because a node that let that one run out takes the next one no better.
-const licenceRoundWait = relay.CallTimeout
 
 // licencePush runs the pushes that a taken licence starts (A32), apart from
 // the call that took it: the admin's answer never waits for a controller.
 //
 // At most one round runs per node. A licence taken while one runs only marks
 // that one more round follows, and that round reads the licences afresh, so an
-// older licence can never overtake a newer one. Nothing outlives the server:
+// older licence can never overtake a newer one. A round has no deadline of its
+// own (P356-1): each call has relay.CallTimeout, a silent node ends the round
+// after one of them, and the reads have dbwait.Round -- so a round ends, and a
+// node that answers slowly still gets the licence at the back of the list,
+// which is the one just taken as often as not. Nothing outlives the server:
 // rounds run on the context serve hands to start, and close marks the end
 // under the same lock as every wg.Add, so no round starts once Wait runs.
 type licencePush struct {
@@ -78,9 +73,7 @@ func (p *licencePush) run(node string, round func(ctx context.Context, node stri
 			// A panic ends this round, not the node's pushes for good: the
 			// mark below still clears.
 			defer func() { _ = guard.Hit(recover(), "server.licencePush", 0) }()
-			ctx, cancel := context.WithTimeout(p.ctx, licenceRoundWait)
-			defer cancel()
-			round(ctx, node)
+			round(p.ctx, node)
 		}()
 		p.mu.Lock()
 		again := p.running[node]
