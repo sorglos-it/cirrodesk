@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"math/rand/v2"
 	"time"
 
@@ -182,7 +183,19 @@ func (s *store) write(ctx context.Context, fn func(tx *sql.Tx) error) error {
 			return cause(ctx, err)
 		}
 	}
-	return cause(ctx, err)
+	return s.busy(cause(ctx, err))
+}
+
+// busy names the error a chain of tries ended on: a conflict that was
+// repeated maxTries times becomes dbapi.ErrBusy, with the driver's error kept
+// in the chain, so the API can answer "try again in a moment" (P9). Only what
+// Retry repeats: a connection that stayed gone (Gone) is the database away,
+// not busy, and stays as it came.
+func (s *store) busy(err error) error {
+	if s.d.Retry(err) {
+		return fmt.Errorf("%w: %w", dbapi.ErrBusy, err)
+	}
+	return err
 }
 
 // cause hands the caller back the reason HE named for his deadline instead of
@@ -236,7 +249,7 @@ func (s *store) exec(ctx context.Context, stmt string, args ...any) (int64, erro
 		}
 		return res.RowsAffected()
 	}
-	return 0, cause(ctx, err)
+	return 0, s.busy(cause(ctx, err))
 }
 
 // query runs a read. A read may also be repeated when the connection failed,
@@ -252,7 +265,7 @@ func (s *store) query(ctx context.Context, fn func() error) error {
 			return cause(ctx, err)
 		}
 	}
-	return cause(ctx, err)
+	return s.busy(cause(ctx, err))
 }
 
 // put writes a row that may or may not be there. Neither MERGE nor ON
