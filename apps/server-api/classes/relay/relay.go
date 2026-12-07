@@ -194,27 +194,29 @@ var _ coreRelay = (*Relay)(nil)
 // be routed there and not through Forward.
 func (rl *Relay) Forward(ctx context.Context, s *browser.Session, c *link.Channel, o wire.Open,
 	raw []byte, t *task.Task, node string) {
-	code := rl.forward(ctx, s, c, o, raw, t, node)
+	code, why := rl.forward(ctx, s, c, o, raw, t, node)
+	rl.logChannel(ctx, s.Live.Verified.Cert().User, o.App, o.Action, node, code, why)
+}
+
+// logChannel writes the one line of a forwarded channel, once both directions
+// have ended (U32). The dispatcher writes none of its own for such a channel.
+func (rl *Relay) logChannel(ctx context.Context, user, app, action, node string,
+	code wire.Code, why reason.Reason) {
 	if rl.Log == nil {
 		return
 	}
-	// The reason of a forwarded channel is the backstop of its code and
-	// nothing finer: what refused is on the far side, and the words of the far
-	// side are not this API's to write into its own log (package reason). The
-	// controller writes its own reason into its own journal (#95).
-	_ = rl.Log.Channel(ctx, s.Live.Verified.Cert().User, o.App, o.Action, node, code,
-		reason.ForCode(code))
+	_ = rl.Log.Channel(ctx, user, app, action, node, code, why)
 }
 
-// forward finds the tunnel and runs the channel; it answers the code the
-// channel ended with, "" for one that ended in order.
+// forward finds the tunnel and runs the channel; it answers the code and the
+// reason for the channel's line, "" for one that ended in order.
 func (rl *Relay) forward(ctx context.Context, s *browser.Session, c *link.Channel, o wire.Open,
-	raw []byte, t *task.Task, node string) wire.Code {
+	raw []byte, t *task.Task, node string) (wire.Code, reason.Reason) {
 	tun, ok := rl.Tunnels.Get(node)
 	if !ok {
 		// No tunnel to that controller right now; the session stays.
 		_ = s.Close(ctx, wire.CodeUnreachable, c.Num)
-		return wire.CodeUnreachable
+		return wire.CodeUnreachable, reason.ForCode(wire.CodeUnreachable)
 	}
 	// The certificate and the proof of this session, exactly as the proof
 	// covers them. The row was written by this API and the proof was checked at
@@ -225,10 +227,11 @@ func (rl *Relay) forward(ctx context.Context, s *browser.Session, c *link.Channe
 	var pr proof.Proof
 	if json.Unmarshal(s.Live.Row.Proof, &pr) != nil || pr.Validate() != nil {
 		_ = s.Close(ctx, wire.CodeInternal, c.Num)
-		return wire.CodeInternal
+		return wire.CodeInternal, reason.ForCode(wire.CodeInternal)
 	}
-	return rl.ForwardRaw(ctx, s, c, tun, Forwarded{Raw: raw, Open: o, Task: t, Node: node,
-		Client: s.Live.Row.Cert, Proof: &pr})
+	_, code, why := rl.forwardRaw(ctx, s, c, tun, Forwarded{Raw: raw, Open: o, Task: t,
+		Node: node, Client: s.Live.Row.Cert, Proof: &pr})
+	return code, why
 }
 
 // chanState carries what the two directions of one channel have to tell each
@@ -325,6 +328,14 @@ func (st *chanState) count(n int) bool {
 // Forward will be once the two seams named there exist.
 func (rl *Relay) ForwardRaw(ctx context.Context, sh Shell, c *link.Channel, hop Hop,
 	fw Forwarded) wire.Code {
+	code, _, _ := rl.forwardRaw(ctx, sh, c, hop, fw)
+	return code
+}
+
+// forwardRaw is ForwardRaw, and answers as well the code and the reason the
+// channel's line is to carry -- see openAndPump for which code that is.
+func (rl *Relay) forwardRaw(ctx context.Context, sh Shell, c *link.Channel, hop Hop,
+	fw Forwarded) (wire.Code, wire.Code, reason.Reason) {
 	// The window we grant the controller is what we can hold until the browser
 	// takes it, never more.
 	tc, err := hop.Open(wire.DefaultWindow)
@@ -336,31 +347,39 @@ func (rl *Relay) ForwardRaw(ctx context.Context, sh Shell, c *link.Channel, hop 
 			code = wire.CodeInternal
 		}
 		_ = sh.Close(ctx, code, c.Num)
-		return code
+		return code, code, reason.ForCode(code)
 	}
-	code, hopClose := rl.openAndPump(ctx, sh, c, hop, tc, fw)
+	code, hopClose, logCode, why := rl.openAndPump(ctx, sh, c, hop, tc, fw)
 	// The shell first, then the tunnel: the user's answer must not wait for a
 	// controller that may take CloseDrain to say goodbye.
 	if code != "" {
 		_ = sh.Close(ctx, code, c.Num)
 	}
 	rl.endHop(ctx, hop, tc, hopClose)
-	return code
+	return code, logCode, why
 }
 
 // openAndPump writes the OPEN and runs both directions. It answers the code
 // the channel ends with -- "" when one side's own CLOSE did that, and then the
-// shell has had its CLOSE from us already -- and the CLOSE the tunnel hop is
-// to be ended with.
+// shell has had its CLOSE from us already -- the CLOSE the tunnel hop is to be
+// ended with, and the code and reason of the channel's line.
+//
+// The line carries the first code of the controller or of the API, and never
+// one of the shell: the shell's CLOSE ends the channel, it does not judge it.
+// A refusal of the controller is told by its code with reason.NodeRefused, a
+// code the API ends on by itself with the backstop of that code. What refused
+// on the far side is told no finer: its words are not this API's to write into
+// its own log (package reason), and the controller writes its own reason into
+// its own journal (#95).
 func (rl *Relay) openAndPump(ctx context.Context, sh Shell, c *link.Channel, hop Hop,
-	tc *link.Channel, fw Forwarded) (wire.Code, wire.Close) {
+	tc *link.Channel, fw Forwarded) (wire.Code, wire.Close, wire.Code, reason.Reason) {
 	// A copy, because wire.Frame.Payload aliases the buffer the link reads
 	// into: whoever handed Raw over may have read the next frame by now.
 	raw := bytes.Clone(fw.Raw)
 	payload, err := json.Marshal(tunnel.Open{Open: raw, Window: wire.DefaultWindow,
 		Client: fw.Client, Proof: fw.Proof})
 	if err != nil {
-		return wire.CodeInternal, wire.Error(wire.CodeInternal)
+		return ours(wire.CodeInternal)
 	}
 	// Our own payload through the parser of the contract, which is the one
 	// place that bounds it: an OPEN of the shell that still fits
@@ -368,20 +387,26 @@ func (rl *Relay) openAndPump(ctx context.Context, sh Shell, c *link.Channel, hop
 	// certificate and the proof are in it, and then the controller would end
 	// the tunnel over a frame of ours.
 	if _, _, err := tunnel.ParseOpen(payload); err != nil {
-		return wire.CodeInternal, wire.Error(wire.CodeInternal)
+		return ours(wire.CodeInternal)
 	}
 	if err := hop.SendOpen(ctx, tc, payload); err != nil {
-		return wire.CodeUnreachable, wire.Error(wire.CodeUnreachable)
+		return ours(wire.CodeUnreachable)
 	}
 	pctx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	st := newChanState(cancel)
-	code, theirClose := rl.pump(pctx, sh, c, hop, tc, fw, st)
+	code, theirs := rl.pump(pctx, sh, c, hop, tc, fw, st)
 	switch {
-	case theirClose:
+	case theirs != nil:
 		// The controller closed and the shell has that CLOSE already; ours
-		// only answers it, which the contract asks for.
-		return "", wire.Close{Status: wire.StatusOK}
+		// only answers it, which the contract asks for. Asked before the
+		// shell's CLOSE: a shell that closed before the first GRANT still
+		// sees the controller refuse, and then the refusal is what happened.
+		if theirs.Status == wire.StatusError {
+			// Its code as it came, one this build does not know too (U26).
+			return "", wire.Close{Status: wire.StatusOK}, theirs.Code, reason.NodeRefused
+		}
+		return "", wire.Close{Status: wire.StatusOK}, "", reason.None
 	case st.passOn() != nil:
 		// The shell closed. Its CLOSE goes on to the controller as it stands,
 		// and the shell gets the answer the contract asks for of every CLOSE
@@ -391,20 +416,29 @@ func (rl *Relay) openAndPump(ctx context.Context, sh Shell, c *link.Channel, hop
 		// session could not open (U39). The outer ctx and not pctx: setPass
 		// cancelled pctx on the way here.
 		_ = sh.CloseWith(ctx, c, wire.Close{Status: wire.StatusOK})
-		return "", *st.passOn()
+		// The grammar of the result knows only "ok", Dropped or a code, and
+		// the shell's code must not go in. So the line says "ok" with no
+		// reason, whatever code the shell closed with.
+		return "", *st.passOn(), "", reason.None
 	case code == "":
 		// Neither side closed and no direction noted a code, so the tunnel
 		// itself is gone.
 		code = wire.CodeUnreachable
 	}
-	return code, wire.Error(code)
+	return ours(code)
+}
+
+// ours is how a channel ends that the API ends itself: the code to the shell
+// and to the controller, and in the line with the backstop of that code.
+func ours(code wire.Code) (wire.Code, wire.Close, wire.Code, reason.Reason) {
+	return code, wire.Error(code), code, reason.ForCode(code)
 }
 
 // pump carries the controller's frames to the shell until one side closes. It
 // starts the other direction after the controller's first GRANT and answers
-// with the code to end on, plus whether the controller's own CLOSE arrived.
+// with the code to end on, plus the controller's own CLOSE if that arrived.
 func (rl *Relay) pump(ctx context.Context, sh Shell, c *link.Channel, hop Hop, tc *link.Channel,
-	fw Forwarded, st *chanState) (wire.Code, bool) {
+	fw Forwarded, st *chanState) (wire.Code, *wire.Close) {
 	e2e := len(fw.Open.E2E) != 0
 	// Only a core-app channel has a result the API can measure. On an
 	// end-to-end channel the payload is a Noise message, so wire.MaxCallResult
@@ -416,7 +450,7 @@ func (rl *Relay) pump(ctx context.Context, sh Shell, c *link.Channel, hop Hop, t
 		if !ok {
 			// Either the tunnel is gone or the other direction ended the
 			// channel and cancelled this one.
-			return st.ended(), false
+			return st.ended(), nil
 		}
 		switch f.Type {
 		case wire.TypeGrant:
@@ -431,7 +465,7 @@ func (rl *Relay) pump(ctx context.Context, sh Shell, c *link.Channel, hop Hop, t
 			// staying what they are.
 			credit, handshake, err := wire.ParseGrant(f.Payload)
 			if err != nil {
-				return wire.CodeProtocol, false
+				return wire.CodeProtocol, nil
 			}
 			// More credit on the hop is what the other direction may be
 			// waiting for.
@@ -441,12 +475,12 @@ func (rl *Relay) pump(ctx context.Context, sh Shell, c *link.Channel, hop Hop, t
 				// this GRANT and in no other; a core-app channel carries none
 				// at all.
 				if e2e != (len(handshake) != 0) {
-					return wire.CodeProtocol, false
+					return wire.CodeProtocol, nil
 				}
 				// Our first GRANT to the browser: the window we can hold, and
 				// the controller's handshake with it.
 				if err := sh.SendGrant(ctx, c, wire.DefaultWindow, handshake); err != nil {
-					return wire.CodeInternal, false
+					return wire.CodeInternal, nil
 				}
 				first = false
 				go rl.toController(ctx, sh, c, hop, tc, fw, st)
@@ -454,10 +488,10 @@ func (rl *Relay) pump(ctx context.Context, sh Shell, c *link.Channel, hop Hop, t
 			}
 			if len(handshake) != 0 {
 				// A handshake in any GRANT but the first is a protocol error.
-				return wire.CodeProtocol, false
+				return wire.CodeProtocol, nil
 			}
 			if err := sh.SendGrant(ctx, c, credit, nil); err != nil {
-				return wire.CodeInternal, false
+				return wire.CodeInternal, nil
 			}
 		case wire.TypeData:
 			// Not counted here either: the tunnel's reader took these bytes off
@@ -466,24 +500,24 @@ func (rl *Relay) pump(ctx context.Context, sh Shell, c *link.Channel, hop Hop, t
 			// The limit is read before anything is passed on, so not one byte
 			// over it reaches the shell.
 			if bounded && !st.count(len(f.Payload)) {
-				return wire.CodeTooLarge, false
+				return wire.CodeTooLarge, nil
 			}
 			// One payload, one frame: see the package comment.
 			if err := sh.SendData(ctx, c, f.Payload); err != nil {
-				return wire.CodeInternal, false
+				return wire.CodeInternal, nil
 			}
 			// Give the controller its credit back now the browser has it.
 			if err := hop.Grant(ctx, tc, uint32(len(f.Payload))); err != nil {
-				return wire.CodeInternal, false
+				return wire.CodeInternal, nil
 			}
 		case wire.TypeEOF:
 			if err := sh.SendEOF(ctx, c); err != nil {
-				return wire.CodeInternal, false
+				return wire.CodeInternal, nil
 			}
 		case wire.TypeClose:
 			cl, err := wire.ParseClose(f.Payload)
 			if err != nil {
-				return wire.CodeProtocol, false
+				return wire.CodeProtocol, nil
 			}
 			// Noted here as well, as collect does: the tunnel's reader notes
 			// the CLOSE only AFTER it queued the frame (controllers.Tunnel.frame),
@@ -495,11 +529,11 @@ func (rl *Relay) pump(ctx context.Context, sh Shell, c *link.Channel, hop Hop, t
 			// The CLOSE travels unchanged, so the shell sees what the
 			// controller said -- code, message and exit code.
 			_ = sh.CloseWith(ctx, c, cl)
-			return "", true
+			return "", &cl
 		default:
 			// Only the API opens channels on a tunnel, so an OPEN from the
 			// controller is a protocol error like any unknown type.
-			return wire.CodeProtocol, false
+			return wire.CodeProtocol, nil
 		}
 	}
 }

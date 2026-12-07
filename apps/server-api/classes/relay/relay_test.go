@@ -8,7 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/audit"
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/link"
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/reason"
 	"github.com/sorglos-it/cirrodesk/shared/core"
+	"github.com/sorglos-it/cirrodesk/shared/dbapi/memstore"
 	"github.com/sorglos-it/cirrodesk/shared/enc"
 	"github.com/sorglos-it/cirrodesk/shared/proof"
 	"github.com/sorglos-it/cirrodesk/shared/session"
@@ -1078,4 +1082,136 @@ func TestACloseReadBeforeTheReaderNotedItFreesTheNumberAtOnce(t *testing.T) {
 	if n := hop.tbl.Count(); n != 0 {
 		t.Fatalf("tunnel channels %d, want 0", n)
 	}
+}
+
+// lineUser is a user ID of the right form for the audit log.
+const lineUser = "ISEhISEhISEhISEhISEhIQ"
+
+// logged runs one forwarded channel as Forward does -- forwardRaw, then the
+// one line through logChannel -- into a real log on memstore. The function it
+// returns waits for the channel to end and answers that line; it fails unless
+// the log holds exactly one.
+func logged(rl *Relay, sh *fakeShell, c *link.Channel, hop *fakeHop,
+	fw Forwarded) func(*testing.T) core.LogEntry {
+	rl.Log = &audit.Log{DB: memstore.New(), Now: func() int64 { return 1790000000 }}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, code, why := rl.forwardRaw(context.Background(), sh, c, hop, fw)
+		rl.logChannel(context.Background(), lineUser, fw.Open.App, fw.Open.Action, fw.Node,
+			code, why)
+	}()
+	return func(t *testing.T) core.LogEntry {
+		t.Helper()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the channel was still running after 5 s")
+		}
+		rows, err := rl.Log.Query(context.Background(), core.LogQuery{Limit: 10})
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("query: %v, %d lines, want 1: %+v", err, len(rows), rows)
+		}
+		if rows[0].Kind != core.LogChannel {
+			t.Fatalf("line of kind %q, want %q", rows[0].Kind, core.LogChannel)
+		}
+		return rows[0]
+	}
+}
+
+// wantLine compares the result and the detail of a channel's line.
+func wantLine(t *testing.T, e core.LogEntry, result string, why reason.Reason) {
+	t.Helper()
+	if e.Result != result || e.Detail != string(why) {
+		t.Errorf("line result %q detail %q, want %q and %q", e.Result, e.Detail, result, why)
+	}
+}
+
+// closeFrame is a CLOSE on the tunnel hop or on the shell's channel.
+func closeFrame(t *testing.T, num uint32, cl wire.Close) wire.Frame {
+	t.Helper()
+	payload, err := json.Marshal(cl)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	return wire.Frame{Type: wire.TypeClose, Channel: num, Payload: payload}
+}
+
+// TestTheLineCarriesTheControllersClose: a CLOSE of the controller is told in
+// the line by its code, with reason.NodeRefused -- a code this build does not
+// know as well (U26) -- and "ok" by "ok" (U32).
+func TestTheLineCarriesTheControllersClose(t *testing.T) {
+	for _, tc := range []struct {
+		cl     wire.Close
+		result string
+		why    reason.Reason
+	}{
+		{wire.Error(wire.CodeForbidden), string(wire.CodeForbidden), reason.NodeRefused},
+		{wire.Error("E_NEWER_CODE"), "E_NEWER_CODE", reason.NodeRefused},
+		{wire.Close{Status: wire.StatusOK}, "ok", reason.None},
+	} {
+		rl := newRelay()
+		sh, hop := newShell(), newHop(wire.MaxTunnelChannels)
+		fw := forwarded(t, rawOpen(t, "vendor.app", "main", "run", true), "c1")
+		c := sh.channel(t)
+		line := logged(rl, sh, c, hop, fw)
+		hop.await(t, "open")
+		hop.send(grant(wire.MinWindow, handshake()))
+		sh.await(t, "grant")
+		hop.send(closeFrame(t, 1, tc.cl))
+		wantLine(t, line(t), tc.result, tc.why)
+	}
+}
+
+// TestTheShellsCodeStaysOutOfTheLine: the shell closes with E_EXIT, gets its
+// one CLOSE ok back (U39), and the line still says "ok" with no reason: the
+// grammar of the result has no room for a code of the shell.
+func TestTheShellsCodeStaysOutOfTheLine(t *testing.T) {
+	rl := newRelay()
+	sh, hop := newShell(), newHop(wire.MaxTunnelChannels)
+	fw := forwarded(t, rawOpen(t, "vendor.app", "main", "run", true), "c1")
+	c := sh.channel(t)
+	line := logged(rl, sh, c, hop, fw)
+	hop.await(t, "open")
+	hop.send(grant(wire.MinWindow, handshake()))
+	sh.await(t, "grant")
+	sh.send(t, c, closeFrame(t, 7, wire.Error(wire.CodeExit)))
+	wantLine(t, line(t), "ok", reason.None)
+	var answers []ev
+	for _, e := range sh.events() {
+		if e.kind == "closecode" || e.kind == "close" {
+			answers = append(answers, e)
+		}
+	}
+	if len(answers) != 1 || answers[0].kind != "close" ||
+		answers[0].cl != (wire.Close{Status: wire.StatusOK}) {
+		t.Errorf("the shell was answered with %+v, want one CLOSE with status ok", answers)
+	}
+}
+
+// TestTheLineOfAFullTunnelIsTheAPIsOwn: a channel the API ends itself carries
+// its own code and the backstop of that code.
+func TestTheLineOfAFullTunnelIsTheAPIsOwn(t *testing.T) {
+	rl := newRelay()
+	sh, hop := newShell(), newHop(0)
+	fw := forwarded(t, rawOpen(t, "vendor.app", "main", "run", true), "c1")
+	line := logged(rl, sh, sh.channel(t), hop, fw)
+	wantLine(t, line(t), string(wire.CodeLimit), reason.ForCode(wire.CodeLimit))
+}
+
+// TestARefusalAfterTheShellClosedIsWhatTheLineSays: the shell closes before
+// the controller's first GRANT, and the controller then refuses. The line
+// carries the first code of the controller or of the API, never one of the
+// shell, so it says E_FORBIDDEN -- the refusal is what happened to the
+// channel, whatever the shell had given up on by then.
+func TestARefusalAfterTheShellClosedIsWhatTheLineSays(t *testing.T) {
+	rl := newRelay()
+	sh, hop := newShell(), newHop(wire.MaxTunnelChannels)
+	fw := forwarded(t, rawOpen(t, "vendor.app", "main", "run", true), "c1")
+	c := sh.channel(t)
+	line := logged(rl, sh, c, hop, fw)
+	hop.await(t, "open")
+	sh.send(t, c, closeFrame(t, 7, wire.Close{Status: wire.StatusOK}))
+	hop.send(closeFrame(t, 1, wire.Error(wire.CodeForbidden)))
+	wantLine(t, line(t), string(wire.CodeForbidden), reason.NodeRefused)
 }
