@@ -138,9 +138,10 @@ func TestSessionAndPending(t *testing.T) {
 // Since task 7 a standing one does. TestConformance in classes/sqlite calls
 // dbtest.Run on sqlite.Open, so go test ./... drives every group against
 // this store, log among them, and what holds it day to day is this package and
-// that run together. The MariaDB half of the package comment of dbtest is
-// held too: TestConformance in classes/mariadb runs Run against a real node in
-// the CI job "MariaDB conformance".
+// that run together. TestConformance in classes/mariadb runs Run against one
+// MariaDB node in the CI job "MariaDB conformance". One node and no Galera:
+// what only a cluster does, a certification conflict (1213) above all, is not
+// measured there.
 func TestOneWriteAndOneDelete(t *testing.T) {
 	s := open(t)
 	u := dbapi.User{ID: "u-admin", Name: "admin", Roles: []string{"admin", "user"},

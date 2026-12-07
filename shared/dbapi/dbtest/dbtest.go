@@ -365,11 +365,12 @@ func testConcurrentUser(t *testing.T, s dbapi.Store) {
 		errs = race(func(i int) error {
 			return s.UserLogin(ctx, dbapi.User{ID: name + "-" + strconv.Itoa(i), Name: name})
 		})
-		ok, taken := 0, 0
-		for _, err := range errs {
+		ok, taken, winner := 0, 0, ""
+		for i, err := range errs {
 			switch {
 			case err == nil:
 				ok++
+				winner = name + "-" + strconv.Itoa(i)
 			case errors.Is(err, dbapi.ErrInvalid):
 				taken++
 			default:
@@ -378,6 +379,9 @@ func testConcurrentUser(t *testing.T, s dbapi.Store) {
 		}
 		if ok != 1 || taken != racers-1 {
 			t.Fatalf("round %d: %d got the name, %d refused, want 1 and %d", round, ok, taken, racers-1)
+		}
+		if got, err := s.UserByName(ctx, name); err != nil || got.ID != winner {
+			t.Fatalf("round %d: the name belongs to %q, %v; the one told yes was %q", round, got.ID, err, winner)
 		}
 	}
 }
