@@ -1491,8 +1491,67 @@ func TestAPanicInTheWriteLeavesNothingStandingInTheSocket(t *testing.T) {
 	if got := tn.writing.Load(); got != 0 {
 		t.Errorf("writing = %d after a panic in the write, want 0: the ping of this tunnel would skip itself for ever", got)
 	}
+	// The seal before the panic spent a nonce (U44), so the link is closed and
+	// nothing may go out behind it.
+	if err := tn.Send(wire.Frame{Type: wire.TypeData, Channel: 3, Payload: []byte("y")}); err == nil {
+		t.Error("a frame went out after a panic in the write that spent its nonce: the API cannot open it")
+	}
 	tn.Close()
 	waitFor(t, ended)
+}
+
+// TestAWriteThatFailedClosesTheLink is U44. A write whose t.c.Write fails has
+// sealed its frame and spent that nonce, so the link closes before the next
+// frame goes out: the API could not open it, nor any frame after it, on any
+// channel of this tunnel. Run then ends with an error and not as an orderly
+// end, because this side did not choose to end the link.
+//
+// The library gives that failure back without closing when the context ends
+// while it waits for its message lock (vendor .../write.go:117-118,
+// conn.go:286-291). The test holds that lock through the library's own Writer,
+// so the write meets a lock that is taken, a connection that is open and a
+// context that ends: the error is certain and not a race. Releasing the lock
+// with w.Close writes an empty message of its own as long as the link stands
+// - that is the test's doing and not the write's, and it is one of the two
+// messages the API would count without U44.
+func TestAWriteThatFailedClosesTheLink(t *testing.T) {
+	got := make(chan int, 1)
+	tn, ended := running(t, nil, func(a *apiSide) {
+		n := 0
+		for {
+			if _, _, err := a.c.Read(context.Background()); err != nil {
+				got <- n
+				return
+			}
+			n++
+		}
+	})
+	w, err := tn.c.Writer(context.Background(), websocket.MessageBinary)
+	if err != nil {
+		t.Fatalf("Writer: %v", err)
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if err := tn.write(ctx, wire.Frame{Type: wire.TypeData, Channel: 3, Payload: []byte("lost")}); err == nil {
+		t.Fatal("the write went out although the message lock of the library was held, so this test proves nothing")
+	}
+	_ = w.Close()
+	if err := tn.Send(wire.Frame{Type: wire.TypeData, Channel: 3, Payload: []byte("behind the gap")}); err == nil {
+		t.Error("a frame went out after a write that spent its nonce and failed: the API cannot open it")
+		// Without this the link would stand until waitFor gives up.
+		tn.Close()
+	}
+	if err := waitFor(t, ended); err == nil {
+		t.Error("Run ended without an error after a write broke the link: that reads as an orderly end, and Keep would not say the tunnel fell")
+	}
+	select {
+	case n := <-got:
+		if n != 0 {
+			t.Errorf("the API got %d messages after the hello, want 0", n)
+		}
+	case <-time.After(30 * time.Second):
+		t.Fatal("the API side did not see the link end")
+	}
 }
 
 // endedAfter closes the tunnel and hands the end of Run on, so a test that

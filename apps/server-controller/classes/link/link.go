@@ -607,6 +607,24 @@ func (t *Tunnel) Send(f wire.Frame) error {
 }
 
 // write seals one frame and puts it on the link.
+//
+// An error or a panic in t.c.Write closes the link before mu is given up
+// (U44). The seal has spent the nonce of this frame, and a frame that did not
+// reach the socket leaves a gap the API cannot decrypt past: every frame
+// after it would be refused there, on every channel of this tunnel. The
+// library does not close by itself in those cases - a context that ends while
+// it waits for its message lock or its frame lock comes back as an error with
+// the connection open (vendor .../conn.go:286-291, write.go:117-118 and
+// :289-291) - so this side closes it, and no frame behind the gap goes out.
+//
+// CloseNow and not Close: a close message needs the frame lock the write may
+// just have failed on, and under mu it would wait on the peer. closing is not
+// set, so Run comes back with an error and Keep dials again, as for a link
+// that fell apart. The price: a write that fails while an orderly Close is
+// running waits under mu until that Close is done, at most the fifteen
+// seconds of the library (close.go:135-140, :230-249). Close does not take mu,
+// so this does not lock up. A seal that fails closes nothing: nothing was
+// sent, and the nonce is not spent.
 func (t *Tunnel) write(ctx context.Context, f wire.Frame) error {
 	b, err := f.Encode()
 	if err != nil {
@@ -630,10 +648,19 @@ func (t *Tunnel) write(ctx context.Context, f wire.Frame) error {
 	// sees a free lock and a write of ours still counted as running.
 	t.writing.Add(1)
 	defer t.writing.Add(-1)
+	// One way for an error and a panic alike, and without recover: deferred
+	// after the count, it runs before the count falls and before mu is free.
+	ok := false
+	defer func() {
+		if !ok {
+			t.c.CloseNow()
+		}
+	}()
 	err = t.c.Write(ctx, websocket.MessageBinary, msg)
 	if err != nil {
 		return ErrAPI
 	}
+	ok = true
 	return nil
 }
 
