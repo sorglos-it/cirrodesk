@@ -11,6 +11,8 @@ pin=$(printf '%s\n' "$key" | openssl pkey -pubin -outform DER |
 	openssl dgst -sha256 -binary | base64 -w0 | tr '+/' '-_' | tr -d '=')
 # A step above that failed left nothing to hash; the SHA-256 of nothing is
 # no key's pin.
-[ ${#pin} -eq 43 ] && [ "$pin" != 47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU ] ||
-	{ echo "pin: cannot read $1" >&2; exit 1; }
+if [ ${#pin} -ne 43 ] || [ "$pin" = 47DEQpj8HBSa-_TImW-5JCeuQeRkm5NMpJWZG3hSuFU ]; then
+	echo "pin: cannot read $1" >&2
+	exit 1
+fi
 echo "$pin"

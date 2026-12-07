@@ -505,9 +505,11 @@ func TestTLSPinScript(t *testing.T) {
 	if err := os.WriteFile(filepath.Join(dir, "other.txt"), []byte("no certificate\n"), 0o644); err != nil {
 		t.Fatal(err)
 	}
+	var env []string
 	run := func(args ...string) (string, int) {
 		cmd := exec.Command("sh", append([]string{"pin.sh"}, args...)...)
 		cmd.Dir = dir
+		cmd.Env = env
 		out, err := cmd.Output()
 		code := 0
 		if exit, ok := err.(*exec.ExitError); ok {
@@ -526,6 +528,27 @@ func TestTLSPinScript(t *testing.T) {
 	}
 	if out, code := run(); out != "" || code != 2 {
 		t.Errorf("no argument: %q, exit %d", out, code)
+	}
+	// The last check of pin.sh is reached only when openssl reads the key and
+	// a later step of the pipeline fails, which no certificate brings about: a
+	// stub openssl in front of the real one makes one step fail.
+	ossl, err := exec.LookPath("openssl")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for name, arm := range map[string]string{
+		"nothing hashed": "pkey) exit 1 ;;",           // the SHA-256 of nothing
+		"short digest":   "dgst) printf x; exit 0 ;;", // not 43 characters
+	} {
+		bin := t.TempDir()
+		stub := "#!/bin/sh\ncase \"$1\" in " + arm + " esac\nexec '" + filepath.ToSlash(ossl) + "' \"$@\"\n"
+		if err := os.WriteFile(filepath.Join(bin, "openssl"), []byte(stub), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		env = append(os.Environ(), "PATH="+bin+string(os.PathListSeparator)+os.Getenv("PATH"))
+		if out, code := run("api.pem"); out != "" || code != 1 {
+			t.Errorf("%s: %q, exit %d", name, out, code)
+		}
 	}
 }
 

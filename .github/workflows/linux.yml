@@ -504,10 +504,10 @@ jobs:
   # ---------------------------------------------------------------- shellcheck
   # Only the findings of level ERROR, over every tracked shell script. The
   # lower levels are held for tools/*.sh and verify.sh by step 4 of the
-  # "release-gate" job above. What is left outside both is one info,
-  # SC2015 in shared/testdata/tls/pin.sh (measured 7.12.2026; shared/ is the
-  # coordinator's), the only finding of any level in the 55 tracked scripts that
-  # step 4 does not cover.
+  # "release-gate" job above. Outside both, no finding of any level is left in
+  # the 55 tracked scripts (shellcheck 0.10.0, measured 7.12.2026, once SC2015
+  # in shared/testdata/tls/pin.sh became if/then). Nothing holds them there
+  # but this job, so a new finding below ERROR outside step 4 goes unseen.
   shellcheck:
     name: shellcheck (errors only)
     runs-on: ubuntu-24.04
