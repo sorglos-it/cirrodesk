@@ -12,8 +12,9 @@
 // undo itself, and a failure after it runs the undos in reverse - with one
 // exception that is named at the place it happens: the container of the version
 // that was installed before is gone once it was removed, and no undo here can
-// bring it back. The row of that version stays, so nothing says the new version
-// runs when it does not.
+// bring it back. The row of that version stays, or is put back when a step
+// after the row failed (rowUndo), so nothing says the new version runs when it
+// does not.
 package install
 
 import (
@@ -469,6 +470,7 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 		if err := m.putRow(ctx, p, mf, old, ""); err != nil {
 			return m.why(p.app, stepRow, err)
 		}
+		undos = append(undos, m.rowUndo(ctx, p.app, old, existed))
 		if err := m.keepLicence(ctx, p.app, env, lic); err != nil {
 			return m.why(p.app, stepLicence, err)
 		}
@@ -564,6 +566,7 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 	if err := m.putRow(ctx, p, mf, old, ref); err != nil {
 		return m.why(p.app, stepRow, err)
 	}
+	undos = append(undos, m.rowUndo(ctx, p.app, old, existed))
 	if err := m.keepLicence(ctx, p.app, env, lic); err != nil {
 		return m.why(p.app, stepLicence, err)
 	}
@@ -611,6 +614,29 @@ func (m *Manager) keepSeq(ctx context.Context, p appSetup) error {
 		return nil
 	}
 	return m.d.KeepSeq(ctx, p.store, p.seq)
+}
+
+// rowUndo takes the row putRow wrote back, for a step after it that failed
+// (keepLicence, keepSeq): without it the row would name the new version, active
+// and with an image the other undos just removed. Where there was a row, it is
+// put back exactly as Activate read it - the one that keeps data
+// (dbapi.App.KeptData) or the version that was installed - and where there was
+// none, there is none again. It is said when it fails, like the user: a row
+// left standing says an app runs that does not, and nothing else would correct
+// it.
+func (m *Manager) rowUndo(ctx context.Context, app string, old dbapi.App, existed bool) undo {
+	return undo{"row", func() {
+		var err error
+		if existed {
+			err = m.d.State.PutApp(ctx, old)
+		} else {
+			err = m.d.State.DeleteApp(ctx, app)
+		}
+		if err != nil {
+			m.log().Warn("the row of an app whose activation failed still names the new version",
+				"app", app, "reason", reasonFor(err))
+		}
+	}}
 }
 
 // putRow writes the row of the app. The manifest goes in as JSON and not as it
@@ -688,11 +714,15 @@ func (m *Manager) licence(d access.Decision, p *core.ActivateParams, pkg Package
 	return l, nil
 }
 
-// keepLicence writes the checked licence, as the last step of an activation
-// that worked. Last, because it is the one write of this call that no rollback
-// undoes: there is no way to take a licence back out of the local store
-// (state.Store has no delete for one), so it happens where nothing can fail
-// after it.
+// keepLicence writes the checked licence, near the end of an activation that
+// worked. It is the one write of this call that no rollback undoes: there is
+// no way to take a licence back out of the local store (state.Store has no
+// delete for one). keepSeq can still fail after it, and then the licence
+// stays while everything else is taken back. That is borne and not turned
+// round: it is a licence this controller checked, the newest of its app, and
+// the next activation would keep the same one; the other order would raise
+// the floor of a store for an activation that failed, which is what keepSeq
+// runs last to rule out.
 //
 // Only the newest licence is kept (CLAUDE.md), and which one that is, the
 // caller decides - which is here.

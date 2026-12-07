@@ -220,7 +220,13 @@ type apps struct {
 		issued int64
 	}
 	putErr error
-	puts   int
+	// putErrFrom > 0 lets the PutApp calls before that one through and fails
+	// from it on with putErr: the activation writes its row, and putting the
+	// old one back fails (U40).
+	putErrFrom int
+	puts       int
+	// licErr is what PutLicense answers.
+	licErr error
 }
 
 func newApps() *apps {
@@ -240,7 +246,7 @@ func (a *apps) App(_ context.Context, id string) (dbapi.App, error) {
 
 func (a *apps) PutApp(_ context.Context, row dbapi.App) error {
 	a.puts++
-	if a.putErr != nil {
+	if a.putErr != nil && a.puts >= a.putErrFrom {
 		return a.putErr
 	}
 	a.rows[row.ID] = row
@@ -256,6 +262,9 @@ func (a *apps) License(_ context.Context, app string) (sign.Envelope, int64, err
 }
 
 func (a *apps) PutLicense(_ context.Context, app string, env sign.Envelope, issued int64) error {
+	if a.licErr != nil {
+		return a.licErr
+	}
 	a.licences[app] = struct {
 		env    sign.Envelope
 		issued int64
@@ -1029,17 +1038,14 @@ func TestAFailedActivationOverKeptDataKeepsIt(t *testing.T) {
 	for _, c := range []struct {
 		name string
 		bend func(s *stand)
-		// same is whether the row is still the one that keeps the data. After
-		// putRow it is the row of the new version, which nothing takes back yet
-		// (U40); what stays is the kept data in it.
-		same bool
 	}{
-		{"the image is another", func(s *stand) { s.eng.loaded = "localhost/cd/other:9.9.9" }, true},
+		{"the image is another", func(s *stand) { s.eng.loaded = "localhost/cd/other:9.9.9" }},
 		{"the row of an app without services", func(s *stand) {
 			s.withoutServices()
 			s.apps.putErr = errors.New("the store says no")
-		}, true},
-		{"a step after the row", func(s *stand) { s.keptErr = errors.New("the floor could not be written") }, false},
+		}},
+		// After putRow: the row of the new version is taken back (rowUndo).
+		{"a step after the row", func(s *stand) { s.keptErr = errors.New("the floor could not be written") }},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			s := newStand(t)
@@ -1051,14 +1057,130 @@ func TestAFailedActivationOverKeptDataKeepsIt(t *testing.T) {
 			if s.dropped() {
 				t.Fatalf("a failed activation over kept data took it away: %v", s.sys.calls)
 			}
-			row := s.row()
-			if c.same && !reflect.DeepEqual(row, keptRow()) {
+			if row := s.row(); !reflect.DeepEqual(row, keptRow()) {
 				t.Fatalf("the row is %+v, want the one that keeps the data", row)
 			}
-			if row.KeptData != 4096 {
-				t.Fatalf("the row lost the kept data: %+v", row)
+		})
+	}
+}
+
+// installedRow is the row of a version before this one, running.
+func installedRow() dbapi.App {
+	return dbapi.App{ID: testApp, Version: "0.9.0", Store: testStore, Node: "ctl-1",
+		Active: true, Image: "localhost/cd/notes:0.9.0", KeptData: 4096}
+}
+
+// A STEP AFTER THE ROW THAT FAILS TAKES THE ROW BACK (U40). keepLicence and
+// keepSeq run after putRow; before U40 a failure there took back the
+// container, the image and the runtime directory and left a row behind that
+// named the new version, active, with the image that had just been removed.
+// Where there was a row, it is put back exactly as it was read; where there
+// was none, there is none again - and user and data follow the rule of U37.
+func TestAFailedStepAfterTheRowPutsTheRowBack(t *testing.T) {
+	starts := []struct {
+		name string
+		row  *dbapi.App
+	}{
+		{"kept data", func() *dbapi.App { r := keptRow(); return &r }()},
+		{"an installed version", func() *dbapi.App { r := installedRow(); return &r }()},
+		{"no row", nil},
+	}
+	steps := []struct {
+		name string
+		bend func(s *stand)
+	}{
+		{"the floor", func(s *stand) { s.keptErr = errors.New("the floor could not be written") }},
+		{"the licence", func(s *stand) {
+			s.seal(testInstall, testApp, 0, 1)
+			s.apps.licErr = errors.New("the licence could not be written")
+		}},
+	}
+	for _, start := range starts {
+		for _, step := range steps {
+			t.Run(start.name+"/"+step.name, func(t *testing.T) {
+				s := newStand(t)
+				step.bend(s)
+				if start.row != nil {
+					s.apps.rows[testApp] = *start.row
+				}
+				if _, err := s.activate(); err == nil {
+					t.Fatal("Activate came off although a step after the row failed")
+				}
+				row, there := s.apps.rows[testApp]
+				if start.row != nil {
+					if !reflect.DeepEqual(row, *start.row) {
+						t.Errorf("the row is %+v, want the one before %+v", row, *start.row)
+					}
+					if s.dropped() {
+						t.Errorf("user or data of an app that had a row were taken away: %v", s.sys.calls)
+					}
+				} else {
+					if there {
+						t.Errorf("a row stands after a failed first activation: %+v", row)
+					}
+					if !slices.Contains(s.sys.calls, "DropData") || !slices.Contains(s.sys.calls, "DropUser") {
+						t.Errorf("user and data of a failed first activation stayed: %v", s.sys.calls)
+					}
+				}
+				calls := s.eng.log()
+				after := calls[slices.Index(calls, "Start")+1:]
+				for _, want := range []string{"Stop", "Remove", "RemoveImage"} {
+					if !slices.Contains(after, want) {
+						t.Errorf("the container was not taken back (%s missing after Start): %v", want, calls)
+					}
+				}
+			})
+		}
+	}
+}
+
+// The same for an app without services, whose row is all there is of it
+// besides user and data.
+func TestAFailedStepAfterTheRowOfAnAppWithoutServicesPutsItBack(t *testing.T) {
+	for name, start := range map[string]*dbapi.App{
+		"kept data": func() *dbapi.App { r := keptRow(); return &r }(),
+		"no row":    nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newStand(t).withoutServices()
+			s.keptErr = errors.New("the floor could not be written")
+			if start != nil {
+				s.apps.rows[testApp] = *start
+			}
+			if _, err := s.activate(); err == nil {
+				t.Fatal("Activate came off although the floor failed")
+			}
+			row, there := s.apps.rows[testApp]
+			switch {
+			case start != nil && !reflect.DeepEqual(row, *start):
+				t.Errorf("the row is %+v, want the one before %+v", row, *start)
+			case start == nil && there:
+				t.Errorf("a row stands after a failed first activation: %+v", row)
 			}
 		})
+	}
+}
+
+// A row that cannot be put back is said, and the error of the activation stays
+// the one of the step that failed.
+func TestARowThatCannotBePutBackIsSaid(t *testing.T) {
+	s := newStand(t)
+	j := withJournal(s)
+	s.apps.rows[testApp] = keptRow()
+	floor := errors.New("the floor could not be written")
+	s.keptErr = floor
+	s.apps.putErr, s.apps.putErrFrom = errors.New("the store says no"), 2
+	if _, err := s.activate(); !errors.Is(err, floor) {
+		t.Fatalf("Activate = %v, want the error of the floor", err)
+	}
+	if len(j.lines) != 2 {
+		t.Fatalf("the journal holds %d lines, want the failed step and the row: %v", len(j.lines), j.lines)
+	}
+	if j.lines[0]["step"] != "seq" {
+		t.Errorf("the first line names step %q, want seq: %v", j.lines[0]["step"], j.lines[0])
+	}
+	if l := j.lines[1]; l["level"] != "WARN" || l["msg"] != "the row of an app whose activation failed still names the new version" || l["app"] != testApp {
+		t.Errorf("the second line is %v, want the warning about the row", l)
 	}
 }
 
