@@ -382,6 +382,11 @@
       "valid": true
     },
     {
+      "name": "busy",
+      "payload": "eyJzdGF0dXMiOiJlcnJvciIsImNvZGUiOiJFX0JVU1kiLCJtZXNzYWdlIjoiR2VyYWRlIGJlbGVndC4gQml0dGUgaW4gZWluZW0gTW9tZW50IGVybmV1dCB2ZXJzdWNoZW4uIn0",
+      "valid": true
+    },
+    {
       "name": "unknown code",
       "payload": "eyJzdGF0dXMiOiJlcnJvciIsImNvZGUiOiJFX1dIQVQifQ",
       "valid": true

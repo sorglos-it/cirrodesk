@@ -433,10 +433,12 @@ func closeCases() []closeCase {
 		// points refuses the first, and one without marks the second.
 		{"message with a character outside the BMP (U+1F600)", message("Fertig \xf0\x9f\x98\x80"), true},
 		{"message with a combining mark (U+0308)", message("Ka\xcc\x88se"), true},
+		// An idle end (P8) and a busy step (P9): their own codes since v1.3,
+		// with their messages.
+		{"idle", []byte(`{"status":"error","code":"E_IDLE","message":"Nach langer Untätigkeit beendet."}`), true},
+		{"busy", []byte(`{"status":"error","code":"E_BUSY","message":"Gerade belegt. Bitte in einem Moment erneut versuchen."}`), true},
 		// A code this build does not know comes from a newer peer: it is
 		// taken, and only its form is checked (P10; until v1.3 refused).
-		// An idle end (P8): its own code since v1.3, with its message.
-		{"idle", []byte(`{"status":"error","code":"E_IDLE","message":"Nach langer Untätigkeit beendet."}`), true},
 		{"unknown code", code("E_WHAT"), true},
 		{"unknown code with a message", []byte(`{"status":"error","code":"E_WHAT","message":"Etwas Neues."}`), true},
 		{"unknown code with digits and groups", code("E_TLS_13"), true},
