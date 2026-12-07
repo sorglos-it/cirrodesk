@@ -231,6 +231,12 @@ func TestThePlaceholderCannotBeARealValue(t *testing.T) {
 	if slicesContains(results, Dropped) || wire.ValidCode(wire.Code(Dropped)) {
 		t.Fatalf("%q is a valid result", Dropped)
 	}
+	// The shell reads both words out of the contract (U33); a word of this
+	// package's own would be one the shell refuses.
+	if Dropped != core.LogDropped || UserSystem != core.LogUserSystem {
+		t.Fatalf("placeholders %q and %q are not the contract's %q and %q",
+			Dropped, UserSystem, core.LogDropped, core.LogUserSystem)
+	}
 	// Both are plain words, so neither can be confused with a signature or a
 	// detail an attacker chose; and they are not each other.
 	if Dropped == UserSystem {
