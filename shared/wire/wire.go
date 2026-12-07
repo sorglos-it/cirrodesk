@@ -457,6 +457,11 @@ type Code string
 // joined by single underscores.
 var codePattern = regexp.MustCompile(`^E_[A-Z0-9]+(?:_[A-Z0-9]+)*$`)
 
+// ValidCode reports whether c has the form of a code, known to this build or
+// not (P10). It is the one rule for that form: Close.Validate and every other
+// reader of a code ask here, so a reader cannot accept what a CLOSE refuses.
+func ValidCode(c Code) bool { return len(c) <= MaxCode && codePattern.MatchString(string(c)) }
+
 const (
 	CodeForbidden   Code = "E_FORBIDDEN"
 	CodeUnreachable Code = "E_UNREACHABLE"
@@ -556,7 +561,7 @@ func (c Close) Validate() error {
 		}
 	case StatusError:
 		// The form and not the list: see Code.
-		if len(c.Code) > MaxCode || !codePattern.MatchString(string(c.Code)) {
+		if !ValidCode(c.Code) {
 			return ErrClose
 		}
 	default:

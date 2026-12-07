@@ -1077,3 +1077,23 @@ func FuzzParseE2E(f *testing.F) {
 		}
 	})
 }
+
+// TestValidCode holds the form of a code (P10): a code this build does not
+// know is valid, a broken form is not, and Close.Validate says the same about
+// every one of them.
+func TestValidCode(t *testing.T) {
+	for c, want := range map[Code]bool{
+		CodeForbidden: true, CodeIdle: true, "E_NEWER_CODE": true, "E_2": true,
+		Code("E_" + strings.Repeat("A", MaxCode-2)): true,
+		Code("E_" + strings.Repeat("A", MaxCode-1)): false,
+		"": false, "E_": false, "E_a": false, "e_X": false, "E__X": false, "E_X_": false,
+		"X_Y": false, "-": false, "ok": false, "E_X\n": false,
+	} {
+		if got := ValidCode(c); got != want {
+			t.Errorf("ValidCode(%q) = %v, want %v", c, got, want)
+		}
+		if got := (Close{Status: StatusError, Code: c}).Validate() == nil; got != want {
+			t.Errorf("Close with %q valid: %v, want %v", c, got, want)
+		}
+	}
+}

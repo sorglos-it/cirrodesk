@@ -58,13 +58,14 @@ const (
 	// Dropped stands where a value did not belong. It is no valid user ID, app
 	// id, service name or result, and a reader can therefore never mistake it
 	// for something a caller really sent (TestThePlaceholderCannotBeARealValue).
-	Dropped = "-"
+	// The value is the contract's, so the shell reads the same word.
+	Dropped = core.LogDropped
 
 	// UserSystem is the user of an entry nobody ordered - an automatic update,
 	// a licence that ran out. The design asks for time and user in every entry,
 	// so the machine gets a name instead of leaving the field empty. It is no
 	// valid ID either, so no person can ever be called this.
-	UserSystem = "system"
+	UserSystem = core.LogUserSystem
 )
 
 // The actions Pairing notes. They are words of this package, not of the
@@ -99,9 +100,10 @@ var kinds = []string{core.LogLogin, core.LogLoginFailed, core.LogChannel, core.L
 // them.
 var methods = []string{"", "password", "passkey", "totp", "setup", "recovery"}
 
-// results are the values core.LogEntry.Result takes: "ok" or one of the codes
-// of the protocol. A result is never a message, so no text of an error reaches
-// the log through it.
+// results are "ok" and the codes this build knows. core.LogEntry.Result takes
+// these and any other code of the form wire.ValidCode, which clean keeps as it
+// came (P10). A result is never a message, so no text of an error reaches the
+// log through it.
 var results = func() []string {
 	out := []string{"ok"}
 	for _, c := range []wire.Code{wire.CodeForbidden, wire.CodeUnreachable, wire.CodeExit,
@@ -173,7 +175,10 @@ func clean(e core.LogEntry) (core.LogEntry, bool) {
 	if e.Result == "" {
 		e.Result = "ok"
 	}
-	keep(&e.Result, slices.Contains(results, e.Result), Dropped)
+	// A code this build does not know is kept as it came (P10): it comes from
+	// a newer controller, and "-" would lose which one. Its form is all a
+	// reader can check, and that form carries no free text.
+	keep(&e.Result, slices.Contains(results, e.Result) || wire.ValidCode(wire.Code(e.Result)), Dropped)
 	keep(&e.App, e.App == "" || wire.ValidAppID(e.App), Dropped)
 	keep(&e.Action, e.Action == "" || wire.ValidName(e.Action), Dropped)
 	keep(&e.Node, e.Node == "" || wire.ValidName(e.Node), Dropped)

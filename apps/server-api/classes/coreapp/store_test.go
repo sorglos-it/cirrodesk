@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/appstore"
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/reason"
 	"github.com/sorglos-it/cirrodesk/shared/core"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
 	"github.com/sorglos-it/cirrodesk/shared/enc"
@@ -886,6 +887,30 @@ func TestARefusalOfTheAppStoreEndsTheChannelWithItsCode(t *testing.T) {
 	}
 	if code != wire.CodeLicense {
 		t.Fatalf("the channel ended with %q, not with the code the app store gave", code)
+	}
+}
+
+// TestAnUnknownCodeOfAControllerReachesTheLogAsItCame holds U26 end to end: a
+// controller newer than this API refuses a step with a code this build does
+// not know (P10). appstore hands it back, storeAnswer ends the channel with it,
+// and the log keeps it as it came instead of Dropped, with the reason that the
+// node refused.
+func TestAnUnknownCodeOfAControllerReachesTheLogAsItCame(t *testing.T) {
+	const newer = wire.Code("E_NEWER_CODE")
+	if newer.Message() != "" {
+		t.Fatalf("%s is known to this build; the case needs an unknown code", newer)
+	}
+	rs := &refusingStore{fakeStore: &fakeStore{}, code: newer}
+	fx := newFixtureWith(t, func(_ *harness, d *Deps) { d.Store = rs })
+	fx.PutApp(t, appY, true)
+	tk := rootTask(t, fx, 0xE6, core.ActDeactivate, `{"app":"`+appY+`"}`)
+	if code := endOf(t, fx.Open(t, wire.Open{App: core.AppStore, Service: core.ServiceController,
+		Action: core.ActDeactivate, Window: wire.MinWindow, Task: tk})); code != newer {
+		t.Fatalf("the channel ended with %q, want %q", code, newer)
+	}
+	e := fx.waitEntry(t, core.AppStore, core.ActDeactivate)
+	if e.Result != string(newer) || e.Detail != string(reason.NodeRefused) {
+		t.Fatalf("log entry result %q detail %q, want %q and %q", e.Result, e.Detail, newer, reason.NodeRefused)
 	}
 }
 
