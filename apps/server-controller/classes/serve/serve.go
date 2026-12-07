@@ -332,7 +332,7 @@ func New(d Deps) *Server {
 	}
 	if d.Remover != nil {
 		s.acts[deactivateKey] = s.removal(Remover.Deactivate)
-		s.acts[uninstallKey] = s.removal(Remover.Uninstall)
+		s.acts[uninstallKey] = s.uninstall
 		s.acts[deleteDataKey] = s.removal(Remover.DeleteData)
 	}
 	return s

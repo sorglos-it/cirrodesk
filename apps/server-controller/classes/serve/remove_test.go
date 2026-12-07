@@ -26,6 +26,8 @@ type fakeRemover struct {
 	list   *trust.List
 	hangup func(string)
 	err    error
+	// kept is what Uninstall answers; nil is {}.
+	kept []byte
 }
 
 func (f *fakeRemover) note(act string, l *trust.List, h func(string)) ([]byte, error) {
@@ -38,7 +40,11 @@ func (f *fakeRemover) Deactivate(_ context.Context, l *trust.List, _ access.Deci
 	return f.note(core.ActDeactivate, l, h)
 }
 func (f *fakeRemover) Uninstall(_ context.Context, l *trust.List, _ access.Decision, h func(string)) ([]byte, error) {
-	return f.note(core.ActUninstall, l, h)
+	res, err := f.note(core.ActUninstall, l, h)
+	if f.kept != nil {
+		res = f.kept
+	}
+	return res, err
 }
 func (f *fakeRemover) DeleteData(_ context.Context, l *trust.List, _ access.Decision, h func(string)) ([]byte, error) {
 	return f.note(core.ActDeleteData, l, h)
@@ -96,6 +102,28 @@ func TestARemovalChannelRunsTheRemover(t *testing.T) {
 				t.Error("the remover got no hangup")
 			}
 		})
+	}
+}
+
+// An uninstall answers the size its Remover measured, as core.UninstallResult
+// and not as base64 of its bytes; an answer that does not read is not
+// measured, {}, and the uninstall still came off.
+func TestAnUninstallAnswersTheSizeItKeeps(t *testing.T) {
+	for _, c := range []struct{ kept, want string }{
+		{`{"keptData":5}`, `{"keptData":5}`},
+		{`{}`, `{}`},
+		{`{"keptData":-1}`, `{}`},
+		{`not json`, `{}`},
+	} {
+		s := New(Deps{Remover: &fakeRemover{kept: []byte(c.kept)}})
+		out, cl := s.acts[uninstallKey](t.Context(), nil, access.Decision{}, nil)
+		if cl != nil {
+			t.Fatalf("%s: %+v", c.kept, cl)
+		}
+		b, err := core.EncodeResult(out)
+		if err != nil || string(b) != c.want {
+			t.Errorf("%s: answered %s, %v, want %s", c.kept, b, err, c.want)
+		}
 	}
 }
 

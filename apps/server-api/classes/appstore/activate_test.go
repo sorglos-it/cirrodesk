@@ -9,6 +9,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log/slog"
 	"os"
 	"slices"
 	"strings"
@@ -62,6 +63,8 @@ type fakeSender struct {
 	// readErr is handed back instead of reading the file, so a case can make
 	// the send fail halfway.
 	readErr error
+	// answer is the body Call hands back on success.
+	answer []byte
 }
 
 func newSender(roles map[string][]string) *fakeSender {
@@ -99,7 +102,7 @@ func (f *fakeSender) Call(_ context.Context, node, action string, params json.Ra
 	tk *sign.Envelope, client []byte, pr, confirm *proof.Proof) ([]byte, wire.Code) {
 	f.sents = append(f.sents, sent{node: node, action: action, params: bytes.Clone(params),
 		task: tk, client: bytes.Clone(client), proof: pr, confirm: confirm})
-	return nil, f.code
+	return f.answer, f.code
 }
 
 var _ Sender = (*fakeSender)(nil)
@@ -1027,6 +1030,61 @@ func TestUninstallKeepsOrDeletesData(t *testing.T) {
 			}
 			if row.Store != core.LocalStore || row.Node != ctlNode {
 				t.Fatalf("the row lost where the data lies: %+v", row)
+			}
+		})
+	}
+}
+
+// TestUninstallKeepsTheSizeTheControllerMeasured (U23): with KeepData the row
+// takes KeptData out of the controller's answer, and Installed shows it. An
+// answer without the number, or one that does not read, is 0, not measured:
+// never the number an earlier uninstall left in the row, and no failure.
+func TestUninstallKeepsTheSizeTheControllerMeasured(t *testing.T) {
+	for _, c := range []struct {
+		name, answer string
+		want         int64
+		warn         bool
+	}{
+		{"measured", `{"keptData":5}`, 5, false},
+		{"not measured", `{}`, 0, false},
+		{"broken", `{"keptData":-1}`, 0, true},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			af := newActFixture(t)
+			af.activated(t, "long file name", "org.sorglos.calculator", 0xa0)
+			// A number from before in the row, which the answer must replace.
+			row, err := af.S.DB.AppGet(ctx, "org.sorglos.calculator")
+			if err != nil {
+				t.Fatal(err)
+			}
+			row.KeptData = 7
+			if err := af.S.DB.AppPut(ctx, row); err != nil {
+				t.Fatal(err)
+			}
+			var log bytes.Buffer
+			was := slog.Default()
+			slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+			t.Cleanup(func() { slog.SetDefault(was) })
+			af.Send.answer = []byte(c.answer)
+			p := &core.UninstallParams{App: "org.sorglos.calculator", KeepData: true}
+			rq := UninstallRequest{Carried: af.carried(t, ctlNode, core.ActUninstall, p, 0xa1), Params: p}
+			if code, err := af.St.Uninstall(ctx, rq); code != "" || err != nil {
+				t.Fatalf("Uninstall: code %q, err %v", code, err)
+			}
+			rows, err := af.St.Installed(ctx)
+			if err != nil {
+				t.Fatal(err)
+			}
+			i := slices.IndexFunc(rows, func(r core.InstalledApp) bool { return r.ID == "org.sorglos.calculator" })
+			if i < 0 || rows[i].KeptData != c.want || rows[i].Version != "" {
+				t.Fatalf("rows %+v, want kept data of %d", rows, c.want)
+			}
+			w := log.String()
+			if got := strings.Contains(w, "level=WARN"); got != c.warn {
+				t.Fatalf("warned %v, want %v: %q", got, c.warn, w)
+			}
+			if c.warn && (!strings.Contains(w, "app=org.sorglos.calculator") || strings.Contains(w, "keptData")) {
+				t.Fatalf("the warning names no app or carries the body: %q", w)
 			}
 		})
 	}
