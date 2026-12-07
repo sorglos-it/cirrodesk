@@ -9,6 +9,9 @@ import (
 	"encoding/json"
 	"errors"
 	"flag"
+	"go/ast"
+	"go/parser"
+	"go/token"
 	"io"
 	"log/slog"
 	"net"
@@ -1498,6 +1501,85 @@ func TestAPanicInTheWriteLeavesNothingStandingInTheSocket(t *testing.T) {
 	}
 	tn.Close()
 	waitFor(t, ended)
+}
+
+// TestWriteClosesBeforeItLetsGo holds what no run of a link can hold: write
+// closes the link while it still holds mu and before the count of running
+// writes falls (U44). Closed only after mu is free, a writer waiting for it
+// could seal the next nonce and put its frame behind the gap before the link
+// is shut - a window of a few statements that a case on a running link would
+// almost never hit (review of #368, mutant D). Deferred calls run last in,
+// first out, so the defer with CloseNow has to stand after the other two.
+//
+// It reads link.go on disk and is a lint for that reason: a build with another
+// file in its place (go test -overlay) is not seen here.
+func TestWriteClosesBeforeItLetsGo(t *testing.T) {
+	f, err := parser.ParseFile(token.NewFileSet(), "link.go", nil, 0)
+	if err != nil {
+		t.Fatalf("parse link.go: %v", err)
+	}
+	var body *ast.BlockStmt
+	for _, d := range f.Decls {
+		if fd, ok := d.(*ast.FuncDecl); ok && fd.Recv != nil && fd.Name.Name == "write" {
+			body = fd.Body
+		}
+	}
+	if body == nil {
+		t.Fatal("no method write in link.go: this case holds nothing any more")
+	}
+	// at says where in the body each of the three defers stands.
+	at := map[string][]int{}
+	for i, st := range body.List {
+		ds, ok := st.(*ast.DeferStmt)
+		if !ok {
+			continue
+		}
+		switch path(ds.Call.Fun) {
+		case "t.mu.Unlock":
+			at["unlock"] = append(at["unlock"], i)
+		case "t.writing.Add":
+			at["count"] = append(at["count"], i)
+		default:
+			if lit, ok := ds.Call.Fun.(*ast.FuncLit); ok && closesNow(lit) {
+				at["close"] = append(at["close"], i)
+			}
+		}
+	}
+	for _, k := range []string{"unlock", "count", "close"} {
+		if len(at[k]) != 1 {
+			t.Fatalf("write has %d defers of kind %q at its top level, want 1: %v", len(at[k]), k, at)
+		}
+	}
+	if at["close"][0] < at["unlock"][0] || at["close"][0] < at["count"][0] {
+		t.Errorf("the defer with CloseNow stands at %d, before the unlock (%d) or the count (%d): it would run after mu is free",
+			at["close"][0], at["unlock"][0], at["count"][0])
+	}
+}
+
+// path spells a chain of selectors as it is written, "t.mu.Unlock"; anything
+// else is "".
+func path(e ast.Expr) string {
+	switch x := e.(type) {
+	case *ast.Ident:
+		return x.Name
+	case *ast.SelectorExpr:
+		if p := path(x.X); p != "" {
+			return p + "." + x.Sel.Name
+		}
+	}
+	return ""
+}
+
+// closesNow reports whether a function literal calls t.c.CloseNow.
+func closesNow(lit *ast.FuncLit) bool {
+	found := false
+	ast.Inspect(lit.Body, func(n ast.Node) bool {
+		if c, ok := n.(*ast.CallExpr); ok && path(c.Fun) == "t.c.CloseNow" {
+			found = true
+		}
+		return !found
+	})
+	return found
 }
 
 // TestAWriteThatFailedClosesTheLink is U44. A write whose t.c.Write fails has
