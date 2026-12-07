@@ -766,7 +766,9 @@ export async function fakeWorld() {
   // through, as at the real channel); knobs backupMessage and backupProgram
   // are the message of a listed job and the program of every run, texts the
   // machine writes; knob backupRunning keeps a job running
-  // for the next n lists; knob apiBackupNone is an API on MariaDB, which has
+  // for the next n lists; knob listDelay holds the answer of a controller's list
+  // for that many milliseconds, so two asks of one machine can be out at once;
+  // knob apiBackupNone is an API on MariaDB, which has
   // nothing of its own to back up. window.__cdBackup holds the job and every
   // list asked for (node and time), so a case can see what was asked and when.
   const backup = { lists: [], job: null, running: Number.isInteger(knobs.backupRunning) ? knobs.backupRunning : 0 };
@@ -794,6 +796,7 @@ export async function fakeWorld() {
     "cd.backup/controller/list": async (_body, _params, taskBytes) => {
       backup.lists.push({ node: parseTask(parseEnvelope(taskBytes, MAX_TASK).payload).node, at: Date.now() });
       refuseBackup(knobs.listRefuse);
+      if (Number.isInteger(knobs.listDelay)) await new Promise((go) => setTimeout(go, knobs.listDelay));
       const l = backupList(programOf(knobs, "cd-controller 1.0.0"), [{ part: "state", size: 4096 },
         { part: "app:" + TERMINAL, size: 1048576, appVersion: VERSION }]);
       if (backup.job !== null) {

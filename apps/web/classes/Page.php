@@ -91,7 +91,7 @@ final class Page
         // No bootstrap, no window. An empty frame would look like an app that
         // hangs, and there is nothing the person could do about it either way.
         if (!is_string($js) || $js === '') {
-            self::fail(500, 'CirroDesk ist nicht eingerichtet.');
+            self::failKey(500, 'notsetup');
             return;
         }
         self::render(__DIR__ . '/../templates/frame.php', [
@@ -108,11 +108,95 @@ final class Page
         echo $body;
     }
 
-    public static function fail(int $status, string $text): void
+    // The sentences of the error pages, in the five languages of the shell
+    // (shell/lang.js LANGS). Only the one that the shell shows too
+    // (boot.notsetup) is kept equal to its language file, by config-test.php.
+    // A text that comes out of ConfigError names a field of the configuration
+    // and stays what it is, German, through fail().
+    private const SAY = [
+        'notsetup' => [
+            'de' => 'CirroDesk ist nicht eingerichtet.',
+            'en' => 'CirroDesk is not set up.',
+            'es' => 'CirroDesk no está configurado.',
+            'fr' => "CirroDesk n'est pas configuré.",
+            'it' => 'CirroDesk non è configurato.',
+        ],
+        'getonly' => [
+            'de' => 'Nur GET.',
+            'en' => 'GET only.',
+            'es' => 'Solo GET.',
+            'fr' => 'GET uniquement.',
+            'it' => 'Solo GET.',
+        ],
+        'notfound' => [
+            'de' => 'Seite nicht gefunden.',
+            'en' => 'Page not found.',
+            'es' => 'Página no encontrada.',
+            'fr' => 'Page introuvable.',
+            'it' => 'Pagina non trovata.',
+        ],
+        'badrequest' => [
+            'de' => 'Ungültige Anfrage.',
+            'en' => 'Invalid request.',
+            'es' => 'Solicitud no válida.',
+            'fr' => 'Requête non valide.',
+            'it' => 'Richiesta non valida.',
+        ],
+    ];
+
+    public static function sentence(string $key, string $lang): string
+    {
+        return self::SAY[$key][$lang];
+    }
+
+    // pickLang reads Accept-Language the way shell/lang.js pick does: offers in
+    // the order of their weight (a tie keeps the order written), only the
+    // primary subtag counts, and what nobody has a sentence for is English.
+    // The header is a stranger's text: nothing of it is written back.
+    public static function pickLang(string $header): string
+    {
+        $offers = [];
+        foreach (array_slice(explode(',', substr($header, 0, 512)), 0, 32) as $i => $part) {
+            $bits = explode(';', $part);
+            $tag = strtolower(trim($bits[0]));
+            $q = 1.0;
+            foreach (array_slice($bits, 1) as $param) {
+                if (preg_match('/^\s*q\s*=/i', $param) !== 1) {
+                    continue;
+                }
+                // A weight that is no weight (q=2) takes the offer away, as q=0 does.
+                $q = preg_match('/^\s*q\s*=\s*(0(?:\.\d{0,3})?|1(?:\.0{0,3})?)\s*$/i', $param, $m) === 1
+                    ? (float)$m[1] : 0.0;
+            }
+            if ($q > 0.0 && preg_match('/^[a-z]{2,3}(?:-[a-z0-9]{1,8})*$/', $tag) === 1) {
+                $offers[] = [$q, $i, explode('-', $tag)[0]];
+            }
+        }
+        usort($offers, static fn(array $a, array $b): int => [$b[0], $a[1]] <=> [$a[0], $b[1]]);
+        foreach ($offers as [, , $primary]) {
+            if (isset(self::SAY['notfound'][$primary])) {
+                return $primary;
+            }
+        }
+        return 'en';
+    }
+
+    // failKey is fail() for the sentences above, in the language the browser
+    // asked for.
+    public static function failKey(int $status, string $key): void
+    {
+        $lang = self::pickLang((string)($_SERVER['HTTP_ACCEPT_LANGUAGE'] ?? ''));
+        self::fail($status, self::sentence($key, $lang), $lang);
+    }
+
+    public static function fail(int $status, string $text, string $lang = 'de'): void
     {
         http_response_code($status);
         self::headers('text/html; charset=utf-8');
-        echo "<!DOCTYPE html>\n<html lang=\"de\"><head><meta charset=\"utf-8\"><title>CirroDesk</title></head>"
+        // $lang is masked like $text: fail() is public, and nothing that was
+        // not checked goes into HTML, whoever calls it next.
+        $attr = htmlspecialchars($lang, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        echo "<!DOCTYPE html>\n<html lang=\"" . $attr . "\"><head><meta charset=\"utf-8\"><title>CirroDesk</title></head>"
             . '<body><p>' . htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</p></body></html>';
     }
 }

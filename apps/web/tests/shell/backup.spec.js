@@ -215,3 +215,40 @@ test("a refresh during a running job keeps one chain of asking, not two", async 
   expect(n).toBeGreaterThanOrEqual(2);
   expect(n).toBeLessThanOrEqual(3);
 });
+// Two asks of one machine can be out at once: a second click on "sichern"
+// while the first list is still on its way. Both come back and both used to arm
+// a timer; the first stayed in the window's set but not in its map, so it asked
+// on for as long as the job ran, and the machine was asked twice as often.
+//
+// THE PAGE'S OWN CLOCK, NOT THE SECONDS OF THE MACHINE, AND GAPS, NOT COUNTS:
+// the asks carry the page's time, and what is held is how far apart they are.
+// One chain asks every 3.2 s of page time (1.2 held at the machine, 2 waiting)
+// and a slow engine only makes the gaps longer; two chains ask at the SAME
+// instant, whatever the load. A count over eight real seconds was false red
+// under load and a surviving mutant on a slow one, and a count over a stretch of
+// page time depends on how fast each engine settles between two timers.
+test("two asks of one machine that overlap still leave one chain of asking", async ({ page }) => {
+  await page.clock.install();
+  await backup(page, { backupRunning: 1000, listDelay: 1200 });
+  const pi = machine(page, "pi-1");
+  const run = pi.getByRole("button", { name: "pi-1 jetzt sichern", exact: true });
+  // The first list of the machine is out for 1.2 s of the page's time.
+  await page.clock.runFor(1500);
+  await expect(run).toBeVisible();
+  await page.clock.pauseAt(new Date(Date.now() + 600_000));
+  await run.dispatchEvent("click");
+  await run.dispatchEvent("click");
+  const t0 = await page.evaluate(() => Date.now());
+  // Page time goes on in small steps until the asks of the timers are there.
+  // The two asks of the clicks stand at t0 and are not counted.
+  let timed = [];
+  for (let step = 0; step < 120 && timed.length < 4; step++) {
+    await page.clock.runFor(250);
+    await page.waitForTimeout(20);
+    timed = (await lists(page, "pi-1")).map((l) => l.at).filter((at) => at > t0 + 1000);
+  }
+  expect(timed.length, "the chain asks on while the job runs").toBeGreaterThanOrEqual(4);
+  for (let k = 1; k < timed.length; k++) {
+    expect(timed[k] - timed[k - 1], "ask " + k + " follows its predecessor by a whole round").toBeGreaterThanOrEqual(3000);
+  }
+});
