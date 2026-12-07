@@ -411,8 +411,12 @@ func TestHelloPushesTheLicencesOfTheArrivingNode(t *testing.T) {
 	}
 	var got []string
 	srv.licences = func(_ context.Context, node string, send func(string, string, sign.Envelope) error) error {
+		// The real sender answers a controller that is away with an error; a
+		// sender that does nothing would leave every licence undelivered.
 		if send == nil {
 			t.Error("hello handed no sender")
+		} else if err := send("ctl-away", "demo.app", sign.Envelope{}); err == nil {
+			t.Error("hello handed a sender that delivered to a controller that is away")
 		}
 		got = append(got, node)
 		return nil
