@@ -170,13 +170,18 @@ func TestPruneRemovesAbortedRuns(t *testing.T) {
 			}
 		}
 		if tmp {
-			os.WriteFile(filepath.Join(s.Dir(), r.Name(), IndexFile+".tmp"), []byte("halb"), 0o600)
+			if err := os.WriteFile(filepath.Join(s.Dir(), r.Name(), IndexFile+".tmp"), []byte("halb"), 0o600); err != nil {
+				t.Fatal(err)
+			}
 		}
 		return r.Name()
 	}
 	cut := begin(1, true, true) // stopped while the index was written
 	empty := begin(2, false, false)
 	young := begin(3, true, false) // begun an hour ago
+	// Begun just now and nothing written yet: only the folder's own time
+	// says it is young.
+	youngEmpty := begin(8, false, false)
 	youngEntry := begin(4, true, false)
 	for _, r := range []string{cut, empty, youngEntry} {
 		age(t, s, r, old)
@@ -198,8 +203,12 @@ func TestPruneRemovesAbortedRuns(t *testing.T) {
 	age(t, s, foreign, old)
 	mine := writeRun(t, s, at.Add(6*time.Second))
 	age(t, s, mine, old)
-	os.Mkdir(filepath.Join(s.Dir(), "fremd"), 0o700)
-	os.Chtimes(filepath.Join(s.Dir(), "fremd"), old, old)
+	if err := os.Mkdir(filepath.Join(s.Dir(), "fremd"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Chtimes(filepath.Join(s.Dir(), "fremd"), old, old); err != nil {
+		t.Fatal(err)
+	}
 	link := RunName(at.Add(7 * time.Second))
 	// To an old folder without an index that stays: followed, the link would
 	// look like an aborted run. Relative, since os.Root follows no absolute
@@ -216,13 +225,60 @@ func TestPruneRemovesAbortedRuns(t *testing.T) {
 	if len(aborted) != 2 || aborted[0] != cut || aborted[1] != empty {
 		t.Fatalf("aborted runs removed %v, want %s and %s", aborted, cut, empty)
 	}
-	for _, r := range []string{young, youngEntry, foreign, mine, "fremd"} {
+	for _, r := range []string{young, youngEmpty, youngEntry, foreign, mine, "fremd"} {
 		if st, err := os.Lstat(filepath.Join(s.Dir(), r)); err != nil || !st.IsDir() {
 			t.Errorf("%s did not stay: %v", r, err)
 		}
 	}
 	if st, err := os.Lstat(filepath.Join(s.Dir(), link)); linked && (err != nil || st.Mode()&os.ModeSymlink == 0) {
 		t.Errorf("the link %s did not stay: %v", link, err)
+	}
+}
+
+// What Prune cannot read stays: an old run with a folder in it that cannot
+// be listed, and one whose index cannot be asked for. Only "not there" is no
+// index, and a walk that stopped is no answer.
+func TestPruneLeavesWhatItCannotRead(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs modes that keep the owner out: not on Windows, not as root")
+	}
+	s := newStore(t, 1<<40)
+	now := time.Now()
+	old := now.Add(-AbortedAge - time.Hour)
+	at := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
+	unlisted, unasked := RunName(at), RunName(at.Add(time.Second))
+	for _, r := range []string{unlisted, unasked} {
+		if _, err := s.Begin(r); err != nil {
+			t.Fatal(err)
+		}
+	}
+	sub := filepath.Join(s.Dir(), unlisted, "zu")
+	if err := os.Mkdir(sub, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	age(t, s, unlisted, old)
+	age(t, s, unasked, old)
+	// Modes after the times: a chmod changes no mtime. Given back before
+	// t.TempDir removes the folder.
+	t.Cleanup(func() {
+		os.Chmod(sub, 0o700)
+		os.Chmod(filepath.Join(s.Dir(), unasked), 0o700)
+	})
+	if err := os.Chmod(sub, 0); err != nil { // WalkDir cannot list it
+		t.Fatal(err)
+	}
+	// Listed but not searched: Lstat of the index is EACCES, not ErrNotExist.
+	if err := os.Chmod(filepath.Join(s.Dir(), unasked), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	gone, aborted, err := s.Prune(now)
+	if err != nil || len(gone) != 0 || len(aborted) != 0 {
+		t.Fatalf("removed %v and %v, %v", gone, aborted, err)
+	}
+	for _, r := range []string{unlisted, unasked} {
+		if _, err := os.Lstat(filepath.Join(s.Dir(), r)); err != nil {
+			t.Errorf("%s did not stay: %v", r, err)
+		}
 	}
 }
 
