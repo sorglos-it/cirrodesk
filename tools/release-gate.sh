@@ -158,7 +158,8 @@ fi
 
 step "4. the shell scripts"
 if want 4; then
-	# NOT RUN: no shellcheck on this machine. Named rather than left out, because
+	# Runs in the "release-gate" job of .github/workflows/linux.yml (shellcheck 0.9.0 there) and
+	# is armed by tools/release-gate-test.sh. Named rather than left out, because
 	# the release path is partly shell and an unchecked script is where an
 	# unquoted variable waits.
 	if command -v shellcheck >/dev/null 2>&1; then
