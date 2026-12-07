@@ -76,7 +76,7 @@ Anker sofort wieder steht, auf einer geprüften Fassung, und dass es im Journal 
   API auf derselben Maschine zurücksetzen.
 - **Eine Maschine für alles:** Weil B die Datei jetzt anlegt, zeigt `index.php` nach der
   Ersteinrichtung sofort die Anmeldung, auch bevor ein Controller gekoppelt ist (vorher erst
-  nach der Kopplung; `docs/installation-kleines-system.md:451-457`). An einer Maschine gemessen
+  nach der Kopplung; `docs/installation-kleines-system.md:473-479`). An einer Maschine gemessen
   ist das nicht.
 
 ## Wie gemessen

@@ -106,10 +106,10 @@ das Blatt gibt den Stand vom 24.10. wieder und nennt dort noch `Updater: nil`.
    Vorgabe vom 24.10.2026 (Stabilität vor Sicherheit vor Leistung); seit dem 20.11.2026 gilt sie
    ausdrücklich auch für neue Fragen. Jede Entscheidung steht im Protokoll des Entwurfs,
    Abschnitt 6; die vom 06.12.2026 kamen mit #311 und #335.
-3. **`FuzzUnpack` auf `main` (A33):** zweimal rot, die Eingabe beide Male verloren. Zuerst muss
-   `tools/ci-fuzz.sh` die Meldung zeigen und die Eingabe aufheben, dann die Ursache im Controller.
+3. **`FuzzUnpack` auf `main` (A33):** Ursache gefunden, nur das Aufräumen des Falls, kein Ausbruch.
+   Den Fall berichtigt #339; Meldung und Eingabe zeigt `tools/ci-fuzz.sh` mit #338.
 4. **In Arbeit:** A31, Schritt 2b (Web-Fälle auf dem echten Anmeldeweg statt der Attrappe), und
-   P9 (U7), lokal gebaut, noch ohne PR.
+   P9 (U7) als #337, in Prüfung.
 5. **Ohne Thomas baubar:** die Liste am Ende von [`was-fehlt.md`](was-fehlt.md), Abschnitt „Stand am
    06.12.2026", nach Teilen geordnet. **Erst nachsehen, dann anfangen** — eine Zeile kann längst zu
    sein.
