@@ -1,4 +1,4 @@
-import { test, expect, signIn, expectDesktop, skipWithoutLogin } from "../fixtures/page.js";
+import { test, expect, expectDesktop, skipWithoutLogin, enterDesktop, sendNotice } from "../fixtures/page.js";
 
 // The desktop on a narrow screen. The stylesheet has one rule at 640 px -
 // the desktop icons step aside and the taskbar entries drop their words -
@@ -7,9 +7,16 @@ import { test, expect, signIn, expectDesktop, skipWithoutLogin } from "../fixtur
 // 375 x 700 is a phone held upright, the narrowest thing this has to survive.
 test.use({ viewport: { width: 375, height: 700 } });
 
+// STILL ON THE STAND-IN, by name (A31); every other case runs on the real
+// session. These look INTO the Terminal's frame, which needs a signed
+// interface (step 5) and the terminal's stream (step 6) on the real session.
+const STAND_IN = new Set([
+  "the terminal's controls all fit in the window it opens in",
+]);
+
 test.beforeEach(async ({ shell }) => {
   await skipWithoutLogin(shell);
-  await signIn(shell);
+  await enterDesktop(shell, STAND_IN);
   await expectDesktop(shell);
 });
 
@@ -120,8 +127,8 @@ test("a window that asks for more than the screen has is cut to fit", async ({ s
 });
 
 test("the notice strip stays on the screen", async ({ shell }) => {
-  await shell.evaluate(() => window.__cdSendNotice(
-    "warn", "Ein etwas längerer Hinweis, damit zu sehen ist wie breit der Streifen wird."));
+  expect(await sendNotice(shell,
+    "warn", "Ein etwas längerer Hinweis, damit zu sehen ist wie breit der Streifen wird.")).toEqual({ ok: true, code: "" });
   await expect(shell.getByRole("status")).toBeVisible();
   expect(await inside(shell, ".noticebar", "viewport")).toBe(true);
   await shell.getByRole("button", { name: "Meldung schließen" }).click();

@@ -1,4 +1,4 @@
-import { test, expect, signIn, expectDesktop, skipWithoutLogin } from "../fixtures/page.js";
+import { test, expect, expectDesktop, skipWithoutLogin, enterDesktop } from "../fixtures/page.js";
 
 // What a window does under the hand: dock it to an edge, pull it bigger,
 // lay the windows out, close them all, and make the desktop smaller under
@@ -12,7 +12,7 @@ test.beforeEach(async ({ shell }) => {
   // Ed25519 nor X25519, the shell stops before the desktop, and there is
   // nothing here to look at. Measured, never assumed from the engine's name.
   await skipWithoutLogin(shell);
-  await signIn(shell);
+  await enterDesktop(shell, new Set());
   await expectDesktop(shell);
 });
 
