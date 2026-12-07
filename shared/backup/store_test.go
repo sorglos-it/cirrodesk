@@ -314,8 +314,9 @@ func TestPruneGoesOnPastWhatItCannotRemove(t *testing.T) {
 		age(t, s, r, now.Add(-AbortedAge-time.Hour))
 	}
 	// Readable but not writable: nothing in them can be unlinked. Given back
-	// before t.TempDir removes the folder.
-	for _, r := range []string{runs[0], stuck} {
+	// before t.TempDir removes the folder. Complete answers the newest first,
+	// so runs[1] is met before runs[0], which must still go.
+	for _, r := range []string{runs[1], stuck} {
 		dir := filepath.Join(s.Dir(), r)
 		t.Cleanup(func() { os.Chmod(dir, 0o700) })
 		if err := os.Chmod(dir, 0o500); err != nil {
@@ -323,14 +324,14 @@ func TestPruneGoesOnPastWhatItCannotRemove(t *testing.T) {
 		}
 	}
 	gone, aborted, failed, err := s.Prune(now)
-	if len(gone) != 1 || gone[0] != runs[1] || len(aborted) != 1 || aborted[0] != cut || failed != 2 {
+	if len(gone) != 1 || gone[0] != runs[0] || len(aborted) != 1 || aborted[0] != cut || failed != 2 {
 		t.Fatalf("removed %v and %v, %d failed", gone, aborted, failed)
 	}
-	if !errors.Is(err, fs.ErrPermission) || !strings.Contains(err.Error(), runs[0]+": ") ||
+	if !errors.Is(err, fs.ErrPermission) || !strings.Contains(err.Error(), runs[1]+": ") ||
 		!strings.Contains(err.Error(), stuck+": ") {
 		t.Fatalf("the reasons do not name both runs: %v", err)
 	}
-	for _, r := range []string{runs[0], stuck} {
+	for _, r := range []string{runs[1], stuck} {
 		if _, err := os.Lstat(filepath.Join(s.Dir(), r)); err != nil {
 			t.Errorf("%s: %v", r, err)
 		}
@@ -338,6 +339,24 @@ func TestPruneGoesOnPastWhatItCannotRemove(t *testing.T) {
 	msg, err := s.Tidy(now)
 	if msg != ", 2 ältere ließen sich nicht aufräumen" || err == nil {
 		t.Fatalf("tidy: %q, %v", msg, err)
+	}
+}
+
+// A folder Prune cannot even list leaves nothing to count: Tidy still says
+// that older runs stayed, and hands on why.
+func TestTidySaysWhenItCannotList(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs modes that keep the owner out: not on Windows, not as root")
+	}
+	s := newStore(t, 1<<40)
+	dir := s.Dir()
+	t.Cleanup(func() { os.Chmod(dir, 0o700) }) // before t.TempDir removes it
+	if err := os.Chmod(dir, 0); err != nil {
+		t.Fatal(err)
+	}
+	msg, err := s.Tidy(time.Now())
+	if msg != ", ältere ließen sich nicht aufräumen" || !errors.Is(err, fs.ErrPermission) {
+		t.Fatalf("%q, %v", msg, err)
 	}
 }
 
