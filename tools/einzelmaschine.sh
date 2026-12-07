@@ -19,7 +19,6 @@
 # reasoning: it reads the same defaults and may be overridden the same way.
 set -u -o pipefail
 
-
 STORAGE=${CD_PVE_STORAGE:-ssd_2TB}
 BRIDGE=${CD_PVE_BRIDGE:-vmbr0}
 FIREWALL=${CD_PVE_FIREWALL:-1}

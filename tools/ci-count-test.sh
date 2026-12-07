@@ -52,7 +52,8 @@ fixture() {
 }
 
 mkstream() { # <module dir> <stream out>; the run's own exit code is not asserted here
-	# The || true is meant for the go test run. A cd that fails leaves an empty stream, and the next line refuses that.
+	# The || true is meant for the go test run, whose exit code is not asserted here. Gap from before this change: raw.log is
+	# reused, so a cd that fails from the second call on leaves the old stream in place, and it is converted again.
 	# shellcheck disable=SC2015
 	( cd "$1" && go test -v ./... >"$work/raw.log" 2>&1 || true )
 	go tool test2json -t <"$work/raw.log" >"$2"
