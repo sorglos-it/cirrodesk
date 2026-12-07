@@ -170,9 +170,26 @@ type LogEntry struct {
 	App    string `json:"app,omitempty"`
 	Action string `json:"action,omitempty"`
 	Node   string `json:"node,omitempty"`
-	Result string `json:"result"` // "ok" or a wire.Code
+	Result string `json:"result"` // "ok", LogDropped or a code of the form of a wire.Code, known or not (P10)
 	Detail string `json:"detail,omitempty"`
 }
+
+// Two values stand in a log row that are no ID, name or code, and every reader
+// of the row (the shell above all) has to take them: refusing one refuses the
+// whole page of 50 rows, and the log is the page an administrator opens when
+// something went wrong.
+const (
+	// LogUserSystem is the user of an entry nobody ordered: a store refresh, a
+	// licence that ran out, an automatic update. It is no valid user ID, but a
+	// login name may be spelled the same, which is why the shell shows it in
+	// words of its own.
+	LogUserSystem = "system"
+	// LogDropped stands in User, App, Action, Node, Result or Detail where the API
+	// threw away a value outside the grammar and wrote the row anyway. It is
+	// no valid ID, name or code, so it cannot be taken for a value a caller
+	// really sent.
+	LogDropped = "-"
+)
 
 var logID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 

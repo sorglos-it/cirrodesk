@@ -1869,6 +1869,9 @@ class Users {
   // a guess.
   userName(id) {
     if (id === "") return "";
+    // The machine, in words that no login name can spell (a person may be
+    // called "system").
+    if (id === core.LOG_USER_SYSTEM) return t("users.log.system");
     const u = this.users?.find((x) => x.id === id);
     return u ? u.name : id;
   }

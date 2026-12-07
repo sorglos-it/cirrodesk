@@ -520,6 +520,7 @@ export const BUILT_IN = Object.freeze({
   "users.log.head": "Log",
   "users.log.empty": "The log is empty.",
   "users.log.start": "This is the start of the log.",
+  "users.log.system": "System (automatic)",
   "users.cancel": "Cancel",
   "users.nochange": "Nothing changed.",
   "users.unreadable": "A detail of this server cannot be read ({what}).",

@@ -599,7 +599,11 @@ const NEEDS_X25519 = [
 // cd.backup. Both take a string - the name of a run, the name of a part - and
 // refuse anything else before they read it, so neither brings a line to
 // ENTRIES; what they accept is held by core.spec.js against core-backup.json.
-const CALLABLES = 220;
+//
+// 221 since 07.12.2026: wire.validCode, the form of a code that parseClose and a
+// log row ask. It takes anything and answers false for what is no string, so it
+// brings no line to ENTRIES either; core.spec.js holds it with the log rows.
+const CALLABLES = 221;
 
 // The classes whose methods the walk reaches. A method needs an instance, and
 // an instance cannot be guessed: a Transport is handed two cipher states that
