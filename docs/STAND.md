@@ -120,7 +120,7 @@ das Blatt gibt den Stand vom 24.10. wieder und nennt dort noch `Updater: nil`.
    Den Fall berichtigt #339, Meldung und Eingabe zeigt `tools/ci-fuzz.sh` seit #338; der Lauf
    47732072200 auf `01a43354` war mit allen vier Fuzz-Teilen grün.
 4. **In Zug 43:** U38 (#357), U24, U25 und S12 (#354), A22 (3) und (4) (#348) und U41 (#361). **Frei für
-   Zug 44:** U26 (#363) und `pin.sh` (#364). **In Prüfung:** U42 als #358, U39 als #359, A31 Schritt 2b
+   Zug 44:** U26 (#363), U39 (#359) und `pin.sh` (#364). **In Prüfung:** U42 als #358, A31 Schritt 2b
    (Web-Fälle auf dem echten Anmeldeweg statt der Attrappe) als #360 und die Diagnosezeile für U28 als
    #365. U36 (#356) wird nach dem neuen Plan gebaut (Protokoll, 07.12.). Mit freigegebenem Plan: U32 und das
    HTML-Verbot; nach U38 kommen U40 und U44. Seit der Fassung davor in `main`: A32 in der API (#350), U37 (#349), U20 (#352), P9 (U7,
