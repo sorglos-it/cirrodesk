@@ -83,11 +83,15 @@ const (
 	reasonWiring     = "this controller is wired wrong"
 	reasonUnchecked  = "did not verify"
 	reasonOther      = "something else"
+	// reasonUserBusy is a system user that still ran a process after it was
+	// ended (runtime.ErrUserBusy), so it was left where it is.
+	reasonUserBusy = "its user still runs a process"
 )
 
 // reasons is the whole list, for the same case as steps.
 var reasons = []string{reasonPermission, reasonMissing, reasonExists, reasonFull,
-	reasonCancelled, reasonRefused, reasonLicence, reasonWiring, reasonUnchecked, reasonOther}
+	reasonCancelled, reasonRefused, reasonLicence, reasonWiring, reasonUnchecked, reasonOther,
+	reasonUserBusy}
 
 // reasonFor turns a cause into one of reasons.
 //
@@ -113,6 +117,8 @@ func reasonFor(err error) string {
 		return reasonWiring
 	case errors.Is(err, ErrVerify), errors.Is(err, ErrSource):
 		return reasonUnchecked
+	case errors.Is(err, runtime.ErrUserBusy):
+		return reasonUserBusy
 	case errors.Is(err, context.Canceled), errors.Is(err, context.DeadlineExceeded):
 		return reasonCancelled
 	case errors.Is(err, fs.ErrPermission):

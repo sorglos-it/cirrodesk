@@ -145,12 +145,41 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y --no-install-recommends podman
+      # TestAttackContainerEscape runs a real container and never pulls its
+      # image itself, so without this it skips. The image is fetched by DIGEST,
+      # never by tag: a tag moves, and what an escape test runs in must not.
+      # The digest is the index of docker.io/library/busybox:latest, read from
+      # the registry's Docker-Content-Digest header on 06.12.2026 (one digest
+      # for all architectures, podman picks the runner's). The test asks for
+      # the name below, so the name is set on the pinned image locally.
+      # Updating it is a deliberate act: read the digest again, change it here.
+      - name: busybox
+        run: |
+          sudo podman pull docker.io/library/busybox@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4
+          sudo podman tag docker.io/library/busybox@sha256:a46257e06c82ad85242d0d38077d0a52d9896389ca60a1a59d3463db586e5fa4 docker.io/library/busybox:latest
+      # Measured in the first run of this job with the list (06.12.2026): the
+      # case of the app user's podman skipped with "cannot chdir to
+      # /home/runner/work/...: Permission denied". go test runs in the package
+      # directory, the podman of the system user inherits it as its working
+      # directory, and /home/runner is 0750 for every user but the runner. The
+      # runner is thrown away after the job, so its directories are made
+      # searchable (x only, no read) for the chain down to the checkout.
+      - name: Pfad fuer den App-Benutzer durchsuchbar
+        run: |
+          p=$PWD
+          while [ "$p" != / ]; do
+            sudo chmod o+x "$p"
+            p=$(dirname "$p")
+          done
       - name: als root
         run: |
           sudo -E env "PATH=$PATH" "GOFLAGS=$GOFLAGS" \
             go test -count=1 -json ./apps/server-controller/... > "${{ runner.temp }}/root.json" || true
+      # CD_MUST_RUN: the cases in tools/ci-must-run-root.txt must pass here; a
+      # skip of one of them is red. The other skips are printed with their
+      # reason in this step's log.
       - name: zaehlen
-        run: CD_COUNT_FLOOR=50 bash tools/ci-count.sh "${{ runner.temp }}/root.json" "Linux als root (controller)"
+        run: CD_MUST_RUN=tools/ci-must-run-root.txt CD_COUNT_FLOOR=50 bash tools/ci-count.sh "${{ runner.temp }}/root.json" "Linux als root (controller)"
 
   # ---------------------------------------------------------------- race
   # The race detector needs cgo and a C compiler. On the Windows machine that
@@ -366,6 +395,22 @@ jobs:
         run: bash tools/pin-base-alter-test.sh
       - name: Alter des Digests
         run: bash tools/pin-base-alter.sh
+      - name: pin-base.sh selbst pruefen
+        run: bash tools/pin-base-test.sh
+      # The same age rule for the image of the MariaDB job below: a pin that
+      # nobody raised for 90 days is red here, whatever Docker Hub does.
+      - name: Alter des MariaDB-Digests
+        run: CD_PIN_FILE=tools/ci-mariadb/Containerfile bash tools/pin-base-alter.sh
+      - name: hat sich das MariaDB-Tag bewegt? (Warnung, nie rot)
+        if: always()
+        run: |
+          rc=0
+          CD_BASE_REPO=library/mariadb CD_BASE_TAG=11.8 CD_PIN_FILE=tools/ci-mariadb/Containerfile bash tools/pin-base.sh --verify || rc=$?
+          case $rc in
+            0) echo "mariadb:11.8 is still the pinned digest" ;;
+            2) echo "::warning title=mariadb base image::the tag mariadb:11.8 has moved past the pinned digest - re-pin with CD_PIN_FILE=tools/ci-mariadb/Containerfile tools/pin-base.sh --write" ;;
+            *) echo "::notice title=mariadb base image::could not measure whether the tag moved (pin-base.sh exit $rc) - not a finding" ;;
+          esac
       - name: hat sich das Tag bewegt? (Warnung, nie rot)
         if: always()
         run: |
@@ -473,3 +518,61 @@ jobs:
           [ "$n" -ge 40 ] || { echo "only $n scripts listed - the list failed"; exit 1; }
           xargs shellcheck --severity=error < "${{ runner.temp }}/skripte.txt"
           echo "shellcheck: $n scripts, no error"
+
+  # ---------------------------------------------------------------- mariadb
+  # TestConformance (the contract every store keeps) and TestAccountRights ran
+  # against MariaDB in no workflow: both skip themselves without CD_DB_NODES and
+  # CD_DB_CA, and nothing set them. A change in the SQL of the MariaDB store
+  # that SQLite and the memory store cannot see stayed green. #298 left an
+  # UPDATE without "AND totp = ?" unseen, and the first real run found a
+  # failure of its own: UserSetTOTP reads without FOR UPDATE and MariaDB 11.8
+  # answers error 1020 under concurrent writers.
+  #
+  # The node is tools/ci-mariadb.sh: the image of tools/ci-mariadb/Containerfile
+  # pulled by DIGEST, TLS 1.3 only, a CA and a certificate for the host from
+  # the template cd-db.sh uses, the two accounts with REQUIRE SSL. The test
+  # connects with config.DB.TLSConfig, so the certificate has to chain to the
+  # CA and name the host.
+  #
+  # A failing "up" is a red job, and so is a run in which ANY case skipped: a
+  # conformance run that skipped has measured nothing, and "ok" does not say.
+  #
+  # NOT covered: one node, no Galera (certification conflicts, failover,
+  # wsrep_dirty_reads); the maker's image, not the Debian package.
+  mariadb:
+    name: MariaDB conformance (one node, TLS 1.3)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+      - name: Skript selbst pruefen
+        run: bash tools/ci-mariadb-test.sh
+      - name: Knoten starten
+        run: bash tools/ci-mariadb.sh up
+      - name: Konformanz und Kontenrechte
+        run: |
+          # The access is in a file of mode 0600, never in this log.
+          set -a
+          . "${{ runner.temp }}/cd-mariadb/dbtest.env"
+          set +a
+          go test -count=1 -json ./apps/server-db/classes/mariadb -run 'TestConformance|TestAccountRights|TestTheClusterRefusesAStrangeCAOrName' > "${{ runner.temp }}/mariadb.json"
+      - name: zaehlen - bestanden / rot / uebersprungen
+        if: always()
+        run: |
+          # TestConformance, its 14 subtests, TestAccountRights and
+          # TestTheClusterRefusesAStrangeCAOrName with its 2 subtests are 19 cases
+          # (measured against a node on 06.12.2026: 19 passed, 0 skipped).
+          CD_COUNT_FLOOR=19 bash tools/ci-count.sh "${{ runner.temp }}/mariadb.json" "MariaDB, ein Knoten, TLS 1.3"
+          if grep -q '"Action":"skip"' "${{ runner.temp }}/mariadb.json"; then
+            echo "::error title=mariadb::a case skipped itself - the conformance run measured nothing"
+            exit 1
+          fi
+      - name: Knoten abbauen
+        if: always()
+        run: bash tools/ci-mariadb.sh down

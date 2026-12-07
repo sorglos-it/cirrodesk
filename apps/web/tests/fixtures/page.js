@@ -63,6 +63,29 @@ export async function signIn(page, { standIn = true } = {}) {
   await mask.locator('button[type="submit"]').click();
 }
 
+// desktopWorld asks the mock to answer the NEXT login with the desktop's app
+// list - the apps shell/fake-link.js lists (mock/world.js desktopApps), so a
+// desktop case can leave the stand-in and keep what it asserts (A31). Call it
+// before signIn(page, { standIn: false }).
+export async function desktopWorld(page) {
+  const ok = await page.evaluate(async () =>
+    (await fetch("/api/v1/mock?apps=desktop", { method: "POST", cache: "no-store" })).ok);
+  expect(ok, "the mock took apps=desktop").toBe(true);
+}
+
+// sendNotice has the mock send a notice down this page's session, the way the
+// API does: a control message `notify` on the link. It answers what the door
+// said: ok, and the code of a refusal ("" when it went out).
+export async function sendNotice(page, level, text, app = "") {
+  return page.evaluate(async (n) => {
+    const res = await fetch("/api/v1/mock?notice=1", {
+      method: "POST", cache: "no-store", body: JSON.stringify(n),
+    });
+    const code = res.ok ? "" : (await res.json()).code;
+    return { ok: res.ok, code };
+  }, { level, text, app });
+}
+
 // standInOn hands this page shell/fake-link.js instead of the real session.
 //
 // WHICH CASES STILL EAT THE STAND-IN, in one place and by name. Since task 17b

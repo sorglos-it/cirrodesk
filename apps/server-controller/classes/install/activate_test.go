@@ -165,6 +165,9 @@ type sys struct {
 	// KIND of the cause and not about the failure (reason_test.go). nil is
 	// errSys, which no reason of the closed list names.
 	failWith error
+	// dropUser is what DropUser answers once it was called, for the case of a
+	// take-back that fails while the step before it did too.
+	dropUser error
 	user     runtime.User
 	data     string
 }
@@ -188,7 +191,12 @@ func (s *sys) EnsureUser(_ context.Context, _ string) (runtime.User, error) {
 	}
 	return s.user, nil
 }
-func (s *sys) DropUser(_ context.Context, _ string) error { return s.did("DropUser") }
+func (s *sys) DropUser(_ context.Context, _ string) error {
+	if err := s.did("DropUser"); err != nil {
+		return err
+	}
+	return s.dropUser
+}
 func (s *sys) EnsureData(_ context.Context, _ string, _ runtime.User) (string, error) {
 	if err := s.did("EnsureData"); err != nil {
 		return "", err
@@ -1454,5 +1462,137 @@ func TestACatalogueBelowTheFloorIsRefused(t *testing.T) {
 	ok.deps.LastSeq = func(string) uint64 { return 7 }
 	if _, err := ok.activate(); err != nil {
 		t.Errorf("a catalogue at the floor answered %v, want it through", err)
+	}
+}
+
+// While a restore holds the data of the app, an activation changes nothing and
+// says so; once it is released, the same activation goes through.
+func TestActivateWaitsForARestore(t *testing.T) {
+	s := newStand(t)
+	held := true
+	var asked []string
+	s.deps.Guard = func(app string) (func(), bool) {
+		asked = append(asked, app)
+		return func() {}, !held
+	}
+	if _, err := s.activate(); !errors.Is(err, ErrBusy) {
+		t.Fatalf("Activate = %v, want ErrBusy", err)
+	}
+	if calls := s.eng.log(); len(calls) != 0 || s.apps.puts != 0 {
+		t.Fatalf("a held app was touched: engine %v, rows %d", calls, s.apps.puts)
+	}
+	held = false
+	if _, err := s.activate(); err != nil {
+		t.Fatalf("Activate after the restore: %v", err)
+	}
+	if !slices.Equal(asked, []string{testApp, testApp}) {
+		t.Fatalf("asked for %v", asked)
+	}
+}
+
+// THE IMAGE OF THE ROW (P5). An activation writes down the reference of the
+// image it loaded, and once it stands whole it takes the image of the version
+// before out of the store of the app - by the reference that version's row
+// wrote down, because nothing else names it.
+func TestActivateWritesTheImageAndTakesTheOldOneOut(t *testing.T) {
+	const before = "cd/notes:0.9.0"
+	cases := map[string]struct {
+		old         *dbapi.App
+		wantRemoved []string
+	}{
+		"a first install":                {nil, nil},
+		"a version with an image before": {&dbapi.App{Version: "0.9.0", Image: before}, []string{before}},
+		"the same image again":           {&dbapi.App{Version: testVer, Image: testImage}, nil},
+		"a row from before P5":           {&dbapi.App{Version: "0.9.0"}, nil},
+	}
+	for name, c := range cases {
+		t.Run(name, func(t *testing.T) {
+			s := newStand(t)
+			if c.old != nil {
+				o := *c.old
+				o.ID, o.Store, o.Node = testApp, testStore, "ctl-1"
+				s.apps.rows[testApp] = o
+			}
+			if _, err := s.activate(); err != nil {
+				t.Fatalf("Activate: %v", err)
+			}
+			if got := s.row().Image; got != testImage {
+				t.Errorf("the row names the image %q, want %q", got, testImage)
+			}
+			if !slices.Equal(s.eng.removedImg, c.wantRemoved) {
+				t.Errorf("removed %v, want %v", s.eng.removedImg, c.wantRemoved)
+			}
+			// Only after the new container runs, never before it.
+			if calls := s.eng.log(); c.wantRemoved != nil &&
+				slices.Index(calls, "RemoveImage") < slices.Index(calls, "Start") {
+				t.Errorf("the old image went before the new container ran: %v", calls)
+			}
+		})
+	}
+}
+
+// A failed activation keeps the image of the version before: the undos take
+// the new one back, and the app is left with the old one, which has to be
+// there for it.
+func TestAFailedActivationKeepsTheOldImage(t *testing.T) {
+	s := newStand(t)
+	s.apps.rows[testApp] = dbapi.App{ID: testApp, Version: "0.9.0", Store: testStore, Node: "ctl-1",
+		Image: "cd/notes:0.9.0"}
+	s.eng.fail = "Start"
+	if _, err := s.activate(); err == nil {
+		t.Fatal("the activation went through although Start failed")
+	}
+	if slices.Contains(s.eng.removedImg, "cd/notes:0.9.0") {
+		t.Fatalf("the old image went with a failed activation: %v", s.eng.removedImg)
+	}
+}
+
+// An old image that will not go does not fail the activation - the app runs
+// and its row names the new image - but the journal says which image stays.
+func TestAnOldImageThatWillNotGoIsSaidAndBorne(t *testing.T) {
+	s := newStand(t)
+	j := withJournal(s)
+	s.apps.rows[testApp] = dbapi.App{ID: testApp, Version: "0.9.0", Store: testStore, Node: "ctl-1",
+		Image: "cd/notes:0.9.0"}
+	s.eng.fail = "RemoveImage"
+	if _, err := s.activate(); err != nil {
+		t.Fatalf("a failed RemoveImage of the old image failed the activation: %v", err)
+	}
+	if row := s.row(); row.Image != testImage || row.Version != testVer {
+		t.Fatalf("the row is %+v, want the new version and image", row)
+	}
+	line := j.only(t)
+	if line["app"] != testApp || line["image"] != "cd/notes:0.9.0" || line["level"] != "WARN" {
+		t.Fatalf("the journal says %v", line)
+	}
+}
+
+// An app that loses its services loses its image as well: the new package has
+// no tar to name one, so the old row's reference is the one handed over, and
+// the new row names none.
+func TestAnAppThatLosesItsServicesLosesItsImage(t *testing.T) {
+	s := newStand(t)
+	s.deps.Roles = []string{tunnel.RoleWeb}
+	s.apps.rows[testApp] = dbapi.App{ID: testApp, Version: "0.9.0", Store: testStore, Node: "ctl-1",
+		Image: "cd/notes:0.9.0"}
+	s.mf.Services, s.mf.Actions = nil, nil
+	pkg := buildTar(t, []entry{
+		manifestEntry(t, s.mf),
+		{"ui", nil, tar.TypeDir},
+		{"ui/index.html", []byte("<!doctype html><title>Notizen</title>"), tar.TypeReg},
+		{"ui/icon.svg", []byte("<svg/>"), tar.TypeReg},
+	})
+	s.f.setFile(pkg)
+	ui := uiHashOf(t, pkg)
+	s.f.in.UI = ui
+	s.f.withCatalog(func(c *store.Catalog) { c.Apps[0].Versions[0].UI = ui })
+	if _, err := s.activate(); err != nil {
+		t.Fatalf("Activate: %v", err)
+	}
+	if !slices.Equal(s.eng.removedImg, []string{"cd/notes:0.9.0"}) {
+		t.Errorf("removed %v, want the image of the version before", s.eng.removedImg)
+	}
+	if row := s.row(); row.Image != "" {
+		t.Errorf("the row of an app without services names the image %q", row.Image)
 	}
 }

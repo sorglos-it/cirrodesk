@@ -92,6 +92,9 @@ const (
 	FactorBusy   Reason = "Es laufen zu viele Einrichtungen des zweiten Faktors."
 	FactorOn     Reason = "Der zweite Faktor ist schon eingeschaltet; zuerst mit einem Code ausschalten."
 	FactorLocked Reason = "Zu viele falsche Codes für den zweiten Faktor; bitte später erneut versuchen."
+	// FactorMoved: the factor was changed by another session between reading
+	// and writing; what this one decided rests on what no longer holds.
+	FactorMoved  Reason = "Der zweite Faktor wurde inzwischen anders geändert; bitte neu laden."
 	TrustRefused Reason = "Die neue Vertrauensliste wurde nicht angenommen."
 
 	// Of a store, a licence or a controller.
@@ -100,6 +103,9 @@ const (
 	License     Reason = "Die Lizenz dieser App deckt diesen Schritt nicht."
 	NodeAway    Reason = "Der Rechner für diese Aktion ist gerade nicht verbunden."
 	NodeRefused Reason = "Der Rechner hat die Aufgabe abgelehnt."
+
+	// Of a backup: the words of backup.MovedText, held equal by a case.
+	BackupMoved Reason = "Der Sicherungsordner wurde nach dem Start eingehängt oder ersetzt. Bitte den Dienst neu starten."
 
 	// Of a pairing or a join that spent a one-time code. Two sentences and
 	// not one, because the two codes come from two different steps of an
@@ -123,9 +129,9 @@ var all = []Reason{Trust, Defect, Link, DB, Result, Deliver, OwnTask, OwnProof,
 	ActionUnknown, ActionUnserved, Params, TooLarge,
 	AdminOnly, ShellClosed, NoRight, AppUnknown, NotRoot, NoTask, NoConfirm, BadTask,
 	TaskSpent, WithParams,
-	UserUnknown, RoleUnknown, RowGone, ProofGone, Factor, FactorBusy, FactorOn, FactorLocked, TrustRefused,
+	UserUnknown, RoleUnknown, RowGone, ProofGone, Factor, FactorBusy, FactorOn, FactorLocked, FactorMoved, TrustRefused,
 	StoreAnswer, Signature, License, NodeAway, NodeRefused, PairProof, JoinProof,
-	JoinWaits, InsideAPI, InsideNode}
+	JoinWaits, BackupMoved, InsideAPI, InsideNode}
 
 // All returns the whole list. It is a copy, so no caller can bend the list a
 // case measures.

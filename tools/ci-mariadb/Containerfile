@@ -1,0 +1,11 @@
+# The MariaDB node the conformance job of the CI runs against (tools/ci-mariadb.sh).
+# Nothing is built from this file: the script reads its one FROM line and pulls
+# that image BY DIGEST, so what runs is what a person pinned.
+#
+# Raise it only with the tool, never by hand:
+#   CD_BASE_REPO=library/mariadb CD_BASE_TAG=11.8 \
+#   CD_PIN_FILE=tools/ci-mariadb/Containerfile tools/pin-base.sh --write
+# The tag is 11.8 because that is the MariaDB of the installation this project
+# measures on (docs/proxmox-sechs.md). The job "terminal base image, age of the
+# digest" reads this file too and goes red after 90 days without a new pin.
+FROM docker.io/library/mariadb:11.8@sha256:f9c8e1499321d4fef75cd16828bfa6e64a108710ab50c27a27e27812f22afc24

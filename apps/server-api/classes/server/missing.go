@@ -6,6 +6,8 @@ import (
 	"sync"
 	"time"
 
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/dbopen"
+	"github.com/sorglos-it/cirrodesk/shared/core"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
 	"github.com/sorglos-it/cirrodesk/shared/trust"
 )
@@ -54,6 +56,10 @@ type absence struct {
 	last map[string]int64
 	// beat is what this API last heard of each API's heartbeat.
 	beat map[string]heard
+	// db is the set of database nodes the last checkDB looked at, short
+	// whether that round found the cluster smaller than configured.
+	db    map[string]bool
+	short bool
 }
 
 // heard is a heartbeat value and when this API saw it change.
@@ -81,34 +87,82 @@ func (a *absence) check(nodes []trust.Node, self string, now int64, up upFunc) {
 		}
 		listed[n.ID] = true
 		ok, seen := up(n)
-		if ok {
-			if a.rounds[n.ID] >= missingAfter {
-				slog.Info("node is back", "kind", n.Kind, "node", n.ID)
-			}
-			delete(a.rounds, n.ID)
-			a.last[n.ID] = now
-			continue
-		}
-		switch {
-		case seen > 0:
-			a.last[n.ID] = seen
-		case a.last[n.ID] == 0:
-			a.last[n.ID] = now
-		}
-		a.rounds[n.ID]++
-		if a.rounds[n.ID] == missingAfter {
-			slog.Warn("node is missing", "kind", n.Kind, "node", n.ID)
-		}
+		a.mark(n.ID, string(n.Kind), ok, seen, now)
 	}
 	// A node taken out of the trust list is not missing; it is gone on
 	// purpose, and the next list that names it again starts from nothing.
+	// The database nodes are not on the trust list; checkDB keeps them.
 	for id := range a.last {
-		if !listed[id] {
+		if !listed[id] && !a.db[id] {
 			delete(a.rounds, id)
 			delete(a.last, id)
 			delete(a.beat, id)
 		}
 	}
+}
+
+// mark counts one round for one node; a.mu is held.
+func (a *absence) mark(id, kind string, ok bool, seen, now int64) {
+	if ok {
+		if a.rounds[id] >= missingAfter {
+			slog.Info("node is back", "kind", kind, "node", id)
+		}
+		delete(a.rounds, id)
+		a.last[id] = now
+		return
+	}
+	switch {
+	case seen > 0:
+		a.last[id] = seen
+	case a.last[id] == 0:
+		a.last[id] = now
+	}
+	a.rounds[id]++
+	if a.rounds[id] == missingAfter {
+		slog.Warn("node is missing", "kind", kind, "node", id)
+	}
+}
+
+// checkDB takes one minute round over the database nodes as the probe found
+// them (dbopen.ProbeNodes), keyed by their host:port. Those never meet a
+// trust list ID: wire.ValidName has no colon. A node left out of the probe,
+// because cfg no longer names it or the driver has no nodes, is dropped like
+// a node taken out of the trust list.
+//
+// It also says once when the cluster is smaller than cfg: a node that is up
+// in a cluster of 2 out of 3 names the gap before the third node's own probe
+// has failed twice, and it catches a node that answers but sits in a cluster
+// of its own.
+func (a *absence) checkDB(states []dbopen.NodeState, now int64) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if a.rounds == nil {
+		a.rounds, a.last = map[string]int{}, map[string]int64{}
+	}
+	listed := make(map[string]bool, len(states))
+	size := 0
+	for _, st := range states {
+		listed[st.Node] = true
+		a.mark(st.Node, core.PartDB, st.Up, 0, now)
+		if st.Up {
+			size = max(size, st.Size)
+		}
+	}
+	for id := range a.db {
+		if !listed[id] {
+			delete(a.rounds, id)
+			delete(a.last, id)
+		}
+	}
+	a.db = listed
+	short := size > 0 && size < len(states)
+	switch {
+	case short && !a.short:
+		slog.Warn("database cluster is smaller than configured", "size", size, "configured", len(states))
+	case !short && a.short:
+		slog.Info("database cluster is whole again", "size", size)
+	}
+	a.short = short
 }
 
 // Part answers for one node of the trust list: whether the last round found

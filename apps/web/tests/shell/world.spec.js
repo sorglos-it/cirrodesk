@@ -1,4 +1,4 @@
-import { test, expect, signIn, skipWithoutLogin, skipWithoutSessionKeys, skipWithoutSignatures }
+import { test, expect, signIn, expectDesktop, skipWithoutLogin, skipWithoutSessionKeys, skipWithoutSignatures }
   from "../fixtures/page.js";
 import { vectors } from "../fixtures/vectors.js";
 import { PASSWORD, USER_NAME } from "../fixtures/logins.js";
@@ -832,6 +832,14 @@ test.describe("the real session", () => {
           utf8('{"cols":80}'), { node });
         const c = collect(s);
         await c.until(() => c.closed !== null);
+        // The app is told at the service's own end, which is a message BEFORE
+        // the CLOSE (Channel.finished: an end-to-end channel is over with its
+        // inner END). The number comes free when the CLOSE has been read, a
+        // moment later, so it is waited for - with a bound, the same one the
+        // cases below use, so a number that never comes free is still seen.
+        for (let i = 0; i < 300 && h.link.channelCount() > 0; i++) {
+          await new Promise((ok) => setTimeout(ok, 10));
+        }
         const count = h.link.channelCount();
         h.link.close();
         return { stream: typeof s === "object" && typeof s.write === "function",
@@ -844,6 +852,26 @@ test.describe("the real session", () => {
       expect(got.closed).toEqual({ status: "ok", message: "" });
       expect(got.count).toBe(0);
     });
+
+  test("the code a service ended with reaches the app, E_IDLE among them", async ({ shell }) => {
+    // A terminal that went quiet for long ends with E_IDLE (service.ExitIdle):
+    // no crash, and the app must be able to tell it from a cut channel. A
+    // sentence cannot be branched on, so the code goes on as the third
+    // argument of onClose - from the controller's own end, through the real
+    // link and the real end-to-end channel.
+    await plantService(shell, [USER_NAME, PASSWORD]);
+    const got = await shell.evaluate(async () => {
+      const utf8 = (s) => new TextEncoder().encode(s);
+      const { h, link, node } = await window.__cdAppLink();
+      const s = await link.open("org.sorglos.terminal", "terminal", "idle", utf8('{"cols":80}'), { node });
+      const closed = await new Promise((ok) => {
+        s.onClose = (status, message, code) => ok({ status, code });
+      });
+      h.link.close();
+      return closed;
+    });
+    expect(got).toEqual({ status: "error", code: "E_IDLE" });
+  });
 
   test("an app's own service answers one question through call(), and the number is free again",
     async ({ shell }) => {
@@ -1255,4 +1283,22 @@ test.describe("the boot", () => {
         await tellMock(shell, "break=");
       }
     });
+});
+
+// A release does not carry shell/fake-link.js (A31: tools/pack-release.sh,
+// apps/cli/classes/web.go), so the shell has to come up and sign in on the
+// real way without it. Here the file does not answer at all: a static import
+// of it would take shell/main.js down with it, and the desktop never stands.
+// And the real way must not even ask for it.
+test("the shell signs in on the real way without shell/fake-link.js", async ({ page }) => {
+  let asked = 0;
+  await page.route("**/assets/js/shell/fake-link.js", (r) => {
+    asked++;
+    return r.abort();
+  });
+  await page.goto("/");
+  await skipWithoutLogin(page);
+  await signIn(page, { standIn: false });
+  await expectDesktop(page);
+  expect(asked).toBe(0);
 });

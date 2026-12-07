@@ -15,6 +15,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/runtime"
 	"github.com/sorglos-it/cirrodesk/shared/config"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
 	"github.com/sorglos-it/cirrodesk/shared/enc"
@@ -255,10 +256,12 @@ type catalogSeen struct {
 
 // validApp checks the row of an app. A row is input from outside on the way
 // out too: its ID names a container and a directory, and its version decides
-// whether an update counts as newer (store.Newer). An app whose version is
-// empty is one of which only kept data remains (dbapi.App).
+// whether an update counts as newer (store.Newer), and its image is what
+// Engine.RemoveImage is handed. An app whose version is empty is one of which
+// only kept data remains (dbapi.App); an empty image is an app without one.
 func validApp(a dbapi.App) bool {
-	return wire.ValidAppID(a.ID) && (a.Version == "" || store.ValidVersion(a.Version))
+	return wire.ValidAppID(a.ID) && (a.Version == "" || store.ValidVersion(a.Version)) &&
+		(a.Image == "" || runtime.ValidRef(a.Image))
 }
 
 // PutApp inserts or replaces the row of an app.

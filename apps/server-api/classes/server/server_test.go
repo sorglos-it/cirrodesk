@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"io/fs"
 	"log/slog"
@@ -401,6 +402,33 @@ func TestALicenceForAnAbsentControllerIsNoCrash(t *testing.T) {
 	}
 }
 
+// TestTheAnswerToALicenceIsRead: only an answer for the same app that parses
+// as a core.LicenseResult counts as delivered.
+func TestTheAnswerToALicenceIsRead(t *testing.T) {
+	const app = "org.sorglos.terminal"
+	for _, state := range []string{core.LicenseValid, core.LicenseExpired} {
+		if err := licenceAnswer(app, []byte(`{"app":"`+app+`","state":"`+state+`"}`), ""); err != nil {
+			t.Errorf("%s: %v", state, err)
+		}
+	}
+	for name, c := range map[string]struct {
+		out  string
+		code wire.Code
+	}{
+		"a refusal":         {`{"app":"` + app + `","state":"valid"}`, wire.CodeNotFound},
+		"no answer":         {"", ""},
+		"not a result":      {`{}`, ""},
+		"an unknown state":  {`{"app":"` + app + `","state":"paid"}`, ""},
+		"another app":       {`{"app":"org.sorglos.mail","state":"valid"}`, ""},
+		"no licence kept":   {`{"app":"` + app + `","state":"none"}`, ""},
+		"an unknown member": {`{"app":"` + app + `","state":"valid","x":1}`, ""},
+	} {
+		if err := licenceAnswer(app, []byte(c.out), c.code); err == nil {
+			t.Errorf("%s counted as delivered", name)
+		}
+	}
+}
+
 // TestBuildClosesTheSetupWithATrustList is the cross-check that Build really
 // runs EnsureCode and not merely builds something that could: with a trust
 // list there is no setup any more, so no code file is written.
@@ -743,5 +771,30 @@ func TestBuildKeepsTheReasonTheCodeCouldNotBeMade(t *testing.T) {
 	// And the reason is still in it, by its error and not by its wording.
 	if !errors.Is(err, fs.ErrNotExist) {
 		t.Fatalf("the reason was thrown away: %v", err)
+	}
+}
+
+// TestBuildNamesTheMissingMigrations: an API on a schema behind it does not
+// start, and the line it leaves in the journal says which migrations are
+// missing and which command plays them in - not that the database is away.
+func TestBuildNamesTheMissingMigrations(t *testing.T) {
+	withDirs(t)
+	cfg := newConfig(t)
+	mustEnsure(t, cfg)
+	dbopen.Register(func(context.Context, config.DB, string) (dbapi.Store, error) {
+		return nil, fmt.Errorf("mariadb: %w", &dbopen.SchemaBehind{Missing: []int64{3, 4}})
+	})
+	t.Cleanup(func() { dbopen.Register(nil) })
+	srv, err := Build(ctx, cfg, "9.9.9")
+	if srv != nil || err == nil {
+		t.Fatal("Build went through on a schema behind it")
+	}
+	for _, want := range []string{"0003, 0004", dbopen.MigrateHint, "Rolle db"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("%q does not name %q", err, want)
+		}
+	}
+	if strings.Contains(err.Error(), "nicht erreichbar") {
+		t.Errorf("%q calls the database away", err)
 	}
 }

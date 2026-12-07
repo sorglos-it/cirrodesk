@@ -32,6 +32,11 @@ const (
 // hold a second colon that would make the tag part of the repository.
 var validRef = regexp.MustCompile(`^[a-z0-9][a-z0-9._/-]{0,127}:[A-Za-z0-9][A-Za-z0-9._-]{0,63}$`)
 
+// ValidRef says whether ref is a reference of that form. The row of an app
+// carries one (dbapi.App.Image), and state checks it with this and no second
+// grammar of its own.
+func ValidRef(ref string) bool { return validRef.MatchString(ref) }
+
 // ImageTag answers with the one reference the image tar at tarPath names.
 //
 // The reference is read out of the tar instead of out of what podman prints

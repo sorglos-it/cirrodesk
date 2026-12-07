@@ -596,15 +596,16 @@ func TestApplyResumes(t *testing.T) {
 	if _, err := db.ExecContext(ctx, insertState, f.Version, int64(2), int64(0), int64(0)); err != nil {
 		t.Fatal(err)
 	}
+	// The interrupted file is finished and every later one runs after it.
 	n, err := Apply(ctx, db, d, "test", 1790000200)
-	if err != nil || n != 1 {
-		t.Fatalf("resumed run: %d migrations, %v", n, err)
+	if err != nil || n != len(files) {
+		t.Fatalf("resumed run: %d migrations, %v; want %d", n, err, len(files))
 	}
 	if d.existed != 1 {
 		t.Errorf("%d statements were already there; want the one that ran without being recorded", d.existed)
 	}
 	tablesEmpty(t, db)
-	if level, err := Level(ctx, db); err != nil || level != f.Version {
+	if level, err := Level(ctx, db); err != nil || level != files[len(files)-1].Version {
 		t.Errorf("level: %d, %v", level, err)
 	}
 }

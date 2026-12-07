@@ -32,6 +32,7 @@
   "totp.done.off": "Der zweite Faktor ist ausgeschaltet.",
   "totp.already": "Der zweite Faktor ist schon eingeschaltet. Zuerst mit einem Code ausschalten, dann neu einrichten.",
   "totp.wrong": "Der Code stimmt nicht.",
+  "totp.moved": "Der zweite Faktor wurde inzwischen anderswo ausgeschaltet.",
   "totp.expired": "Die Einrichtung ist abgelaufen. Bitte neu beginnen.",
   "totp.notrust": "Ohne geprüfte Vertrauensliste lässt sich das nicht ändern.",
   "totp.nosign": "Das ließ sich nicht unterschreiben. Nichts wurde geändert.",
