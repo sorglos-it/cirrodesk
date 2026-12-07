@@ -109,6 +109,13 @@ jobs:
       - name: fuzz-skript selbst pruefen
         run: bash tools/ci-fuzz-test.sh
 
+      # check.sh runs tools/check-html-senken.sh on the real tree. This runs it
+      # against trees made wrong on purpose and against a broken copy of itself:
+      # a pattern list that was shortened, or a count that is no longer compared,
+      # would leave the real tree green for ever.
+      - name: html-verbot selbst pruefen
+        run: bash tools/check-html-senken-test.sh
+
       - name: check.sh
         env:
           # check.sh writes the JSON stream of its own test run here instead of
