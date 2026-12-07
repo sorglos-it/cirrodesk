@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"testing"
+	"time"
 
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/audit"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/reason"
@@ -417,5 +418,42 @@ func TestTheShellCanCloseMoreCoreChannelsThanItMayHold(t *testing.T) {
 				t.Fatalf("round %d (after GRANT %v): answered with %+v", i+1, afterGrant, cl)
 			}
 		}
+	}
+}
+
+// TestAForwardedChannelHasOneLine is case 0 of U32: a channel handed to the
+// relay gets exactly one channel line, and it is the relay's. The fake relay
+// writes the line the real relay.Forward writes; what is measured here is that
+// the dispatcher does not write a second one after it -- on main before U32 it
+// did ("ok", reason.None, after the relay's E_UNREACHABLE). That the real
+// relay writes its line is held by the cases of package relay.
+func TestAForwardedChannelHasOneLine(t *testing.T) {
+	fx := newFixture(t)
+	fx.PutApp(t, appY, true)
+	fx.Grant(t, appY+"/"+core.RightUse, appY+"/"+appAct)
+	fx.Relay.log = fx.Log
+	c := fx.Open(t, wire.Open{App: appY, Service: appSvc, Action: appAct,
+		Window: wire.MinWindow, E2E: make([]byte, wire.HandshakeSize)})
+	fx.Relay.forwarded(t)
+	c.closed(t)
+	// The dispatcher's own line would come right after Forward returns, in
+	// the goroutine of the channel; nothing marks its end, so the case gives
+	// it a moment that is long against microseconds.
+	var lines []core.LogEntry
+	deadline := time.Now().Add(300 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		lines = lines[:0]
+		for _, e := range fx.logEntries(t) {
+			if e.Kind == core.LogChannel && e.App == appY && e.Action == appAct {
+				lines = append(lines, e)
+			}
+		}
+		if len(lines) > 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(lines) != 1 || lines[0].Result != string(wire.CodeUnreachable) {
+		t.Fatalf("channel lines %+v, want exactly the relay's one with %s", lines, wire.CodeUnreachable)
 	}
 }
