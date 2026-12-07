@@ -460,7 +460,7 @@ verengte Planer.
   GOOS=linux GOARCH=amd64`. Grund: `main` ist nicht geschützt, und einzeln grüne PRs können
   zusammen rot sein. Enthält ein PR-Kopf schon das aktuelle `main` und bewegt sich `main` bis zum
   Merge nicht, ersetzt der grüne Lauf des PR den Zug, weil er denselben Baum prüft (so #330;
-  Angabe des Koordinators, nicht im Entwurf).
+  Entwurf, Abschnitt 6, Zeile vom 07.12.2026 „Ein grüner PR-Lauf ersetzt den Zug").
 
 ## Vor dem Bauen zu prüfen
 

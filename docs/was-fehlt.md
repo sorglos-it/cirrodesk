@@ -142,7 +142,7 @@ ulh-Pfade liegen unter `apps/cli-ulh/`; `cdu:` = ulh-Zweig `cd-umbenennung` `0af
 | # | Stand am 06.12.2026 | Beleg | Wer |
 |---|---|---|---|
 | U3 | **teilweise.** `release-gate.sh` (Schritte 0, 3, 5, 6), `govulncheck` und shellcheck (nur Fehler) laufen in der Linux-Prüfung. Offen: Schritt 4 (74 shellcheck-Befunde) und die Schritte 5–6 gegen ein echtes Release. | #271, #278 | Schritt 4: baubar, mittel · tools. Echtes Release: Thomas |
-| U7 | **offen, in Arbeit.** P9 (`E_BUSY`) ist nicht in `main`. Die Sitzung dafür arbeitet wieder: P9 liegt lokal auf dem Zweig `vertrag-p9-busy`, ein PR fehlt. Auch danach schließen die Kanäle der Kern-Apps bei belegter Datenbank weiter mit `E_UNREACHABLE` (Protokoll des Koordinators). | `E_BUSY` 0 Treffer in `shared/wire/` | groß · shared/, API, DB, Web |
+| U7 | **offen, in Arbeit.** P9 (`E_BUSY`) ist nicht in `main`. Die Sitzung dafür arbeitet wieder: P9 liegt lokal auf dem Zweig `vertrag-p9-busy`, ein PR fehlt. Auch danach schließen die Kanäle der Kern-Apps bei belegter Datenbank weiter mit `E_UNREACHABLE` (Protokoll des Koordinators). Und gewollt: Kann die Anmeldung ihre Nonce nicht speichern, wird auf dem Zweig nur „belegt" (`dbwait.Busy`) zur Antwort `E_BUSY`; jeder andere Fehler bleibt verschluckt, weil er vom geschriebenen Wert abhängen und so verraten könnte, ob es den Namen gibt. Dass „belegt" nichts verrät, ist begründet, nicht gemessen. | `E_BUSY` 0 Treffer in `shared/wire/`; Zweig `vertrag-p9-busy`: `api/login/start.go` | groß · shared/, API, DB, Web |
 | U9 | **teilweise.** P11, P12, P14 stehen als Sätze im Vertrag; P5 ist gebaut (`dbapi.App.Image`, Migration 0002; Deinstallieren nimmt das Abbild weg). P15 kommt nach dem Schnitt. | #267, #299, #326 | P15: Welle 2 |
 | U10 | **teilweise.** Stufe 1 gebaut: das Pflichtfeld `programs` mit fünf Nummern. Stufe 2, unveränderte Teile überspringen (Frage 31 c), ist offen. | #287; `docs/release-weg.md:391` | baubar, mittel · tools, Controller |
 | U14 | **teilweise.** Buch nachgezogen; warum der Runner häufiger stückelt, ist ungemessen. Die Stellen stehen jetzt in `ctl/terminal/terminal_test.go:722,751`. | #269 | Messung · Controller |
@@ -191,10 +191,7 @@ A7 und A24, der erste Selbstlauf (S8), A10, A12, A18 und `cd-db` gegen eine echt
 6. **Drei Entscheidungen:** `docs/recovery-modus.md` (a) eigener Abschnitt zu `cd-api anchor`,
    (b) nur ein Verweis auf `docs/vertrauensanker.md` oder (c) nichts; bis dahin gilt (c) (#274).
    Eine Passkey-Pflicht für Root-Aufgaben am Controller (U22). Der Umbau des ulh-Rahmens (A34).
-7. **Eine Befehlsfreigabe** stand nach dem Protokoll des Koordinators zuletzt noch aus, in der
-   Sitzung, die #314 gebaut hat (seit 18:57 am 06.12.). Die Sitzung für P9 (U7), die ebenfalls
-   wartete, arbeitet wieder. #308 und #314 sind offen.
-8. **Den Zweig `ctl-entfernen` auf GitHub löschen.** Er ist ganz in `main` (`gh api
+7. **Den Zweig `ctl-entfernen` auf GitHub löschen.** Er ist ganz in `main` (`gh api
    repos/sorglos-it/cirrodesk/compare/main...ctl-entfernen`: 0 Commits voraus).
 
 ### Ohne Thomas baubar (Stand)
@@ -225,8 +222,8 @@ mehrere Teile oder eine Vertragsänderung.
 **So gemessen.** Grundlage sind die PR-Texte (`gh pr view`), die Läufe auf GitHub (`gh run view`)
 und der Code von `c5b39efb`: Jede Pfad- und Zeilenangabe ist dort mit `git grep` oder `sed -n`
 nachgesehen, jeder Testname mit `git grep`. ulh ist nur gelesen (`git log`, `git grep` in
-`Z:\GitHub\unknown-helper`, `gh api`). Was nur der Koordinator weiß, etwa die offene
-Befehlsfreigabe, der lokale Stand von P9 und der Plan von A31, steht ohne weiteren Beleg da. **Nicht gemessen:** alles an der
+`Z:\GitHub\unknown-helper`, `gh api`). Was nur der Koordinator weiß, etwa der lokale
+Stand von P9 und der Plan von A31, steht ohne weiteren Beleg da. **Nicht gemessen:** alles an der
 Anlage, der ulh-Prüfsatz, der Inhalt eines Release-Archivs und ob `store.cirrodesk.org` erreichbar
 ist.
 
