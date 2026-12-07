@@ -473,34 +473,55 @@ func TestWireUpWiresTheLicenceRound(t *testing.T) {
 	}
 }
 
-// A start that fails after a renewal - the data stayed locked here - keeps the
-// wish and the app among the stopped ones, says so, and the next round
-// starts the app once the start can work.
+// A start that fails after a renewal - the data stayed locked, or the
+// container did not start - keeps the wish and the app among the stopped
+// ones, says so, and the next round starts the app once the start can work.
 func TestAStartThatFailedKeepsTheWish(t *testing.T) {
-	s := newLicStand(t)
-	s.put(firstApp, true, true)
-	s.licence(firstApp, licClock-30*day)
-	s.running(firstApp, true)
-	s.lic.Round(context.Background())
-	s.running(firstApp, false)
-	s.licence(firstApp, 0)
-	s.unlock[firstApp] = errors.New("keyring: no key")
-	s.lic.Want(firstApp)
-	s.lic.Serve(context.Background())
-	if n := s.starts(firstApp); n != 0 || s.wishes() != 1 || !s.lic.stopped[firstApp] {
-		t.Fatalf("started %d times, %d wishes, stopped %v; want 0, 1 and the app", n, s.wishes(), s.lic.stopped)
-	}
-	if n := s.logs.count("did not come up, it is tried again in the next licence round"); n != 1 {
-		t.Fatalf("%d lines for the failed start, want 1", n)
-	}
-	// What the start itself says goes to the log of the round as well.
-	if n := s.logs.count("the data of an app stayed locked, it stays off"); n != 1 {
-		t.Fatalf("%d lines of the start in the log of the round, want 1", n)
-	}
-	delete(s.unlock, firstApp)
-	s.lic.Serve(context.Background())
-	if n := s.starts(firstApp); n != 1 || s.wishes() != 0 || len(s.lic.stopped) != 0 {
-		t.Fatalf("started %d times, %d wishes, stopped %v; want 1, 0, none", n, s.wishes(), s.lic.stopped)
+	name := runtime.UserName(firstApp)
+	for _, c := range []struct {
+		name   string
+		break_ func(s *licStand) (mend func())
+		said   string // the line of the start itself
+		starts int    // Engine.Start calls in the end, the failed one included
+	}{
+		{"locked data", func(s *licStand) func() {
+			s.unlock[firstApp] = errors.New("keyring: no key")
+			return func() { delete(s.unlock, firstApp) }
+		}, "the data of an app stayed locked, it stays off", 1},
+		{"container did not start", func(s *licStand) func() {
+			s.eng.failOn[name] = errors.New("podman: exit 125")
+			return func() { delete(s.eng.failOn, name) }
+		}, "the container of an app did not start", 2},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newLicStand(t)
+			s.put(firstApp, true, true)
+			s.licence(firstApp, licClock-30*day)
+			s.running(firstApp, true)
+			s.lic.Round(context.Background())
+			s.running(firstApp, false)
+			s.licence(firstApp, 0)
+			mend := c.break_(s)
+			s.lic.Want(firstApp)
+			s.lic.Serve(context.Background())
+			if len(s.ran) != 0 || s.wishes() != 1 || !s.lic.stopped[firstApp] {
+				t.Fatalf("%d start actions, %d wishes, stopped %v; want 0, 1 and the app", len(s.ran), s.wishes(), s.lic.stopped)
+			}
+			if n := s.logs.count("did not come up, it is tried again in the next licence round"); n != 1 {
+				t.Fatalf("%d lines for the failed start, want 1", n)
+			}
+			// What the start itself says goes to the log of the round as well.
+			if n := s.logs.count(c.said); n != 1 {
+				t.Fatalf("%d lines %q in the log of the round, want 1", n, c.said)
+			}
+			mend()
+			s.lic.Round(context.Background())
+			s.lic.Serve(context.Background())
+			if n := s.starts(firstApp); n != c.starts || len(s.ran) != 1 || s.wishes() != 0 || len(s.lic.stopped) != 0 {
+				t.Fatalf("Engine.Start %d times, %d start actions, %d wishes, stopped %v; want %d, 1, 0, none",
+					n, len(s.ran), s.wishes(), s.lic.stopped, c.starts)
+			}
+		})
 	}
 }
 
