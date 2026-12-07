@@ -237,6 +237,17 @@ func TestOnlyProtocolErrorHoldsANumber(t *testing.T) {
 	if got := names(sent); len(got) != 1 || got[0] != "closeChannel" {
 		t.Fatalf("SentClose is noted in %v, not in closeChannel alone", got)
 	}
+	// Order inside closeChannel: the note stands before the write (U39, see
+	// closeChannel). A behaviour case cannot hold this: the gap between a
+	// write and a late note is a few instructions against a round trip of
+	// the browser, so it is green on the wrong order nearly every time.
+	n, w := inFunc(sent, "closeChannel"), inFunc(p.selectors("Write"), "closeChannel")
+	if len(n) == 0 || len(w) == 0 {
+		t.Fatalf("closeChannel notes SentClose %d times and calls Write %d times", len(n), len(w))
+	}
+	if n[0].pos.Offset > w[0].pos.Offset {
+		t.Fatalf("closeChannel writes its CLOSE at %s before it notes it at %s", w[0].pos, n[0].pos)
+	}
 }
 
 // TestTheWaysIntoCloseChannelAreTheNamedOnes holds the other half of the same
