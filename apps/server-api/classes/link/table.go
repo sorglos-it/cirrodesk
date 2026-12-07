@@ -130,6 +130,15 @@ func (c *Channel) Closing() bool {
 	return c.sentClose
 }
 
+// Received reports whether the other side's CLOSE has arrived. After it the
+// other side grants nothing more, so whoever waits for credit on the channel
+// waits for nothing.
+func (c *Channel) Received() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.recvClose
+}
+
 // SentClose notes that we sent a CLOSE for this channel.
 func (c *Channel) SentClose() {
 	c.mu.Lock()

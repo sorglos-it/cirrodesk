@@ -387,3 +387,35 @@ func channelEntry(entries []core.LogEntry, app, action string) (core.LogEntry, b
 	}
 	return core.LogEntry{}, false
 }
+
+// TestTheShellCanCloseMoreCoreChannelsThanItMayHold is the regression case of
+// U39 for core channels: twice wire.MaxSessionChannels rounds of "open, the
+// shell closes at once", before and after the API's GRANT, each on a number
+// of its own. Every round gets exactly one CLOSE back, status ok, and a
+// number that was never given back would make round
+// wire.MaxSessionChannels+1 end the whole link (browser.Server.channel,
+// ErrLimit) -- which the next read here would see. Measured on main before
+// the change as well: core channels already answered (the result's CLOSE ok);
+// the case keeps it so.
+func TestTheShellCanCloseMoreCoreChannelsThanItMayHold(t *testing.T) {
+	ok, err := json.Marshal(wire.Close{Status: wire.StatusOK})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, afterGrant := range []bool{false, true} {
+		fx := newFixture(t)
+		for i := range 2 * wire.MaxSessionChannels {
+			c := fx.Open(t, wire.Open{App: core.AppDesktop, Service: core.ServiceAPI,
+				Action: core.ActMe, Window: wire.MinWindow})
+			if afterGrant {
+				if f := c.pull(t); f.Type != wire.TypeGrant {
+					t.Fatalf("round %d: first frame %+v", i+1, f)
+				}
+			}
+			fx.peer.write(t, wire.Frame{Type: wire.TypeClose, Channel: c.num, Payload: ok})
+			if cl := c.closed(t); cl != (wire.Close{Status: wire.StatusOK}) {
+				t.Fatalf("round %d (after GRANT %v): answered with %+v", i+1, afterGrant, cl)
+			}
+		}
+	}
+}

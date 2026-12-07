@@ -320,8 +320,9 @@ func (st *chanState) count(n int) bool {
 
 // ForwardRaw forwards one channel of the shell to one controller and returns
 // the code it ended with, "" when the channel ended in order -- which is
-// either side's own CLOSE, because neither needs an answer from us then. It is
-// what Forward will be once the two seams named there exist.
+// either side's own CLOSE. The shell has its answer to that CLOSE by the time
+// this returns (openAndPump); the controller gets ours in endHop. It is what
+// Forward will be once the two seams named there exist.
 func (rl *Relay) ForwardRaw(ctx context.Context, sh Shell, c *link.Channel, hop Hop,
 	fw Forwarded) wire.Code {
 	// The window we grant the controller is what we can hold until the browser
@@ -348,8 +349,9 @@ func (rl *Relay) ForwardRaw(ctx context.Context, sh Shell, c *link.Channel, hop 
 }
 
 // openAndPump writes the OPEN and runs both directions. It answers the code
-// the channel ends with -- "" when one side's own CLOSE did that, so that side
-// needs no answer -- and the CLOSE the tunnel hop is to be ended with.
+// the channel ends with -- "" when one side's own CLOSE did that, and then the
+// shell has had its CLOSE from us already -- and the CLOSE the tunnel hop is
+// to be ended with.
 func (rl *Relay) openAndPump(ctx context.Context, sh Shell, c *link.Channel, hop Hop,
 	tc *link.Channel, fw Forwarded) (wire.Code, wire.Close) {
 	// A copy, because wire.Frame.Payload aliases the buffer the link reads
@@ -381,8 +383,14 @@ func (rl *Relay) openAndPump(ctx context.Context, sh Shell, c *link.Channel, hop
 		// only answers it, which the contract asks for.
 		return "", wire.Close{Status: wire.StatusOK}
 	case st.passOn() != nil:
-		// The shell closed. Its CLOSE goes on as it stands, and the shell
-		// needs no answer from us.
+		// The shell closed. Its CLOSE goes on to the controller as it stands,
+		// and the shell gets the answer the contract asks for of every CLOSE
+		// (shared/README.md, "Schließen") -- here, before ForwardRaw runs
+		// endHop, so it never waits for the controller's goodbye. Without it the
+		// number stayed taken in the session table and the 65th window of a
+		// session could not open (U39). The outer ctx and not pctx: setPass
+		// cancelled pctx on the way here.
+		_ = sh.CloseWith(ctx, c, wire.Close{Status: wire.StatusOK})
 		return "", *st.passOn()
 	case code == "":
 		// Neither side closed and no direction noted a code, so the tunnel
@@ -566,8 +574,9 @@ func (rl *Relay) toController(ctx context.Context, sh Shell, c *link.Channel, ho
 				st.fail(wire.CodeProtocol)
 				return
 			}
-			// The shell has said it; it needs no answer, and the CLOSE travels
-			// to the controller as it stands.
+			// The shell has said it, and the CLOSE travels to the controller as
+			// it stands; openAndPump answers the shell once both directions
+			// have stopped.
 			st.setPass(cl)
 			return
 		default:

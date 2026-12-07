@@ -227,3 +227,55 @@ func TestInputRefusesACloseInTheMiddle(t *testing.T) {
 		t.Fatalf("Drain answered %q", code)
 	}
 }
+
+// TestAResultTheBrowserGaveUpIsAnsweredAtOnce holds U39 on a core channel: a
+// result larger than the browser's credit waits for a GRANT, and a browser
+// that CLOSEs instead will never send one. Its CLOSE is answered with CLOSE ok
+// at once -- not after CreditWait, and not with E_INTERNAL -- SendResult
+// answers nil, and the number is free.
+func TestAResultTheBrowserGaveUpIsAnsweredAtOnce(t *testing.T) {
+	h := newServer(t)
+	p := dialSession(t, h)
+	p.writeOpen(t, 1, openOf())
+	o := firstOpened(t, h)
+	if f := p.read(t); f.Type != wire.TypeGrant {
+		t.Fatalf("first frame %+v", f)
+	}
+	sent := make(chan error, 1)
+	go func() { sent <- o.s.SendResult(ctx, o.c, make([]byte, 2*wire.MaxPayload)) }()
+	body, err := json.Marshal(wire.Close{Status: wire.StatusOK})
+	if err != nil {
+		t.Fatalf("close body: %v", err)
+	}
+	start := time.Now()
+	p.write(t, wire.Frame{Type: wire.TypeClose, Channel: 1, Payload: body})
+	for {
+		f := p.read(t)
+		if f.Type == wire.TypeData {
+			// What the window held before the CLOSE may still be on its way.
+			continue
+		}
+		if f.Type != wire.TypeClose {
+			t.Fatalf("frame %+v instead of the answer", f)
+		}
+		cl, err := wire.ParseClose(f.Payload)
+		if err != nil || cl != (wire.Close{Status: wire.StatusOK}) {
+			t.Fatalf("answered with %+v (%v), want CLOSE ok", cl, err)
+		}
+		break
+	}
+	if d := time.Since(start); d > time.Second {
+		t.Fatalf("the answer took %v, CreditWait is %v", d, CreditWait)
+	}
+	select {
+	case err := <-sent:
+		if err != nil {
+			t.Fatalf("SendResult answered %v", err)
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("SendResult was still waiting after 5 s")
+	}
+	if _, ok := o.s.table.Get(1); ok {
+		t.Fatal("the number is still taken after both CLOSEs")
+	}
+}
