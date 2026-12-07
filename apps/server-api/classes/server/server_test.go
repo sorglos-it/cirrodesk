@@ -401,6 +401,27 @@ func TestALicenceForAnAbsentControllerIsNoCrash(t *testing.T) {
 	}
 }
 
+// TestHelloPushesTheLicencesOfTheArrivingNode: hello hands PushLicenses the
+// node of the tunnel that came up and no other, and Build wires the real one.
+func TestHelloPushesTheLicencesOfTheArrivingNode(t *testing.T) {
+	srv, _, _ := newServer(t)
+	if srv.licences == nil {
+		t.Fatal("Build left licences unset")
+	}
+	var got []string
+	srv.licences = func(_ context.Context, node string, send func(string, string, sign.Envelope) error) error {
+		if send == nil {
+			t.Error("hello handed no sender")
+		}
+		got = append(got, node)
+		return nil
+	}
+	srv.hello(ctx, &controllers.Tunnel{Node: "ctl-1"})
+	if len(got) != 1 || got[0] != "ctl-1" {
+		t.Errorf("hello pushed licences for %q, want exactly [ctl-1]", got)
+	}
+}
+
 // TestTheAnswerToALicenceIsRead: only an answer for the same app that parses
 // as a core.LicenseResult counts as delivered.
 func TestTheAnswerToALicenceIsRead(t *testing.T) {

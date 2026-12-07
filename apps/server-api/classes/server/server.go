@@ -161,6 +161,12 @@ type Server struct {
 	// under s.round; see Server.minute.
 	trustSaid string
 
+	// licences is st.PushLicenses, held apart so a test can see which node
+	// hello hands it: a wrong one lets a returning controller miss an expired
+	// licence, and nothing else would show it.
+	licences func(ctx context.Context, node string,
+		send func(node, app string, env sign.Envelope) error) error
+
 	// missing remembers which nodes of the trust list were away in the last
 	// rounds (missing.go). Written by the minute round, read by
 	// cd.users/nodes through coreapp.Deps.Parts.
@@ -285,7 +291,7 @@ func Build(ctx context.Context, cfg *config.API, version string) (*Server, error
 	controllers.Version = version
 	srv := &Server{Cfg: cfg, State: s, Cert: cert, login: lh, setup: sh, st: st, up: up,
 		core: d, relay: rl, ctl: ctl, tunnels: tunnels, sessions: sessions, spool: SpoolDir,
-		missing: parts}
+		missing: parts, licences: st.PushLicenses}
 	// A controller that connects gets the newest trust list and the newest
 	// licence of every paid app it runs, right away.
 	ctl.OnHello = srv.hello
@@ -817,7 +823,7 @@ func (s *Server) rollout(ctx context.Context, drive func(context.Context) error)
 // gets both again at its next one.
 func (s *Server) hello(ctx context.Context, t *controllers.Tunnel) {
 	s.pushTrust(ctx, t)
-	if err := s.st.PushLicenses(ctx, t.Node, s.pushLicense); err != nil {
+	if err := s.licences(ctx, t.Node, s.pushLicense); err != nil {
 		slog.Warn("licences could not be pushed", "error", err)
 	}
 }
