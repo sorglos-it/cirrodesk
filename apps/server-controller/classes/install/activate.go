@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 	"slices"
+	"time"
 
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/access"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/runtime"
@@ -371,11 +372,27 @@ type appSetup struct {
 	seq uint64
 }
 
-// undo is one step of the setup taken back.
+// undo is one step of the setup taken back. run gets a context of its own
+// (undoWait) and not the one of the call.
 type undo struct {
 	what string
-	run  func()
+	run  func(ctx context.Context)
 }
+
+// undoWait bounds each undo on its own, on a context the caller can no longer
+// end: a channel that broke off - the browser of the admin went away - is the
+// likeliest reason a step failed at all, and with that context the undos
+// would fail as well and leave the half setup standing. What is begun is
+// finished (U42 on the API's side says the same of a sealed frame).
+//
+// The number is not measured. It is there only so that a podman that hangs
+// cannot keep the undos after it from running - the row, the data and the user
+// are taken back last - and it is long so that it never cuts a slow machine
+// short: stability before speed. The one bound of an undo this tree knows is
+// the stop of the container, runtime.StopGrace (10 s) and a kill after it;
+// rm and rmi have none of their own (runtime.Podman.run). One per undo and not
+// one for all of them, so one that hangs costs only its own.
+const undoWait = 2 * time.Minute
 
 // setUp changes this machine, and takes every step back that it took if a
 // later one fails.
@@ -397,7 +414,9 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 		// In reverse: the runtime directory before the data directory before
 		// the user, because the later ones were made on top of the earlier.
 		for i := len(undos) - 1; i >= 0; i-- {
-			undos[i].run()
+			uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), undoWait)
+			undos[i].run(uctx)
+			cancel()
 		}
 	}()
 
@@ -412,7 +431,7 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 		// belongs to the user, and a directory whose owner is gone belongs to
 		// a number that the next user to get it would inherit
 		// (runtime.DropUser).
-		undos = append(undos, undo{"user", func() {
+		undos = append(undos, undo{"user", func(ctx context.Context) {
 			// The one take-back that is said when it fails: a user left behind
 			// holds a uid and a range of sub ids, and nothing else would ever
 			// name it (runtime.DropUser, ErrUserBusy).
@@ -431,7 +450,7 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 		// dropped here: an update keeps the data (core.ActivateParams), and data
 		// the admin kept on removal (dbapi.App.KeptData) is what a later
 		// activation was meant to find again.
-		undos = append(undos, undo{"data", func() { _ = m.d.Sys.DropData(ctx, p.app) }})
+		undos = append(undos, undo{"data", func(ctx context.Context) { _ = m.d.Sys.DropData(ctx, p.app) }})
 	}
 	// A restore of the data that stopped with this controller left the folder
 	// half swapped (classes/backup.Recover). The boot finishes it for an app
@@ -470,7 +489,7 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 		if err := m.putRow(ctx, p, mf, old, ""); err != nil {
 			return m.why(p.app, stepRow, err)
 		}
-		undos = append(undos, m.rowUndo(ctx, p.app, old, existed))
+		undos = append(undos, m.rowUndo(p.app, old, existed))
 		if err := m.keepLicence(ctx, p.app, env, lic); err != nil {
 			return m.why(p.app, stepLicence, err)
 		}
@@ -488,7 +507,7 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 	// (runtime.EnsureRun), so taking it back costs nothing and leaves nothing
 	// of a failed activation behind - also for an app that was installed,
 	// whose container is gone by then anyway.
-	undos = append(undos, undo{"run", func() { _ = m.d.Sys.DropRun(u.Name) }})
+	undos = append(undos, undo{"run", func(context.Context) { _ = m.d.Sys.DropRun(u.Name) }})
 
 	// The image of this architecture, out of the files store.Walk let through.
 	// The name is built here and not taken from an output of the engine, and
@@ -517,7 +536,7 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 		_ = m.d.Engine.RemoveImage(ctx, u.Name, loaded)
 		return m.why(p.app, stepImage, ErrVerify)
 	}
-	undos = append(undos, undo{"image", func() { _ = m.d.Engine.RemoveImage(ctx, u.Name, ref) }})
+	undos = append(undos, undo{"image", func(ctx context.Context) { _ = m.d.Engine.RemoveImage(ctx, u.Name, ref) }})
 
 	// The old container has to go before the new one can have its name, and
 	// its name is the name of the user, which does not change. Whether it is
@@ -546,7 +565,7 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 	if err := m.d.Engine.Create(ctx, c); err != nil {
 		return m.why(p.app, stepContainer, err)
 	}
-	undos = append(undos, undo{"container", func() {
+	undos = append(undos, undo{"container", func(ctx context.Context) {
 		_ = m.d.Engine.Stop(ctx, u.Name)
 		_ = m.d.Engine.Remove(ctx, u.Name)
 		// The processes under the sub ids end with the cgroup, as in halt. A
@@ -566,7 +585,7 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 	if err := m.putRow(ctx, p, mf, old, ref); err != nil {
 		return m.why(p.app, stepRow, err)
 	}
-	undos = append(undos, m.rowUndo(ctx, p.app, old, existed))
+	undos = append(undos, m.rowUndo(p.app, old, existed))
 	if err := m.keepLicence(ctx, p.app, env, lic); err != nil {
 		return m.why(p.app, stepLicence, err)
 	}
@@ -624,8 +643,8 @@ func (m *Manager) keepSeq(ctx context.Context, p appSetup) error {
 // none, there is none again. It is said when it fails, like the user: a row
 // left standing says an app runs that does not, and nothing else would correct
 // it.
-func (m *Manager) rowUndo(ctx context.Context, app string, old dbapi.App, existed bool) undo {
-	return undo{"row", func() {
+func (m *Manager) rowUndo(app string, old dbapi.App, existed bool) undo {
+	return undo{"row", func(ctx context.Context) {
 		var err error
 		if existed {
 			err = m.d.State.PutApp(ctx, old)

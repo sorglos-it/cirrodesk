@@ -1161,6 +1161,163 @@ func TestAFailedStepAfterTheRowOfAnAppWithoutServicesPutsItBack(t *testing.T) {
 	}
 }
 
+// heedEngine, heedSys and heedApps stand in front of the stand-ins the undos go
+// through and answer a call on an ended context with that context's error, as
+// podman, the kernel and SQLite do: such a call never reaches the stand-in and
+// is not written down. onStart runs as Start is called, for a case that ends
+// the context there.
+type heedEngine struct {
+	*engine
+	onStart func()
+}
+
+func (h heedEngine) Start(ctx context.Context, name string, l runtime.Limits) error {
+	if h.onStart != nil {
+		h.onStart()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return h.engine.Start(ctx, name, l)
+}
+
+func (h heedEngine) Stop(ctx context.Context, name string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return h.engine.Stop(ctx, name)
+}
+
+func (h heedEngine) Remove(ctx context.Context, name string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return h.engine.Remove(ctx, name)
+}
+
+func (h heedEngine) RemoveImage(ctx context.Context, user, ref string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return h.engine.RemoveImage(ctx, user, ref)
+}
+
+type heedSys struct{ *sys }
+
+func (h heedSys) DropUser(ctx context.Context, app string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return h.sys.DropUser(ctx, app)
+}
+
+func (h heedSys) DropData(ctx context.Context, app string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return h.sys.DropData(ctx, app)
+}
+
+type heedApps struct{ *apps }
+
+func (h heedApps) PutApp(ctx context.Context, row dbapi.App) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return h.apps.PutApp(ctx, row)
+}
+
+func (h heedApps) DeleteApp(ctx context.Context, id string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return h.apps.DeleteApp(ctx, id)
+}
+
+// heed puts the three in front of the stand-ins of s.
+func heed(s *stand, onStart func()) {
+	s.deps.Engine = heedEngine{engine: s.eng, onStart: onStart}
+	s.deps.Sys = heedSys{s.sys}
+	s.deps.State = heedApps{s.apps}
+}
+
+// undone holds that the container, the image and the runtime directory were
+// taken back after the container was started.
+func undone(t *testing.T, s *stand) {
+	t.Helper()
+	calls := s.eng.log()
+	after := calls[slices.Index(calls, "Start")+1:]
+	for _, want := range []string{"Stop", "Remove", "RemoveImage"} {
+		if !slices.Contains(after, want) {
+			t.Errorf("the container was not taken back (%s missing after Start): %v", want, calls)
+		}
+	}
+	if !slices.Contains(s.sys.calls, "DropRun") {
+		t.Errorf("the runtime directory was not taken back: %v", s.sys.calls)
+	}
+}
+
+// THE UNDOS OUTLIVE A CHANNEL THAT BROKE OFF (U40). A channel that ends - the
+// browser of the admin went away - is the likeliest reason a step fails at all,
+// and the undos ran on its context: every one of them failed the same way and
+// left the half setup standing, row and container included. Here the context
+// ends between the row and the floor, the floor fails over it, and every undo
+// goes through all the same.
+func TestTheUndosOutliveAChannelThatBrokeOff(t *testing.T) {
+	for name, start := range map[string]*dbapi.App{
+		"kept data": func() *dbapi.App { r := keptRow(); return &r }(),
+		"no row":    nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newStand(t)
+			if start != nil {
+				s.apps.rows[testApp] = *start
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			heed(s, nil)
+			s.deps.KeepSeq = func(ctx context.Context, _ string, _ uint64) error {
+				cancel()
+				return ctx.Err()
+			}
+			_, err := New(s.deps).Activate(ctx, s.decision(s.params()), bytes.NewReader(s.f.stream()))
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("Activate = %v, want the end of the channel", err)
+			}
+			undone(t, s)
+			row, there := s.apps.rows[testApp]
+			if start != nil {
+				if !reflect.DeepEqual(row, *start) {
+					t.Errorf("the row is %+v, want the one before %+v", row, *start)
+				}
+				return
+			}
+			if there {
+				t.Errorf("a row stands after a failed first activation: %+v", row)
+			}
+			if !slices.Contains(s.sys.calls, "DropData") || !slices.Contains(s.sys.calls, "DropUser") {
+				t.Errorf("user and data of a failed first activation stayed: %v", s.sys.calls)
+			}
+		})
+	}
+}
+
+// The same for an update, which goes through the same setUp: the channel ends
+// as the new container starts, and what the update set up goes again.
+func TestTheUndosOfAnUpdateOutliveAChannelThatBrokeOff(t *testing.T) {
+	u := newUpd(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	heed(u.s, cancel)
+	if err := New(u.s.deps).Update(ctx, u.in); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Update = %v, want the end of the channel", err)
+	}
+	undone(t, u.s)
+	if got := u.row().Version; got != testVer {
+		t.Errorf("the row says %q, want the old version %q", got, testVer)
+	}
+}
+
 // A row that cannot be put back is said, and the error of the activation stays
 // the one of the step that failed.
 func TestARowThatCannotBePutBackIsSaid(t *testing.T) {
