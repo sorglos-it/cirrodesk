@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"time"
@@ -134,13 +135,15 @@ func (n *Node) write(ctx context.Context, run string) (msg string, err error) {
 	if err := r.Finish(n.Node, n.Program); err != nil {
 		return "", err
 	}
-	gone, err := n.Store.Prune(n.Now())
-	if err != nil {
-		return "", fmt.Errorf("die Sicherung %s ist vollständig, ältere ließen sich nicht aufräumen: %w", run, err)
+	tidied, perr := n.Store.Tidy(n.Now())
+	if perr != nil {
+		// The run is complete: an older one that stays fails it not, the
+		// message counts what stayed.
+		slog.Warn("older runs could not be removed", "run", run, "err", perr)
 	}
-	msg = "Datenbank gesichert"
-	if len(gone) > 0 {
-		msg += fmt.Sprintf(", %d ältere Sicherungen gelöscht", len(gone))
+	msg = "Datenbank gesichert" + tidied
+	if open, _ := n.Store.OpenToOthers(); open {
+		msg += ". " + sbackup.OpenText
 	}
 	return msg, nil
 }
@@ -247,6 +250,9 @@ func Of(cfg *config.API, version string) (*Node, error) {
 	s, err := sbackup.OpenStore(Dir, k)
 	if err != nil {
 		return nil, err
+	}
+	if open, err := s.OpenToOthers(); err == nil && open {
+		slog.Warn("the backup folder may be written by its group or others, who could remove or replace runs", "dir", Dir)
 	}
 	db := cfg.DB
 	return &Node{Store: s, Node: cfg.Node, Program: "cd-api " + version, DBFile: db.Path,

@@ -252,15 +252,20 @@ func (n *Node) write(ctx context.Context, run string, apps []dbapi.App) (msg str
 		return "", err
 	}
 	// Only now, with this run complete, may an older one go.
-	gone, err := n.Store.Prune(n.Now())
-	if err != nil {
-		return "", fmt.Errorf("die Sicherung %s ist vollständig, ältere ließen sich nicht aufräumen: %w", run, err)
+	tidied, perr := n.Store.Tidy(n.Now())
+	if perr != nil {
+		// The run is complete: an older one that stays fails it not, the
+		// message counts what stayed.
+		slog.Warn("older runs could not be removed", "run", run, "err", perr)
 	}
-	msg = fmt.Sprintf("%d Teile gesichert", parts)
-	if len(gone) > 0 {
-		msg += fmt.Sprintf(", %d ältere Sicherungen gelöscht", len(gone))
+	msg = fmt.Sprintf("%d Teile gesichert", parts) + tidied
+	// The skipped apps belong to the list before; the warning is a sentence
+	// of its own and comes last, so the room of the list leaves it its bytes.
+	warn := ""
+	if open, _ := n.Store.OpenToOthers(); open {
+		warn = ". " + backup.OpenText
 	}
-	return msg + skippedText(skipped, wire.MaxMessageText-len(msg)), nil
+	return msg + skippedText(skipped, wire.MaxMessageText-len(msg)-len(warn)) + warn, nil
 }
 
 // skippedText names the inactive apps a run left out, as many as fit into
