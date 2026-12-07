@@ -292,6 +292,9 @@ type stand struct {
 	// fileLog is what image.go asked for during this activation
 	// (image_test.go).
 	fileLog *fileLog
+	// engAtRecover is what the engine had been asked when Deps.Recover ran
+	// (withRecover).
+	engAtRecover []string
 }
 
 // newStand is an activation that has to come off: a store app of the trust
@@ -865,6 +868,195 @@ func TestActivateTakesEveryStepBackWhenOneFails(t *testing.T) {
 			}
 			if row := s.row(); s.apps.puts != 0 || !reflect.DeepEqual(row, kept) {
 				t.Fatalf("%d rows written, the row is %+v; want none and the row that keeps the data", s.apps.puts, row)
+			}
+		})
+	}
+}
+
+// keptRow is the row Uninstall with KeepData leaves (remove.go): no version,
+// the user and the data directory stay.
+func keptRow() dbapi.App {
+	return dbapi.App{ID: testApp, Store: testStore, Node: "ctl-1", KeptData: 4096}
+}
+
+// withRecover gives the stand a Deps.Recover that is written down among the
+// calls of this machine, and keeps what the engine had been asked by then.
+func (s *stand) withRecover() *stand {
+	s.deps.Recover = func(_ context.Context, app string) error {
+		if app != testApp {
+			s.t.Errorf("Recover for %q, want %q", app, testApp)
+		}
+		s.engAtRecover = s.eng.log()
+		return s.sys.did("Recover")
+	}
+	return s
+}
+
+// withoutServices turns the package into one of an app without services on a
+// web server, as TestActivateTakesNoContainerForAnAppWithoutServices builds it.
+func (s *stand) withoutServices() *stand {
+	s.t.Helper()
+	s.deps.Roles = []string{tunnel.RoleWeb}
+	s.mf.Services, s.mf.Actions = nil, nil
+	pkg := buildTar(s.t, []entry{
+		manifestEntry(s.t, s.mf),
+		{"ui", nil, tar.TypeDir},
+		{"ui/index.html", []byte("<!doctype html><title>Notizen</title>"), tar.TypeReg},
+		{"ui/icon.svg", []byte("<svg/>"), tar.TypeReg},
+	})
+	s.f.setFile(pkg)
+	ui := uiHashOf(s.t, pkg)
+	s.f.in.UI = ui
+	s.f.withCatalog(func(c *store.Catalog) { c.Apps[0].Versions[0].UI = ui })
+	return s
+}
+
+// dropped is whether the activation took the app's user or data away.
+func (s *stand) dropped() bool {
+	return slices.Contains(s.sys.calls, "DropUser") || slices.Contains(s.sys.calls, "DropData")
+}
+
+// A restore that stopped with the controller is finished before anything of
+// the app runs on its data: after the data directory is there (and unlocked),
+// before the runtime directory, the image and the container. Over kept data,
+// for a first installation and for an update alike.
+func TestActivateRecoversTheDataBeforeTheContainer(t *testing.T) {
+	for name, row := range map[string]*dbapi.App{
+		"kept data": func() *dbapi.App { r := keptRow(); return &r }(),
+		"no row":    nil,
+		"update": {ID: testApp, Version: "0.9.0", Store: testStore, Node: "ctl-1",
+			Active: true, KeptData: 4096},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newStand(t).withRecover()
+			if row != nil {
+				s.apps.rows[testApp] = *row
+			}
+			if _, err := s.activate(); err != nil {
+				t.Fatalf("Activate: %v", err)
+			}
+			if want := []string{"EnsureUser", "EnsureData", "Recover", "EnsureRun"}; !slices.Equal(s.sys.calls, want) {
+				t.Fatalf("this machine was changed as %v, want %v", s.sys.calls, want)
+			}
+			for _, c := range s.engAtRecover {
+				if c == "LoadImage" || c == "Create" || c == "Start" {
+					t.Fatalf("the engine was asked %v before the data was recovered", s.engAtRecover)
+				}
+			}
+			if calls := s.eng.log(); !slices.Contains(calls, "Create") {
+				t.Fatalf("no container after the recovery: %v", calls)
+			}
+		})
+	}
+}
+
+// An app without services has no container to come before, and its row is
+// the first thing that says it is there: the recovery comes before the row.
+func TestActivateRecoversAnAppWithoutServices(t *testing.T) {
+	s := newStand(t).withoutServices()
+	s.apps.rows[testApp] = keptRow()
+	s.deps.Recover = func(_ context.Context, _ string) error {
+		if s.apps.puts != 0 {
+			t.Errorf("the row was written before the data was recovered")
+		}
+		return s.sys.did("Recover")
+	}
+	if _, err := s.activate(); err != nil {
+		t.Fatalf("Activate: %v", err)
+	}
+	if want := []string{"EnsureUser", "EnsureData", "Recover", "DropRun"}; !slices.Equal(s.sys.calls, want) {
+		t.Fatalf("this machine was changed as %v, want %v", s.sys.calls, want)
+	}
+	if row := s.row(); row.Version != testVer || row.KeptData != 4096 {
+		t.Fatalf("the row is %+v", row)
+	}
+}
+
+// A recovery that fails ends the activation at the step of the data, before
+// any image or container, and takes back what U37 allows: over kept data
+// nothing of the app's own, and the row stays the one that keeps it; without
+// a row the user and the data directory of this activation.
+func TestAFailedRecoverEndsTheActivation(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		row  *dbapi.App
+		back []string
+	}{
+		{"kept data", func() *dbapi.App { r := keptRow(); return &r }(), nil},
+		{"no row", nil, []string{"DropData", "DropUser"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newStand(t).withRecover()
+			j := withJournal(s)
+			s.sys.fail = "Recover"
+			if c.row != nil {
+				s.apps.rows[testApp] = *c.row
+			}
+			_, err := s.activate()
+			if err == nil {
+				t.Fatal("Activate came off although the recovery failed")
+			}
+			if line := j.only(t); line["step"] != "data" {
+				t.Fatalf("the journal says step=%q, want data", line["step"])
+			}
+			var undone []string
+			for _, call := range s.sys.calls {
+				if strings.HasPrefix(call, "Drop") {
+					undone = append(undone, call)
+				}
+			}
+			if !slices.Equal(undone, c.back) {
+				t.Fatalf("%v was taken back, want %v", undone, c.back)
+			}
+			if calls := s.eng.log(); slices.Contains(calls, "LoadImage") || slices.Contains(calls, "Create") {
+				t.Fatalf("the engine went on after a failed recovery: %v", calls)
+			}
+			if s.apps.puts != 0 {
+				t.Fatalf("%d rows written", s.apps.puts)
+			}
+			if c.row != nil && !reflect.DeepEqual(s.row(), *c.row) {
+				t.Fatalf("the row is %+v, want the one that keeps the data", s.row())
+			}
+		})
+	}
+}
+
+// Three more failures over kept data (the review of U37): the image the engine
+// loaded is not the one of the package, the row of an app without services
+// cannot be written, and a step after the row fails. None of them takes the
+// user or the data away, and the data the row keeps stays its number.
+func TestAFailedActivationOverKeptDataKeepsIt(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		bend func(s *stand)
+		// same is whether the row is still the one that keeps the data. After
+		// putRow it is the row of the new version, which nothing takes back yet
+		// (U40); what stays is the kept data in it.
+		same bool
+	}{
+		{"the image is another", func(s *stand) { s.eng.loaded = "localhost/cd/other:9.9.9" }, true},
+		{"the row of an app without services", func(s *stand) {
+			s.withoutServices()
+			s.apps.putErr = errors.New("the store says no")
+		}, true},
+		{"a step after the row", func(s *stand) { s.keptErr = errors.New("the floor could not be written") }, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newStand(t)
+			c.bend(s)
+			s.apps.rows[testApp] = keptRow()
+			if _, err := s.activate(); err == nil {
+				t.Fatal("Activate came off although a step failed")
+			}
+			if s.dropped() {
+				t.Fatalf("a failed activation over kept data took it away: %v", s.sys.calls)
+			}
+			row := s.row()
+			if c.same && !reflect.DeepEqual(row, keptRow()) {
+				t.Fatalf("the row is %+v, want the one that keeps the data", row)
+			}
+			if row.KeptData != 4096 {
+				t.Fatalf("the row lost the kept data: %+v", row)
 			}
 		})
 	}
