@@ -1,7 +1,7 @@
 # Cases of the normal Linux job ("check.sh + counted test run", an ordinary user)
 # that must NOT skip there. The counterpart of tools/ci-must-run-root.txt.
 #
-# Wer einen Fall anlegt, der sich als root überspringt, trägt ihn hier ein.
+# Whoever adds a case that skips itself as root adds it here.
 #
 # One case per line: "<package> <TestName>". The package is the end of the
 # import path, compared at a path boundary (tools/ci-count.sh, CD_MUST_RUN).
