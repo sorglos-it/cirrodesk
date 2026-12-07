@@ -368,6 +368,14 @@ func (s *Server) AppChannels() int64 { return s.apps.Load() }
 // so this number is what says that the bound is being met at all.
 func (s *Server) AppRefusals() uint64 { return s.appRefused.Load() }
 
+// Hooks are Deps.TrustChanged and Deps.Relicensed as this server was built
+// with them, so the wiring of node can be measured on the built server
+// (node.wireUp): a hook wired to nothing is a licence round that never hears
+// of a renewal or a new trust list, and nothing else would show it.
+func (s *Server) Hooks() (trustChanged func(), relicensed func(app string)) {
+	return s.d.TrustChanged, s.d.Relicensed
+}
+
 // maxApps is the bound of this server.
 func (s *Server) maxApps() int {
 	if s.d.MaxApps == 0 {

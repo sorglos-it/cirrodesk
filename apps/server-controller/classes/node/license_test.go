@@ -17,6 +17,7 @@ import (
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/chain"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/license"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/runtime"
+	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/serve"
 	"github.com/sorglos-it/cirrodesk/shared/config"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
 	"github.com/sorglos-it/cirrodesk/shared/enc"
@@ -91,7 +92,7 @@ func newLicStand(t *testing.T) *licStand {
 			s.ended = append(s.ended, name)
 			return nil
 		},
-		Start: func(ctx context.Context, a dbapi.App) { s.cfg.one(ctx, log, a) },
+		Start: func(ctx context.Context, log *slog.Logger, a dbapi.App) bool { return s.cfg.one(ctx, log, a) },
 		Log:   log}
 	return s
 }
@@ -273,7 +274,7 @@ func TestARenewalWaitsForTheGuard(t *testing.T) {
 	if n := s.starts(firstApp); n != 1 || len(s.ran) != 1 || s.wishes() != 0 {
 		t.Fatalf("started %d times, %d start actions, %d wishes left; want 1, 1, 0", n, len(s.ran), s.wishes())
 	}
-	if n := s.logs.count("an app is started again, its licence is valid"); n != 1 {
+	if n := s.logs.count("an app was started again, its licence is valid"); n != 1 {
 		t.Fatalf("%d start lines, want 1", n)
 	}
 }
@@ -407,20 +408,29 @@ func TestALicenceRoundTurnsThroughEveryApp(t *testing.T) {
 	}
 }
 
-// A renewal that arrives between the round's first look and the guard stops
-// nothing: the licence is asked again under the guard, and that answer counts.
+// The round asks the licence again under the guard, and that answer counts:
+// a renewal that arrived since stops nothing, and neither does a licence
+// that can no longer be read there - "unreadable stops nothing" holds at
+// both questions.
 func TestALicenceRoundAsksAgainUnderTheGuard(t *testing.T) {
-	s := newLicStand(t)
-	s.put(firstApp, true, true)
-	s.running(firstApp, true)
-	asked := 0
-	s.lic.Licensed = func(context.Context, dbapi.App) (bool, error) {
-		asked++
-		return asked > 1, nil
-	}
-	s.lic.Round(context.Background())
-	if n := s.stops(firstApp); n != 0 || len(s.hung) != 0 || asked != 2 {
-		t.Fatalf("stopped %d times, hung up %v, asked %d times; want 0, none, 2", n, s.hung, asked)
+	for name, second := range map[string]error{"renewed": nil, "unreadable": errors.New("state: disk")} {
+		t.Run(name, func(t *testing.T) {
+			s := newLicStand(t)
+			s.put(firstApp, true, true)
+			s.running(firstApp, true)
+			asked := 0
+			s.lic.Licensed = func(context.Context, dbapi.App) (bool, error) {
+				asked++
+				if asked == 1 {
+					return false, nil
+				}
+				return second == nil, second
+			}
+			s.lic.Round(context.Background())
+			if n := s.stops(firstApp); n != 0 || len(s.hung) != 0 || asked != 2 {
+				t.Fatalf("stopped %d times, hung up %v, asked %d times; want 0, none, 2", n, s.hung, asked)
+			}
+		})
 	}
 }
 
@@ -444,6 +454,53 @@ func TestWireUpWiresTheLicenceRound(t *testing.T) {
 	}
 	if l.State != st || l.Engine == nil || l.Licensed == nil || l.Guard == nil || l.Hangup == nil || l.Start == nil {
 		t.Fatalf("the licence round is half wired: %+v", l)
+	}
+	// The two hooks of the server that was built: a renewal is wished for,
+	// and a new trust list hands the apps a round stopped back.
+	srv, ok := c.APIs[0].Handler.(*serve.Server)
+	if !ok {
+		t.Fatalf("the handler is a %T", c.APIs[0].Handler)
+	}
+	trustChanged, relicensed := srv.Hooks()
+	if trustChanged == nil || relicensed == nil {
+		t.Fatal("the server tells nobody of a renewal or a new trust list")
+	}
+	l.stopped = map[string]bool{firstApp: true}
+	trustChanged()
+	relicensed(secondApp)
+	if !l.wish[firstApp] || !l.wish[secondApp] || len(l.wish) != 2 {
+		t.Fatalf("wishes %v, want %s from the trust list and %s from the renewal", l.wish, firstApp, secondApp)
+	}
+}
+
+// A start that fails after a renewal - the data stayed locked here - keeps the
+// wish and the app among the stopped ones, says so, and the next round
+// starts the app once the start can work.
+func TestAStartThatFailedKeepsTheWish(t *testing.T) {
+	s := newLicStand(t)
+	s.put(firstApp, true, true)
+	s.licence(firstApp, licClock-30*day)
+	s.running(firstApp, true)
+	s.lic.Round(context.Background())
+	s.running(firstApp, false)
+	s.licence(firstApp, 0)
+	s.unlock[firstApp] = errors.New("keyring: no key")
+	s.lic.Want(firstApp)
+	s.lic.Serve(context.Background())
+	if n := s.starts(firstApp); n != 0 || s.wishes() != 1 || !s.lic.stopped[firstApp] {
+		t.Fatalf("started %d times, %d wishes, stopped %v; want 0, 1 and the app", n, s.wishes(), s.lic.stopped)
+	}
+	if n := s.logs.count("did not come up, it is tried again in the next licence round"); n != 1 {
+		t.Fatalf("%d lines for the failed start, want 1", n)
+	}
+	// What the start itself says goes to the log of the round as well.
+	if n := s.logs.count("the data of an app stayed locked, it stays off"); n != 1 {
+		t.Fatalf("%d lines of the start in the log of the round, want 1", n)
+	}
+	delete(s.unlock, firstApp)
+	s.lic.Serve(context.Background())
+	if n := s.starts(firstApp); n != 1 || s.wishes() != 0 || len(s.lic.stopped) != 0 {
+		t.Fatalf("started %d times, %d wishes, stopped %v; want 1, 0, none", n, s.wishes(), s.lic.stopped)
 	}
 }
 

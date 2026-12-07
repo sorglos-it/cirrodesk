@@ -58,8 +58,9 @@ type Licenses struct {
 	// stop. nil: install.Host.EndCgroup, which the removals use.
 	EndCgroup func(name string) error
 	// Start brings an app up the way Restore does (RestoreConfig.one):
-	// unlock, recover, start, start action.
-	Start func(ctx context.Context, a dbapi.App)
+	// unlock, recover, start, start action, writing to log. It answers
+	// whether the container runs at the end.
+	Start func(ctx context.Context, log *slog.Logger, a dbapi.App) bool
 	// Every is the beat of the rounds. 0: LicenseEvery.
 	Every time.Duration
 	Log   *slog.Logger // nil: slog.Default()
@@ -297,12 +298,17 @@ func (l *Licenses) serveOne(ctx context.Context, app string) bool {
 	if err != nil {
 		return false
 	}
-	l.forget(app)
-	if up {
-		return true
+	// A start that failed - data that stayed locked, a container that did
+	// not come up - keeps the wish: dropping it would leave an app with a
+	// valid licence off until the next start of this controller.
+	if !up && !l.Start(ctx, l.log(), a) {
+		l.log().Warn("an app with a valid licence did not come up, it is tried again in the next licence round", "app", app)
+		return false
 	}
-	l.log().Info("an app is started again, its licence is valid", "app", app)
-	l.Start(ctx, a)
+	l.forget(app)
+	if !up {
+		l.log().Info("an app was started again, its licence is valid", "app", app)
+	}
 	return true
 }
 

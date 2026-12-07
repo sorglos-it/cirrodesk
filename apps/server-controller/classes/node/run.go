@@ -711,7 +711,9 @@ func wireUp(version string, cfg *config.Controller, key noise.DHKey, st *state.S
 	listed := make(chan struct{}, 1)
 	lic := &Licenses{
 		State: st, Engine: engine, Licensed: licensed, Guard: guard,
-		Start: func(ctx context.Context, a dbapi.App) { rc.one(ctx, slog.Default(), a) },
+		// A closure and not the method value rc.one, which would copy rc
+		// here and miss what is set on it later, as backupNode's does.
+		Start: func(ctx context.Context, log *slog.Logger, a dbapi.App) bool { return rc.one(ctx, log, a) },
 	}
 	srv := serve.New(serve.Deps{
 		// The one thing this does is release watchWeb and the licence round,
