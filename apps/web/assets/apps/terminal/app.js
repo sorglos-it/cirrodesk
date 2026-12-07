@@ -55,6 +55,7 @@
       ended: "Die Verbindung ist beendet. Zum Weiterarbeiten das Fenster schließen und neu öffnen.",
       cut: "Die Verbindung wurde abgeschnitten.",
       again: "Zum Weiterarbeiten das Fenster schließen und neu öffnen.",
+      idle: "Nach langer Untätigkeit beendet.",
       input: "Eingabe",
       bar: "Sondertasten", ctrlc: "Strg+C",
       up: "Pfeil hoch", down: "Pfeil runter", left: "Pfeil links", right: "Pfeil rechts",
@@ -65,6 +66,7 @@
       ended: "The connection has ended. To carry on, close the window and open it again.",
       cut: "The connection was cut off.",
       again: "To carry on, close the window and open it again.",
+      idle: "Ended after a long time without activity.",
       input: "Input",
       bar: "Special keys", ctrlc: "Ctrl+C",
       up: "Arrow up", down: "Arrow down", left: "Arrow left", right: "Arrow right",
@@ -75,6 +77,7 @@
       ended: "La connexion est terminée. Pour continuer, veuillez fermer la fenêtre et la rouvrir.",
       cut: "La connexion a été coupée.",
       again: "Pour continuer, veuillez fermer la fenêtre et la rouvrir.",
+      idle: "Terminé après une longue période d'inactivité.",
       input: "Saisie",
       bar: "Touches spéciales", ctrlc: "Ctrl+C",
       up: "Flèche haut", down: "Flèche bas", left: "Flèche gauche", right: "Flèche droite",
@@ -85,6 +88,7 @@
       ended: "La connessione è terminata. Per continuare, chiudi la finestra e riaprila.",
       cut: "La connessione è stata interrotta.",
       again: "Per continuare, chiudi la finestra e riaprila.",
+      idle: "Terminato dopo un lungo periodo di inattività.",
       input: "Immissione",
       bar: "Tasti speciali", ctrlc: "Ctrl+C",
       up: "Freccia su", down: "Freccia giù", left: "Freccia sinistra", right: "Freccia destra",
@@ -95,6 +99,7 @@
       ended: "La conexión ha terminado. Para continuar, cierre la ventana y vuelva a abrirla.",
       cut: "La conexión se ha cortado.",
       again: "Para continuar, cierre la ventana y vuelva a abrirla.",
+      idle: "Finalizado tras mucho tiempo sin actividad.",
       input: "Entrada",
       bar: "Teclas especiales", ctrlc: "Ctrl+C",
       up: "Flecha arriba", down: "Flecha abajo", left: "Flecha izquierda", right: "Flecha derecha",
@@ -776,13 +781,16 @@
       }
       if (text !== "") feed(text);
     };
-    s.onClose = (status, said) => {
+    s.onClose = (status, said, code) => {
       stream = null;
       input.disabled = true;
       schedule();
       // THE RESULT COUNTS ONLY WITH "ok". Anything else is a conversation that
-      // broke off.
+      // broke off - except E_IDLE: the service ended the shell itself because
+      // nothing came or went for a long time (terminal.go, exitOf). Nothing
+      // was cut, and no alarm has to announce it.
       if (status === "ok") say(T.ended);
+      else if (code === "E_IDLE") say(T.idle + " " + T.again);
       else {
         say(T.again);
         fail(reason(said));

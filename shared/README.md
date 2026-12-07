@@ -17,6 +17,7 @@ Sie kommt als Vertragsänderung nach der Freigabe der Verträge und vor den Plä
 | V5 | App-Paket, Katalog, Lizenz, Updates | `store` | `store.json`, `pack.json`, `ui.json`, `packui.json`, `release/` |
 | V6 | Konfiguration, Pfade, ulh | `config`, `ulh.md` | `config/*.json`, `release/`, `tls/`, `url.json`, `ulh/` |
 | V7 | Vertrauensliste, Ende zu Ende | `trust`, `trust/trusttest`, `noisep`, `proof` | `trust.json`, `noise.json`, `url.json` |
+| V8 | Format der Sicherung (A22): Dateien `.cdb`, Inhaltsliste `inhalt.json`, Kern-App `cd.backup` | `backup`, `core` | `backup.json`, `core-backup.json` |
 
 ## Regeln
 
@@ -203,6 +204,8 @@ Sie kommt als Vertragsänderung nach der Freigabe der Verträge und vor den Plä
 | `tunnel.json` | Kopplungscode (mit `tls`) mit MAC und Fingerabdruck, `pairCheck` (`tunnel.PairCode.Check`), `join` (Beitrittscode und Anfrage mit `node`, `tls`, `url`, MAC nach `tunnel.JoinMAC` und `fingerprint` nach `tunnel.JoinFingerprint`), `tlsPin` (Fingerabdruck von `tls/api.pem`) | `tunnel`: `TestVectors` |
 | `tls/` | `api.pem`: TLS-Zertifikat von `api-1` aus `trust.json`; `pin.sh` (von Hand) rechnet den Fingerabdruck wie `trust.TLSPin`, geprüft von `TestTLSPinScript` | `tunnel`: `TestVectors` |
 | `core.json` | ein Beispiel-Ergebnis je Kern-Aktion mit Ergebnis (auch `cd.desktop/ui-proof` und `cd.users/pending-api`; Kopplungs- und Beitrittscode sind echte Codes zur Fassung „genesis“ aus `trust.json`, `cd.store/catalog` ein echter Katalog des globalen Stores; `cd.users/nodes` ein Controller, ein fehlender API-Server mit `kind` und `since` und ein MariaDB-Knoten mit `kind` `db`, dessen `node` `<host>:<port>` ist (`trust.ValidHostPort`, alle anderen `wire.ValidName`), `entry` in `cd.desktop/apps` die erste Seite, `cd.store/updates` mit einer Zeile `needsgrants`), dazu `notice`; unter `empty` die elf Ergebnisse, die Listen sind, leer, wie `core.EncodeResult` sie schickt (`[]`) | `core`: `TestExamples` |
+| `backup.json` | Dateien `.cdb` (`files`: Geheimnis, Schlüsselkennung, Kopf, IV, Klartext, Datei, je hex) und eine Inhaltsliste (`index`) mit Geheimnis | `backup`: `TestVectors` |
+| `core-backup.json` | ein Beispiel je Aktion von `cd.backup` mit Ergebnis, dazu die Parameter von `restore-app` | `core`: `TestBackupExamples` |
 | `uiproof.json` | UI-Beweise gegen eine Vertrauensliste (`trust`): je Fall App, Version, Beweis, die UI-Prüfsumme, die er belegt, und ob er gilt | `core`: `TestUIProofVectors` |
 | `store.json`, `pack.json` | Katalog (mit `ui` je Version), Lizenz und Release, je mit abgelehnten: `catalogRejects` (darunter sieben Adressen, die die Grammatik brechen), `licenseRejects` (darunter eine Lizenz für eine andere App), `releaseRejects`; dazu die Werte zum Prüfen (`store`, `installation`, `installKey`, `licenseApp`, `catalogLastSeq`, `releaseLastSeq`); Verschlüsselung der Kauf-Apps | `store`: `TestVectors`, `TestPackVectors` |
 | `packui.json` | Pakete, wie `cd-store pack` sie schreibt, mit dem ui-tar von `store.PackageUI` und dessen SHA-256 | `store`: `TestPackageUIVectors` |
@@ -656,7 +659,11 @@ aus der Vertrauensliste. Die Shell findet den Controller in `core.DesktopApp` (F
 - **Updates per Klick, Dauerfreigaben:** `cd.store/updates` hat eine Zeile je Ziel und Controller
   (`core.UpdateInfo`). Ein Update per Klick ist je Controller eine Root-Aufgabe `install` mit
   `target`, `version` = `available` und `sha256` der Zeile (gesetzt, sobald `state` `downloaded`
-  ist; bei `system` nur `target`). Eine Dauerfreigabe für einen CirroDesk-Teil nennt den Release-Schlüssel
+  ist; bei `system` nur `target`). Bei MariaDB kommt vor dem ersten `install` von `cd-api` die
+  Root-Aufgabe `migrate` an den Knoten der Zeile mit `migrate: true` (die bereitgelegte `cd-api`
+  auf dem Migrationsknoten, mit deren `version` und `sha256`), `install` erst, wenn sie mit `ok`
+  endete. Ist kein Migrationsknoten verbunden, stehen die Zeilen von `cd-api` auf `needsmigration`
+  (`core.UpdateNeedsMigration`): kein Update per Klick. Eine Dauerfreigabe für einen CirroDesk-Teil nennt den Release-Schlüssel
   aus Fassung 1 (bei der Ersteinrichtung aus `session.SetupInfo`) oder aus den bestehenden
   Dauerfreigaben, für eine App den Schlüssel ihres Stores aus der geprüften Vertrauensliste; `key`
   der Zeile dient nur Anzeige und Abgleich (Regel „Selbst rechnen“). Controller prüfen Releases nur
@@ -670,6 +677,37 @@ aus der Vertrauensliste. Die Shell findet den Controller in `core.DesktopApp` (F
   nur eine Kopie für Anzeige und Angebot und nie die Grundlage: Was eine App darf, prüfen API
   (beim Aktivieren) und Controller (beim Installieren) mit `store.Granted` gegen die `needs` im
   Manifest des Pakets.
+
+### Sicherung (V8)
+
+Entwurf: `docs/superpowers/specs/2026-12-06-sicherung-oberflaeche.md`. Jeder Rechner sichert sich
+selbst: der Controller nach `/var/backups/cd/controller/<Lauf>/`, eine API mit SQLite nach
+`/var/backups/cd/api/<Lauf>/`. Ein Lauf heißt nach seiner Startzeit in UTC
+(`backup.RunLayout`, `2026-12-06T121000Z`); der Name ist nie ein Pfad (`backup.ValidRun`).
+
+- **Datei eines Teils** (`backup.FileOf`: `state.cdb`, `mariadb.cdb`, `api.cdb`,
+  `app-<App-ID>.cdb`): `CDBACKUP`, 2 Byte Länge des Kopfs (big endian), Kopf als JSON
+  (`backup.Header`: `version` 1, `node` nach `wire.ValidName`, `part` = `state`, `mariadb`, `api`
+  oder `app:<App-ID>`, `run`, bei Apps `appVersion`, `iv` 16 Byte base64url), Geheimtext
+  (AES-256-CTR), am Ende 32 Byte HMAC-SHA256 über alles davor.
+- **Schlüssel:** `backup.Derive` per HKDF-SHA256 aus dem Geheimnis des Rechners (Controller: `dbKey`,
+  API: Schlüssel ihrer SQLite; mindestens 32 Byte), ohne Salz: `cd/backup/v1/enc` und
+  `cd/backup/v1/mac` je 32 Byte, `cd/backup/v1/id` 8 Byte als Schlüsselkennung (hex). Kein Schlüssel
+  verlässt den Rechner.
+- **Lesen in zwei Durchgängen** (`backup.Open`): erst die Marke über die ganze Datei (`hmac.Equal`),
+  dann vergleicht der Aufrufer jedes Feld des Kopfs mit der Anfrage (`Header.Same`), dann
+  entschlüsseln mit erneut gerechneter Marke. Weicht sie ab (`backup.ErrChanged`), verwirft der
+  Aufrufer alles, was der zweite Durchgang geliefert hat.
+- **Inhaltsliste** `inhalt.json`: `{"index": <backup.Index>, "mac": "<hex>"}`, Marke über die Bytes
+  von `index` wie gespeichert, mit dem Präfix `CDINDEX\x00`. Sie wird als Letztes geschrieben
+  (temporär, dann umbenannt). Nur ein Lauf mit gültiger Liste unter den Schlüsseln dieses Rechners
+  ist vollständig; nur solche zählen Liste und Aufbewahrung. Je App stehen `uid`, `gid`, `subuid`,
+  `subgid` darin, damit ein neuer Rechner die Besitzer umschreiben kann.
+- **Kern-App `cd.backup`**, nur Rolle `admin`: `controller/backup`, `controller/list` und
+  `controller/restore-app` (Parameter `core.RestoreAppParams`) sind Root-Aufgaben,
+  `restore-app` ist immer kritisch (`core.Critical`); `api/backup` und `api/list` für die SQLite der
+  API. `backup` antwortet sofort mit `core.BackupStarted`; wie der Auftrag endet, sagt `list`
+  (`core.BackupList`).
 
 ## Prüfen
 

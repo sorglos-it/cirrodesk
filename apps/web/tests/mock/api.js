@@ -305,6 +305,10 @@ const HUGE = 9 << 20;
 // OPEN, and what the one that speaks first says. The text is the service's own
 // and means nothing to CirroDesk - a prompt is whatever the program there prints.
 const ACT_GREET = "greet", ACT_OVER = "over";
+// And one that ends itself at once the way an idle terminal does: the
+// controller's end with E_IDLE (service.ExitIdle, shared/README.md "Ende eines
+// Dienstes"), so a case can see that code reach the app.
+const ACT_IDLE = "idle";
 const GREETING = "willkommen$ ";
 // And one that is refused before it starts, with the code the real controller
 // answers when the user's policy wants this step confirmed: access.Check asks
@@ -327,6 +331,7 @@ const START = {
   [ACT_GREET]: (conn, ch) => conn.innerData(ch, utf8(GREETING)),
   [ACT_TASK]: (conn, ch) => conn.innerData(ch, utf8(GREETING)),
   [ACT_OVER]: (conn, ch) => conn.innerEnd(ch),
+  [ACT_IDLE]: (conn, ch) => conn.innerEnd(ch, wire.errorClose("E_IDLE")),
 };
 
 // ------------------------------------------------------------------ helpers
@@ -661,6 +666,17 @@ class Conn {
     if (frame.type === wire.TYPE_OPEN) { await this.onOpen(frame); return; }
     const ch = this.channels.get(frame.channel);
     if (ch === undefined) throw new Error("mock: unknown channel");
+    // holdEOF: the client's EOF is taken late, as on a slow link. The wait is
+    // BEFORE the check below, so by the time it is looked at the service has
+    // ended and said CLOSE, and the EOF is dropped as the contract wants;
+    // frames stay in order because this chain takes one message at a time.
+    if (frame.type === wire.TYPE_EOF && ch.behaviour.holdEOF > 0) {
+      await new Promise((r) => setTimeout(r, ch.behaviour.holdEOF));
+    }
+    // After its own CLOSE a side drops what is still under way for the channel
+    // without an answer; the other side's CLOSE among it still counts
+    // (shared/wire, "Closing").
+    if (ch.sentClose && frame.type !== wire.TYPE_CLOSE) return;
     if (frame.type === wire.TYPE_GRANT) { ch.addCredit(wire.parseGrant(frame.payload).credit); return; }
     if (frame.type === wire.TYPE_DATA) { await this.onData(ch, frame.payload); return; }
     if (frame.type === wire.TYPE_EOF) { await this.onEOF(ch); return; }
@@ -755,7 +771,7 @@ class Conn {
         if (begin !== undefined) {
           ch.kick(() => begin(this, ch));
           // A service that is over before it starts says nothing else.
-          if (ch.open.action === ACT_OVER) return;
+          if (ch.open.action === ACT_OVER || ch.open.action === ACT_IDLE) return;
         }
       }
       // Whatever the service was given in the clear is from now on a byte
@@ -781,14 +797,23 @@ class Conn {
   async innerData(ch, data) {
     const answer = wire.e2e(wire.E2E_DATA, data);
     await ch.data(await ch.transport.seal(answer));
+    // closeAfter "data": the socket goes right behind the echo, in the middle
+    // of the channel, with no end and no result.
+    if (ch.behaviour.closeAfter === "data") this.stop();
   }
 
-  async innerEnd(ch) {
-    const body = wire.encodeClose({ status: "ok", code: "", message: "", exitCode: null });
+  async innerEnd(ch, close = { status: "ok", code: "", message: "", exitCode: null }) {
+    const body = wire.encodeClose(close);
     await ch.data(await ch.transport.seal(wire.e2e(wire.E2E_END, body)));
     await ch.eof();
     await ch.ok();
-    this.channels.delete(ch.number);
+    // closeAfter "end": the socket goes right behind the CLOSE, the way an
+    // API that is being restarted closes behind its last frame.
+    if (ch.behaviour.closeAfter === "end") this.stop();
+    // The channel stays until the client's CLOSE comes: its EOF and its CLOSE
+    // are on their way, and the mock that forgot the number here took them for
+    // a protocol error and shut the whole socket - a race the client loses
+    // whenever it is slower than the mock.
   }
 
   // EOF from the client is what starts a call: its input is complete.
@@ -810,7 +835,10 @@ class Conn {
       return;
     }
     if (await this.totp(ch, key)) return;
-    const body = this.world.results.get(key);
+    // `apps=desktop` (the test door) gave this session the desktop's list.
+    const body = key === `${core.APP_DESKTOP}/${core.SERVICE_API}/${core.ACT_APPS}` && this.state.apps === "desktop"
+      ? this.world.desktopApps
+      : this.world.results.get(key);
     if (body === undefined) { await ch.fail(wire.CODES.NOTFOUND); return; }
     await ch.data(body);
     // failAfterData: data first and then an error, so a receiver that kept
@@ -1004,6 +1032,23 @@ export async function startMockAPI({ world, port, phpPort }) {
   // follows no signature; after PR 164 it would. The cases below run no setup.
   let breakAt = "";
   const BREAKS = ["badsig", "badlist", "nochain", "ownlist"];
+  // WHICH WORLD THE NEXT LOGIN SEES (A31). `apps=desktop` hands the session of
+  // the NEXT login w.desktopApps for cd.desktop/apps - the apps
+  // shell/fake-link.js lists - and the switch is empty again as soon as a
+  // login took it, so it does not leak into the case after. Any other word,
+  // `apps=` too, empties it.
+  //
+  // "THE NEXT LOGIN" HOLDS ONLY BECAUSE playwright.config.js RUNS workers: 1.
+  // One mock answers the whole run; with two workers a case could set the
+  // switch and the OTHER worker's login could take it, and the cases would
+  // steal each other's world. Whoever parallelizes the suite has to move this
+  // onto something the case owns first.
+  let appsNext = "";
+  const APPS_WORDS = ["desktop"];
+  // A notice the door sends down a session (`notice=1`, the body is the
+  // notice): at most this many bytes each and this many per session.
+  const MAX_NOTICE_BODY = 1024;
+  const MAX_NOTICES = 32;
   // The key of this mock's own, for badsig and for ownlist. Built once and on
   // demand, so a run that never asks for it pays nothing. EXTRACTABLE, because
   // ownlist below has to put the public half INTO a list; that changes nothing
@@ -1140,6 +1185,7 @@ export async function startMockAPI({ world, port, phpPort }) {
     // world back and then logs in must get a WORKING login, or it measures
     // the leftover of the case before it.
     breakAt = "";
+    appsNext = "";
   }
 
   function startFresh(foreign) {
@@ -1310,6 +1356,36 @@ export async function startMockAPI({ world, port, phpPort }) {
     if (path === "/api/v1/mock") {
       const state = sessions.get(cookieToken(req));
       if (req.method === "POST") {
+        // A notice from the API, the way the API sends one: a control message
+        // `notify` down the link of THIS session, read by net/link.js against
+        // core.parseNotice like any other. It answers before the rest of the
+        // door, so it neither needs nor resets anything else the door keeps.
+        if (url.searchParams.get("notice") === "1") {
+          if (state?.conn == null || state.conn.dead) { sendError(res, wire.CODES.NOTFOUND); return; }
+          if (state.notices >= MAX_NOTICES) { sendError(res, wire.CODES.LIMIT); return; }
+          let body;
+          try {
+            body = await readBody(req, MAX_NOTICE_BODY);
+          } catch {
+            sendError(res, wire.CODES.TOOLARGE);
+            return;
+          }
+          try {
+            core.parseNotice(body);
+          } catch {
+            sendError(res, wire.CODES.PROTOCOL);
+            return;
+          }
+          state.notices++;
+          await state.conn.send({
+            type: wire.TYPE_DATA, channel: wire.CONTROL_CHANNEL,
+            payload: wire.encodeControl({ t: wire.CTL_NOTIFY, b: body }),
+          });
+          sendJSON(res, 200, utf8("{}"));
+          return;
+        }
+        const apps = url.searchParams.get("apps");
+        if (apps !== null) appsNext = APPS_WORDS.includes(apps) ? apps : "";
         // The lock needs no session: it is what the NEXT login runs into, and
         // there is no session before a login.
         const lock = url.searchParams.get("lock");
@@ -1365,7 +1441,11 @@ export async function startMockAPI({ world, port, phpPort }) {
         if (setup === "1") startFresh(url.searchParams.get("offer") === "foreign");
         if (setup === "0") { fresh = null; restoreWorld(); }
         if (state !== undefined) {
-          state.behaviour = { failAfterData: url.searchParams.get("failAfterData") === "1" };
+          state.behaviour = {
+            failAfterData: url.searchParams.get("failAfterData") === "1",
+            closeAfter: url.searchParams.get("closeAfter") ?? "",
+            holdEOF: Math.min(Number(url.searchParams.get("holdEOF")) || 0, 1000),
+          };
         }
         sendJSON(res, 200, utf8("{}"));
         return;
@@ -1636,7 +1716,9 @@ export async function startMockAPI({ world, port, phpPort }) {
     sessions.set(token, {
       clientDH, apiKeys: { privateKey: pair.privateKey, pub: apiDH },
       sawPlaintext: false, behaviour: null,
+      apps: appsNext, notices: 0, conn: null,
     });
+    appsNext = "";
     return { token, body: out };
   }
 
@@ -1667,9 +1749,21 @@ export async function startMockAPI({ world, port, phpPort }) {
       headers: { ...req.headers, host: `127.0.0.1:${phpPort}` },
     }, (answer) => {
       res.writeHead(answer.statusCode, withAssetWalls(req.url, answer.headers));
+      // An answer cut short (fewer bytes than announced, or a reset) is dropped
+      // by Node without a word while nobody listens for "error", and pipe()
+      // then never ends res: the browser waits for the rest until its own
+      // timeout, without even the head if no byte had come yet. Breaking the
+      // browser's answer off says what happened at once (mock/proxy.spec.js).
+      answer.on("error", () => res.destroy());
       answer.pipe(res);
     });
-    out.on("error", () => { res.writeHead(502, { "Content-Type": "text/plain" }); res.end("no php"); });
+    out.on("error", () => {
+      // Once the head is out a 502 cannot be said any more: writeHead would
+      // throw here and take the whole mock - and every later case - down.
+      if (res.headersSent) { res.destroy(); return; }
+      res.writeHead(502, { "Content-Type": "text/plain" });
+      res.end("no php");
+    });
     req.pipe(out);
   }
 
@@ -1694,6 +1788,8 @@ export async function startMockAPI({ world, port, phpPort }) {
 
   function startLink(socket, state) {
     const conn = new Conn(socket, w, state);
+    // The door's `notice` writes down the newest link of a session.
+    state.conn = conn;
     let handshakeDone = false;
     let pending = Promise.resolve();
     const reader = new WSReader((opcode, payload) => {

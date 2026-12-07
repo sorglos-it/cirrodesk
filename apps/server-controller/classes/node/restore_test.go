@@ -861,3 +861,43 @@ func TestRestoreNeitherWaitsNorKillsForAnAppThatRunsInItsCgroup(t *testing.T) {
 		t.Fatalf("the engine saw %v, want only the question", got)
 	}
 }
+
+// A restore of an app's data that stopped with the controller is finished or
+// taken back after the unlock and before anything starts the container; one
+// that cannot be keeps the app off.
+func TestRestoreRecoversTheDataBeforeTheContainerStarts(t *testing.T) {
+	s := newRestoreStand(t)
+	var order []string
+	s.cfg.Unlock = func(_ context.Context, app string) error {
+		order = append(order, "unlock "+app)
+		return nil
+	}
+	s.cfg.Recover = func(_ context.Context, app string) error {
+		order = append(order, "recover "+app)
+		return nil
+	}
+	s.cfg.EnsureRun = func(_ context.Context, app string) error {
+		order = append(order, "run "+app)
+		return nil
+	}
+	s.eng = newRestoreEngine()
+	s.cfg.Engine = &orderEngine{e: s.eng, order: &order}
+	s.put(firstApp, true, true)
+	if err := Restore(context.Background(), s.cfg); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{"unlock " + firstApp, "recover " + firstApp, "run " + firstApp,
+		"running " + runtime.UserName(firstApp), "start " + runtime.UserName(firstApp)}
+	if !reflect.DeepEqual(order, want) {
+		t.Fatalf("the order was %v, want %v", order, want)
+	}
+
+	order = nil
+	s.cfg.Recover = func(context.Context, string) error { return errors.New("marker") }
+	if err := Restore(context.Background(), s.cfg); err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"unlock " + firstApp}; !reflect.DeepEqual(order, want) {
+		t.Fatalf("after a failed recovery the order was %v, want %v", order, want)
+	}
+}

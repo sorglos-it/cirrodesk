@@ -52,6 +52,9 @@ var (
 	// action this CirroDesk does not know. None of it can be brought about by a
 	// peer, and a caller maps it to wire.CodeInternal (E_INTERNAL).
 	ErrInternal = errors.New("install: the installer is not wired up")
+	// ErrBusy says a restore holds the data of this app (Deps.Guard). A caller
+	// maps it to wire.CodeLimit (E_LIMIT): it is over when the restore is.
+	ErrBusy = errors.New("install: a restore holds the data of this app")
 )
 
 // Apps is the part of this controller's local store an activation touches
@@ -61,6 +64,9 @@ type Apps interface {
 	PutApp(ctx context.Context, a dbapi.App) error
 	License(ctx context.Context, app string) (sign.Envelope, int64, error)
 	PutLicense(ctx context.Context, app string, env sign.Envelope, issued int64) error
+	// DeleteApp takes the row away; only a removal calls it (remove.go). A
+	// row that is not there is dbapi.ErrNotFound.
+	DeleteApp(ctx context.Context, id string) error
 }
 
 // System is everything of an activation that changes this machine: the system
@@ -76,6 +82,11 @@ type System interface {
 	DropData(ctx context.Context, app string) error
 	EnsureRun(ctx context.Context, u runtime.User) (string, error)
 	DropRun(name string) error
+	// DataSize and EndCgroup are a removal's (remove.go): what an uninstall
+	// that keeps the data writes into the row, and the end of everything of
+	// an app that still runs in its cgroup.
+	DataSize(app string) (int64, error)
+	EndCgroup(name string) error
 }
 
 // Host is the System of operation: it is package runtime, with the key of this
@@ -94,7 +105,19 @@ func (h Host) DropData(ctx context.Context, app string) error { return runtime.D
 func (h Host) EnsureRun(ctx context.Context, u runtime.User) (string, error) {
 	return runtime.EnsureRun(ctx, u)
 }
-func (h Host) DropRun(name string) error { return runtime.DropRun(name) }
+func (h Host) DropRun(name string) error          { return runtime.DropRun(name) }
+func (h Host) DataSize(app string) (int64, error) { return runtime.DataSize(app) }
+
+// EndCgroup kills what is left in the cgroup of the app and takes the cgroup
+// away. KillCgroup writes into cgroup.kill, which a cgroup that is not there -
+// after a boot, or for an app without services - does not have, so an empty
+// one is only dropped.
+func (h Host) EndCgroup(name string) error {
+	if !runtime.HasCgroup(name) {
+		return runtime.DropCgroup(name)
+	}
+	return runtime.KillCgroup(name)
+}
 
 // Deps are what a Manager needs. What is nil or empty of it AND read by the
 // guard of Activate is this program wired wrong and ends every activation
@@ -158,6 +181,14 @@ type Deps struct {
 	// program wired wrong as well: a licence checked against the zero time
 	// never runs out.
 	Now func() int64
+	// Guard takes the app for the whole setup (classes/backup.Locks.Try): a
+	// restore of its data holds it while it runs, and an activation or update
+	// then ends ErrBusy before it changes anything. nil: nothing is held.
+	Guard func(app string) (release func(), ok bool)
+	// Hangup ends every channel still open to an app (serve), and a removal
+	// calls it after the row says the app is inactive (remove.go). nil:
+	// nothing is ended, which is for a case only.
+	Hangup func(app string)
 }
 
 // Manager carries out the actions that install and remove apps.
@@ -339,6 +370,13 @@ type undo struct {
 // later one fails.
 func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 	old dbapi.App, installed bool, env *sign.Envelope, lic *store.License) error {
+	if m.d.Guard != nil {
+		release, held := m.d.Guard(p.app)
+		if !held {
+			return ErrBusy
+		}
+		defer release()
+	}
 	var undos []undo
 	ok := false
 	defer func() {
@@ -361,7 +399,15 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 		// the user of the app away on a failure: the data directory belongs to
 		// it, and a directory whose owner is gone belongs to a number that the
 		// next user to get it would inherit (runtime.DropUser).
-		undos = append(undos, undo{"user", func() { _ = m.d.Sys.DropUser(ctx, p.app) }})
+		undos = append(undos, undo{"user", func() {
+			// The one take-back that is said when it fails: a user left behind
+			// holds a uid and a range of sub ids, and nothing else would ever
+			// name it (runtime.DropUser, ErrUserBusy).
+			if err := m.d.Sys.DropUser(ctx, p.app); err != nil {
+				m.log().Warn("the user of an app whose first activation failed is still there",
+					"app", p.app, "reason", reasonFor(err))
+			}
+		}})
 	}
 	dataDir, err := m.d.Sys.EnsureData(ctx, p.app, u)
 	if err != nil {
@@ -475,6 +521,11 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 	undos = append(undos, undo{"container", func() {
 		_ = m.d.Engine.Stop(ctx, u.Name)
 		_ = m.d.Engine.Remove(ctx, u.Name)
+		// The processes under the sub ids end with the cgroup, as in halt. A
+		// failure is borne like the two above: runtime.DropUser refuses the
+		// user while the cgroup still holds a process, and the take-back of
+		// the user says so in the journal.
+		_ = m.d.Sys.EndCgroup(u.Name)
 	}})
 	// The same two numbers Create was given, said again: the ceiling of an app
 	// is written into its cgroup at every start, because a cgroup does not

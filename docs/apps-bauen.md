@@ -123,6 +123,10 @@ await cd.save("zeit.txt", bytes, "text/plain");   // Datei an die Shell, die sie
 Das Umwandeln ist Sache der App (`new TextDecoder().decode(bytes)`) — **und das Misstrauen auch:
 alles davon gehört auf `textContent`, nie auf `innerHTML`.**
 
+`strom.onClose(status, satz, code)` meldet das Ende eines Kanals: `status` ist `"ok"` oder nicht,
+`satz` der Satz dazu, `code` ein String mit dem Code des Vertrags (`E_IDLE`, `E_EXIT` …, siehe
+`shared/README.md`), sonst `""`. Unterscheiden soll die App am Code, nicht am Satz.
+
 Eine Aktion, die das Manifest nicht trägt, lehnt die Shell ab, **bevor** sie jemanden fragt
 (`appframe.doCall`, `CODES.FORBIDDEN`). Ein Tippfehler im Aktionsnamen ist eine Ablehnung, kein
 Aufruf.

@@ -36,15 +36,13 @@
 // wurde abgeschnitten." while the journal of this controller held nothing at
 // all (measured on 21.10.2026 on the Debian machine).
 //
-// What this build carries out is cd.users/controller/trust (trust.go) and
-// the app channels of this controller from end to end (app.go): the handshake,
-// the wait for the first inner message, and the service of the app. Since task
-// 19 it carries out install as well (update.go), so the actions of this build
-// are trust and install - Server.acts is the list. The core actions that
-// remain (activate, deactivate, uninstall, delete-data, stage, license) come
-// with the tasks that build them; until then a channel for one of them is
-// refused instead of half served, and so is the licence of an app channel,
-// which no build checks yet (runApp).
+// What this build carries out is cd.users/controller/trust (trust.go), the
+// app channels of this controller from end to end (app.go: the handshake, the
+// wait for the first inner message, the licence and the service of the app),
+// install and stage (update.go), activate (activate.go), the cd.backup
+// actions (backup.go), deactivate, uninstall and delete-data (remove.go) and
+// license (license.go) - Server.acts and Server.streams are the list, and each
+// half only where the part that carries it out was wired.
 package serve
 
 import (
@@ -71,11 +69,6 @@ import (
 // Deps is what a Server needs. Everything in it belongs to the whole server
 // and is used from the goroutine of every channel at once, so nothing here
 // may be changed once New has seen it.
-//
-// What is not in it yet: the installer of app packages and the licence. Both
-// are reached from a core action or from the licence check of an app channel,
-// and neither is carried out here. They are added by the tasks that bring
-// them, and a keyed Deps literal goes on compiling when they are.
 type Deps struct {
 	// Node is this controller's node ID in the trust list. It decides which
 	// tasks are made out for this server (access) and it is hashed into the
@@ -114,6 +107,17 @@ type Deps struct {
 	// Installer carries out cd.store/controller/activate (activate.go). nil:
 	// an activate channel ends E_INTERNAL.
 	Installer Installer
+	// Remover carries out cd.store/controller/deactivate, uninstall and
+	// delete-data (remove.go). nil: the three are not served.
+	Remover Remover
+	// Backup carries out cd.backup on this controller (backup.go). nil: the
+	// three actions are not served.
+	Backup Backuper
+	// Guard takes an app while its container is asked about and started
+	// (classes/backup.Locks.Try): a restore of its data holds it for as long
+	// as it runs, and an app channel then ends E_UNREACHABLE. nil: nothing is
+	// held.
+	Guard func(app string) (release func(), ok bool)
 	// MaxApps bounds how many app channels this controller runs at once,
 	// over every tunnel it holds. 0 is DefaultMaxApps; a negative number is
 	// no bound at all, which only a case sets.
@@ -225,11 +229,10 @@ var trustKey = name{core.AppUsers, core.ServiceController, core.ActTrust}
 type Server struct {
 	d Deps
 	// acts is what this build carries out with its input held whole: trust
-	// (trust.go) and install (update.go). The core actions of service
-	// controller that remain — deactivate, uninstall, delete-data, stage and
-	// license — are carried out by the tasks that build them; activate stands
-	// in streams instead, because its input is a file. Only a test puts
-	// something else in, to see a result this server would refuse.
+	// (trust.go), install (update.go), the cd.backup actions (backup.go), the
+	// three removals (remove.go) and license (license.go); activate and stage
+	// stand in streams instead, because their input is a file. Only a test
+	// puts something else in, to see a result this server would refuse.
 	acts map[name]action
 	// streams is what this build carries out with its input read as it flows:
 	// activate (activate.go). The two maps are one namespace — core looks in
@@ -268,6 +271,9 @@ type Server struct {
 	// is the API's to choose, so a line per refusal would let a peer fill the
 	// log of a server running as root.
 	appRefused atomic.Uint64
+	// open are the app channels running now, per app, which a removal ends
+	// (remove.go).
+	open openApps
 }
 
 // DefaultMaxApps is how many app channels one controller runs at once when
@@ -311,6 +317,16 @@ func New(d Deps) *Server {
 	}
 	if d.Updater != nil {
 		s.streams[stageKey] = s.stage
+	}
+	if d.Backup != nil {
+		s.acts[backupKey] = s.backup
+		s.acts[backupListKey] = s.backupList
+		s.acts[restoreAppKey] = s.restoreApp
+	}
+	if d.Remover != nil {
+		s.acts[deactivateKey] = s.removal(Remover.Deactivate)
+		s.acts[uninstallKey] = s.removal(Remover.Uninstall)
+		s.acts[deleteDataKey] = s.removal(Remover.DeleteData)
 	}
 	return s
 }
@@ -437,9 +453,10 @@ func (s *Server) core(ctx context.Context, ch *link.Channel, list *trust.List,
 		// over before it costs this server a byte.
 		//
 		// The same state has two codes, and that is worth knowing while it
-		// lasts: with a trust list a license channel gets here and ends
-		// E_INTERNAL, without one it never gets past access.firstChain and
-		// ends E_UNREACHABLE. An install channel does NOT reach this line any
+		// lasts: with a trust list an action whose part this server was wired
+		// without gets here and ends E_INTERNAL, without one it never gets past
+		// access.firstChain and ends
+		// E_UNREACHABLE. An install channel does NOT reach this line any
 		// more: it stands in Server.acts since task 19, an activate channel
 		// in Server.streams since the task after it, and a STAGE channel
 		// since the updater was wired - until then it ended here, which is

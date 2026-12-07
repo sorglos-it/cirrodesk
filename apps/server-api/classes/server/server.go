@@ -20,12 +20,14 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"time"
 
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/apitls"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/appstore"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/audit"
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/backup"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/browser"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/controllers"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/coreapp"
@@ -203,6 +205,13 @@ func Build(ctx context.Context, cfg *config.API, version string) (*Server, error
 	octx, ocancel := dbwait.Start(ctx)
 	db, err := dbopen.Open(octx, cfg.DB, dbopen.OwnerOf(cfg.Node))
 	ocancel()
+	if behind := (*dbopen.SchemaBehind)(nil); errors.As(err, &behind) {
+		// Its own sentence: the database answers, and what it lacks is
+		// played in from the server with the role db, not waited for.
+		return nil, fmt.Errorf("der Datenbank fehlen Migrationen dieser API (%s); einspielen mit %s "+
+			"auf dem Server mit der Rolle db, den Zugang migrate aus seiner controller.json auf der Standardeingabe",
+			versions(behind.Missing), dbopen.MigrateHint)
+	}
 	if err != nil {
 		return nil, errors.New("die Datenbank ist nicht erreichbar")
 	}
@@ -244,10 +253,19 @@ func Build(ctx context.Context, cfg *config.API, version string) (*Server, error
 	// operating system's directory, which is a RAM disk on many systems.
 	up := &updates.Updates{S: s, Stores: st, Tunnels: updates.FromRegistry(tunnels),
 		Send: st.Send, Log: lg, Spool: SpoolDir}
+	// The backup of this API's own SQLite (A22). Assigned only when there: a
+	// nil *Node in the interface would be a Backup that is not nil.
+	var bk coreapp.Backup
+	if n, err := backup.Of(cfg, version); err == nil {
+		bk = n
+	} else if !errors.Is(err, backup.ErrNotSQLite) {
+		slog.Info("this API has no folder for its backups, cd.backup/api is not served",
+			"dir", backup.Dir, "err", err)
+	}
 	parts := &absence{}
 	d := coreapp.New(coreapp.Deps{S: s, Log: lg, Login: lh, Tunnels: tunnels, Parts: parts,
 		Controllers: ctl, Sessions: sessions, Join: jn, Relay: coreRelay{rl},
-		Store: st, Updates: up})
+		Store: st, Updates: up, Backup: bk})
 	bs := &browser.Server{S: s, Login: lh, Open: d, Sessions: sessions}
 	sh := &setup.Handler{S: s, CodeFile: SetupCodeFile}
 	if _, err := sh.EnsureCode(); err != nil {
@@ -927,4 +945,13 @@ func licenceAnswer(app string, out []byte, code wire.Code) error {
 		return errors.New("server: the controller kept no licence")
 	}
 	return nil
+}
+
+// versions writes migration numbers as their files are named, 0003.
+func versions(v []int64) string {
+	out := make([]string, len(v))
+	for i, n := range v {
+		out[i] = fmt.Sprintf("%04d", n)
+	}
+	return strings.Join(out, ", ")
 }

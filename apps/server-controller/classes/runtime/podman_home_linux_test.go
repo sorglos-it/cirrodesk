@@ -12,13 +12,13 @@ import (
 	"strings"
 	"testing"
 	"time"
-
-	"github.com/sorglos-it/cirrodesk/shared/config"
 )
 
 // holdHelper is the program the case puts in place of cd-controller at
 // /cd/cd-hold: "hold" keeps the container up, "write" writes a file the way an
-// app writes into /data, "env" prints the environment the container got.
+// app writes into /data, "env" prints the environment the container got,
+// "stat" prints the permission bits of a file in octal and its size, as the
+// container sees them.
 const holdHelper = `package main
 
 import (
@@ -48,6 +48,13 @@ func main() {
 		for _, e := range os.Environ() {
 			fmt.Println(e)
 		}
+	case "stat":
+		st, err := os.Stat(os.Args[2])
+		if err != nil {
+			fmt.Fprintln(os.Stderr, err)
+			os.Exit(1)
+		}
+		fmt.Printf("%o %d\n", st.Mode().Perm(), st.Size())
 	}
 }
 `
@@ -64,111 +71,20 @@ func main() {
 // user, a range in /etc/subuid and /etc/subgid, a file under config.BinDir -
 // and takes all of it away again.
 func TestAttackAppWritesThePodmanConfigurationOfItsUser(t *testing.T) {
-	linuxOnly(t)
-	if os.Geteuid() != 0 {
-		t.Skip("NOT MEASURED: a system user and rootless podman for it need root")
-	}
-	bin, err := exec.LookPath("podman")
-	if err != nil {
-		t.Skipf("NOT MEASURED: podman is not installed: %v", err)
-	}
-	if _, err := os.Stat(paths.useradd); err != nil {
-		t.Skipf("NOT MEASURED: no useradd here: %v", err)
-	}
+	bin := realPodman(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 	defer cancel()
 
-	// The data directories lie where every app user can reach its own: the
-	// directories t.TempDir makes are root's and 0700, both levels of them.
-	top := t.TempDir()
-	for _, d := range []string{top, filepath.Dir(top)} {
-		if err := os.Chmod(d, 0o755); err != nil {
-			t.Fatal(err)
-		}
-	}
-	for d := filepath.Dir(filepath.Dir(top)); d != "/"; d = filepath.Dir(d) {
-		if st, err := os.Stat(d); err != nil || st.Mode().Perm()&0o001 == 0 {
-			t.Skipf("NOT MEASURED: %s is not searchable for an app user", d)
-		}
-	}
-	was := paths
-	t.Cleanup(func() { paths = was })
-	paths.appData = filepath.Join(top, "apps")
-	if err := os.Mkdir(paths.appData, 0o755); err != nil {
-		t.Fatal(err)
-	}
-
-	// An app of this run alone: the user, its store and its container are named
-	// after the app, and two runs at once on one machine sharing them failed -
-	// measured in one WSL, the cleanup of one dropped the user under the other.
-	app := "org.cd.test-podman-home" + strconv.Itoa(os.Getpid())
-	name := UserName(app)
-	u, err := EnsureUser(ctx, app)
-	if err != nil {
-		t.Fatalf("EnsureUser: %v", err)
-	}
+	top := realAppData(t)
 	p := NewPodman(bin)
-	t.Cleanup(func() {
-		bg := context.Background()
-		_ = p.Stop(bg, name)
-		_ = p.Remove(bg, name)
-		if au, err := ofName(name); err == nil {
-			_, _ = p.run(bg, au, nil, []string{"system", "reset", "--force"}, nil, nil, nil)
-		}
-		// Rootless podman leaves a pause process of the user behind, and
-		// userdel refuses a user that still runs anything.
-		_ = exec.Command("pkill", "-KILL", "-u", name).Run()
-		_ = DropCgroup(name)
-		_ = DropRun(name)
-		_ = DropUser(bg, app)
-		_ = os.RemoveAll(DataDirOf(app))
-	})
-	home := DataDirOf(app)
-	if err := os.Mkdir(home, 0o700); err != nil {
-		t.Fatal(err)
-	}
-	if err := os.Chown(home, int(u.UID), int(u.GID)); err != nil {
-		t.Fatal(err)
-	}
-	// What EnsureData does after the encryption, which this machine may not
-	// have: the folder the container sees.
-	if err := ensureDataSub(home+"/"+DataSub, u); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := EnsureRun(ctx, u); err != nil {
-		t.Skipf("NOT MEASURED: the runtime directory: %v", err)
-	}
-
-	// cd-hold has to lie under config.BinDir (createArgs), so the helper is
-	// put there under a name of this run alone: the parent of t.TempDir comes
-	// out of os.MkdirTemp, its own base is a counter ("001") in every run.
-	hold := filepath.Join(config.BinDir, "cd-test-hold-"+filepath.Base(filepath.Dir(top)))
-	if _, err := os.Stat(config.BinDir); os.IsNotExist(err) {
-		if err := os.MkdirAll(config.BinDir, 0o755); err != nil {
-			t.Skipf("NOT MEASURED: %s: %v", config.BinDir, err)
-		}
-		// Removes only an empty directory: one this case made.
-		t.Cleanup(func() { _ = os.Remove(config.BinDir) })
-	}
-	buildHelper(t, hold)
-	t.Cleanup(func() { _ = os.Remove(hold) })
-
-	// An image without a registry: an almost empty root file system,
-	// imported as the app's user into the app's own store.
+	// An app of this run alone (newRealApp).
+	a := newRealApp(t, ctx, p, "org.cd.test-podman-home"+strconv.Itoa(os.Getpid()))
+	name := a.name
+	hold := realHold(t, top)
 	image := "localhost/cd-test-home:1"
-	tarPath := filepath.Join(home, "rootfs.tar")
-	writeRootfs(t, tarPath, int(u.UID), int(u.GID))
-	au, err := ofName(name)
-	if err != nil {
-		t.Fatal(err)
-	}
-	said := newCapped()
-	if _, err := p.run(ctx, au, nil, []string{"import", tarPath, image}, nil, nil, said); err != nil {
-		t.Skipf("NOT MEASURED: podman import as the app's user: %v (%s)", err, said.String())
-	}
-	_ = os.Remove(tarPath)
+	a.importImage(t, ctx, image)
 
-	c := Container{Name: name, Image: image, UID: u.UID, GID: u.GID, DataDir: home, Hold: hold}
+	c := a.container(image, hold)
 	// Fatal and not a skip: the import above has proved that podman works here
 	// for this user, so a create or start that fails is this change broken
 	// (the data folder, its check in Create, the --volume) - and a skip would

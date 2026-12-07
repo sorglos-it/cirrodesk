@@ -4,6 +4,7 @@ import { test, expect } from "../fixtures/page.js";
 import { vectors } from "../fixtures/vectors.js";
 
 const core = vectors("core.json");
+const backup = vectors("core-backup.json");
 const ui = vectors("uiproof.json");
 
 // ---------------------------------------------------------- the Go side
@@ -30,6 +31,7 @@ const goSource = (path) =>
 const GO = [
   ["core", goSource("core/core.go")],
   ["core", goSource("core/results.go")],
+  ["core", goSource("core/backup.go")],
   ["session", goSource("session/session.go")],
   ["store", goSource("store/catalog.go")],
   ["trust", goSource("trust/trust.go")],
@@ -89,8 +91,15 @@ function goValue(expr, pkg = "core", seen = new Set()) {
 // The action table of shared/core/core.go, cell by cell. The params column is
 // skipped: it is a Go constructor and has no value the shell could hold.
 function goActions() {
-  const start = CORE_GO.indexOf("var actions = []Action{");
-  const block = CORE_GO.slice(start, CORE_GO.indexOf("\n}\n", start));
+  return [...goTable(CORE_GO, "var actions = []Action{"),
+    // core/backup.go appends its rows to the table in its init.
+    ...goTable(goSource("core/backup.go"), "var backupActions = []Action{")];
+}
+
+function goTable(src, head) {
+  const start = src.indexOf(head);
+  expect(start, `shared/core holds ${head}`).toBeGreaterThan(-1);
+  const block = src.slice(start, src.indexOf("\n}\n", start));
   const rows = [];
   for (const line of block.split("\n")) {
     const t = line.trim();
@@ -192,6 +201,64 @@ test("every example result of core.json is read", async ({ shell }) => {
     return out;
   }, core);
   for (const [key, value] of Object.entries(got)) expect(value, key).toBe(true);
+});
+
+// cd.backup has its examples in a file of their own, written by Go's
+// TestBackupExamples. The restore-app entry there is its params, so it is
+// written by encodeParams and must come out as the very bytes Go marshalled.
+test("every example of core-backup.json is read, strictly", async ({ shell }) => {
+  const got = await shell.evaluate(async (d) => {
+    const c = await import("/assets/js/contracts/core.js");
+    const enc = (v) => new TextEncoder().encode(JSON.stringify(v));
+    const reads = (action, v) => {
+      try {
+        c.parseResult(action, enc(v));
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const out = {};
+    for (const [key, value] of Object.entries(d)) {
+      const [app, service, name] = key.split("/");
+      const action = c.lookup(app, service, name);
+      if (name === "restore-app") {
+        out[key] = new TextDecoder().decode(c.encodeParams(action, value)) === JSON.stringify(value);
+        continue;
+      }
+      out[key] = reads(action, value);
+    }
+    // As core.go reads it: a field nobody knows, one written in another case
+    // and a run that is a path are each the end of the whole answer.
+    const list = c.lookup("cd.backup", "controller", "list");
+    const good = d["cd.backup/controller/list"];
+    const job = { ...good.job };
+    out.refused = [
+      reads(list, { ...good, extra: 1 }),
+      reads(list, { ...good, KeyId: good.keyId }),
+      reads(list, { ...good, job: { ...job, path: "/etc" } }),
+      reads(list, { ...good, runs: [{ ...good.runs[0], run: "../2026-12-06T121000Z" }] }),
+      reads(list, { ...good, runs: [{ ...good.runs[0], run: "2026-02-30T121000Z" }] }),
+      reads(list, { ...good, runs: [{ ...good.runs[0], parts: [{ part: "app:../etc", size: 1 }] }] }),
+      reads(list, { ...good, job: { ...job, state: "halb" } }),
+      reads(list, { ...good, keyId: "B23E9DF0D7BF7B72" }),
+      reads(list, { ...good, free: -1 }),
+      reads(c.lookup("cd.backup", "api", "backup"), { run: "2026-12-06T121000Z", folder: "x" }),
+    ];
+    // A message the shell cannot show as text leaves the rest of the list.
+    const soft = c.parseResult(list, enc({ ...good, job: { ...job, state: "error", message: "a\u0000b" } }));
+    out.softened = soft.job.message === "" && soft.runs.length === 1;
+    const restore = c.lookup("cd.backup", "controller", "restore-app");
+    out.badParams = [
+      { run: "../x", app: "org.sorglos.terminal" }, { run: "2026-12-06T121000Z", app: "cd.users" },
+      { run: "2026-12-06T121000Z" },
+    ].map((p) => c.validateParams(restore, p));
+    return out;
+  }, backup);
+  for (const key of Object.keys(backup)) expect(got[key], key).toBe(true);
+  expect(got.refused).toEqual(new Array(10).fill(false));
+  expect(got.softened).toBe(true);
+  expect(got.badParams).toEqual([false, false, false]);
 });
 
 // A8a: a database node is named by its host:port, every other part by its
@@ -348,6 +415,8 @@ test("shellOpens and critical decide for every row as Go decides", async ({ shel
         "upload": c.critical(c.lookup("cd.store", "api", "upload"), null),
         "delete kept data": c.critical(c.lookup("cd.store", "controller", "delete-data"), { app: "org.a.b" }),
         "list users": c.critical(c.lookup("cd.users", "api", "list"), null),
+        "restore an app": c.critical(c.lookup("cd.backup", "controller", "restore-app"),
+          { run: "2026-12-06T121000Z", app: "org.a.b" }),
       },
       // Neither answers with an exception for something that is no action.
       nothing: [c.shellOpens(null), c.shellOpens({}), c.critical(null, null), c.critical(undefined, {})],
@@ -366,7 +435,7 @@ test("shellOpens and critical decide for every row as Go decides", async ({ shel
   expect(got.named).toEqual({
     "activate without grants": false, "activate with root": true,
     "uninstall, keep data": false, "uninstall, delete data": true,
-    "upload": true, "delete kept data": true, "list users": false,
+    "upload": true, "delete kept data": true, "list users": false, "restore an app": true,
   });
   expect(got.nothing).toEqual([false, false, false, false]);
   expect(got.lookup).toEqual({
@@ -390,7 +459,8 @@ test("shellOpens and critical decide for every row as Go decides", async ({ shel
     const opens = go.service === "api" || go.root;
     const critical = go.name === "uninstall"
       ? true
-      : go.app === "cd.store" && (go.name === "upload" || go.name === "delete-data");
+      : go.app === "cd.store" && (go.name === "upload" || go.name === "delete-data")
+        || go.app === "cd.backup" && go.name === "restore-app";
     return r.opens !== opens || r.critical !== critical;
   }).map((r) => `${r.app}/${r.service}/${r.name}`);
   expect(wrong).toEqual([]);
@@ -653,4 +723,40 @@ test("validateParams holds the rules of Go's Validate methods", async ({ shell }
     "no action at all": false,
     "parameters that are no object": false,
   });
+});
+
+// A run is named by the second it started, UTC, and validRun is the mirror of
+// Go's backup.ValidRun. The answers below are Go's own, measured by calling
+// backup.ValidRun on each string. The years 0 to 99 are the trap: Date.UTC
+// reads them as 1900 to 1999, and a mirror built on it refuses what Go takes.
+const RUNS = [
+  ["2026-12-06T121000Z", true],
+  ["0000-01-01T000000Z", true],
+  ["0099-12-31T235959Z", true],
+  ["0100-01-01T000000Z", true],
+  ["0001-01-01T000000Z", true],
+  ["9999-12-31T235959Z", true],
+  // Leap days: year 0 and 400 have one, 99 and 100 do not.
+  ["0000-02-29T000000Z", true],
+  ["0400-02-29T235959Z", true],
+  ["0100-02-29T000000Z", false],
+  ["0099-02-29T000000Z", false],
+  ["2024-02-29T000000Z", true],
+  ["2026-02-29T000000Z", false],
+  // A second that does not exist, a spelling that is not the layout.
+  ["2026-12-06T240000Z", false],
+  ["2026-12-06T120060Z", false],
+  ["2026-12-06T121000z", false],
+  ["2026-12-06T121000Z\n", false],
+  ["+2026-12-06T121000Z", false],
+  ["../2026-12-06T121000Z", false],
+];
+
+test("validRun answers as Go's backup.ValidRun, the years 0 to 99 included", async ({ shell }) => {
+  const got = await shell.evaluate(async (runs) => {
+    const c = await import("/assets/js/contracts/core.js");
+    return { runs: runs.map(([s]) => c.validRun(s)), notString: [c.validRun(5), c.validRun(null), c.validRun(undefined)] };
+  }, RUNS);
+  expect(got.runs).toEqual(RUNS.map(([, ok]) => ok));
+  expect(got.notString).toEqual([false, false, false]);
 });

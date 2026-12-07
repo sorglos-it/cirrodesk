@@ -116,6 +116,10 @@ const APPS = [
     width: 760, height: 520, actions: [], state: "ok", core: true, node: "",
   },
   {
+    id: "cd.backup", name: "Sicherung", version: "1.0.0", icon: "", entry: "",
+    width: 760, height: 520, actions: [], state: "ok", core: true, node: "",
+  },
+  {
     id: TERMINAL, name: "Terminal", version: VERSION, icon: "", entry: "index.html",
     width: 600, height: 360, actions: ["shell"], state: "ok", core: false, node: "pi-1",
   },
@@ -345,13 +349,12 @@ function terminalStream(h) {
     },
   };
   // A controller that fell over: the channel ends without an "ok". The text is
-  // the one wire.message gives for E_UNREACHABLE; the real close carries the
-  // code as well, and nothing on the app's side reads either.
+  // the one wire.message gives for E_UNREACHABLE; the code is terminalCode.
   // An ending with no sentence at all is sent with no second argument, and
   // not with "": that is what the real bridge does for a close that carries
   // none (public/assets/cd.js hands m.message on as it is).
   if (h.cut) {
-    setTimeout(() => (h.said === "" ? s.onClose?.("error") : s.onClose?.("error", h.said)), 0);
+    setTimeout(() => (h.said === "" ? s.onClose?.("error") : s.onClose?.("error", h.said, h.code)), 0);
   }
   return s;
 }
@@ -468,6 +471,9 @@ async function world(knobs) {
 //            shell sends one since 23.10.2026 (shell/appframe.js,
 //            whyOpenFailed); "" is the ending that carries none, which is
 //            what the app has to stay readable for.
+//   terminalCode   - the code of the contract that ending carries (E_IDLE,
+//            E_UNREACHABLE ...), handed on as the real channel does
+//            (net/world.js, appStream). "" is an ending with no code.
 //
 // The proof is always signed over the archive the hooks produced, except for
 // swapUI: otherwise a case meant for the entry rule would die at the checksum
@@ -482,6 +488,7 @@ function hooks() {
     echo: t.terminalEcho !== false,
     cut: t.terminalCut === true,
     said: typeof t.terminalSaid === "string" ? t.terminalSaid : "Dienst nicht erreichbar.",
+    code: typeof t.terminalCode === "string" ? t.terminalCode : "",
     openFails: typeof t.openFails === "string" ? t.openFails : "",
     openFailsCode: typeof t.openFailsCode === "string" ? t.openFailsCode : "",
   };
@@ -544,6 +551,14 @@ const NODES = [
   { node: "pi-2", kind: "controller", online: false, roles: ["services"], version: "1.0.0", arch: "arm64" },
   { node: "api-1", kind: "controller", online: true, roles: ["api"], version: "1.0.0", arch: "amd64" },
 ];
+// The runs of this world (cd.backup), as core-backup.json has them: the API
+// with its own database, and pi-1 with its state and the terminal's data.
+const RUN = "2026-12-06T121000Z";
+const backupList = (program, parts) => ({
+  keyId: "b23e9df0d7bf7b72", free: 21474836480, runs: [{ run: RUN, program, parts }],
+});
+// knob backupProgram: the program name of every run, a text the machine writes.
+const programOf = (knobs, name) => typeof knobs.backupProgram === "string" ? knobs.backupProgram : name;
 const UPDATES = [
   { target: "cd-web", node: "web-1", installed: "1.0.0", available: "1.1.0",
     sha256: b64encode(new Uint8Array(32).fill(6)), key: "", mode: "semi", window: "", state: "downloaded" },
@@ -745,8 +760,61 @@ export async function fakeWorld() {
     }
   };
 
+  // cd.backup. knob backupRefuse: the code backup and restore-app of a
+  // controller are refused with, knob listRefuse the code of its list, knob
+  // backupSaid the sentence under either (only a general code lets it
+  // through, as at the real channel); knobs backupMessage and backupProgram
+  // are the message of a listed job and the program of every run, texts the
+  // machine writes; knob backupRunning keeps a job running
+  // for the next n lists; knob apiBackupNone is an API on MariaDB, which has
+  // nothing of its own to back up. window.__cdBackup holds the job and every
+  // list asked for (node and time), so a case can see what was asked and when.
+  const backup = { lists: [], job: null, running: Number.isInteger(knobs.backupRunning) ? knobs.backupRunning : 0 };
+  window.__cdBackup = backup;
+  const refuseBackup = (code) => {
+    if (typeof code === "string" && code !== "") {
+      throw new ChannelError(code, typeof knobs.backupSaid === "string" ? knobs.backupSaid : "");
+    }
+  };
+  const taskParams = (taskBytes) => {
+    try {
+      return JSON.parse(fromUtf8(parseTask(parseEnvelope(taskBytes, MAX_TASK).payload).params));
+    } catch {
+      return {};
+    }
+  };
+
   const results = {
     __proto__: null,
+    "cd.backup/api/list": async () => {
+      if (knobs.apiBackupNone === true) throw new ChannelError(CODES.NOTFOUND, "");
+      return enc.encode(JSON.stringify(backupList(programOf(knobs, "cd-api 1.0.0"), [{ part: "api", size: 8192 }])));
+    },
+    "cd.backup/api/backup": async () => enc.encode(JSON.stringify({ run: RUN })),
+    "cd.backup/controller/list": async (_body, _params, taskBytes) => {
+      backup.lists.push({ node: parseTask(parseEnvelope(taskBytes, MAX_TASK).payload).node, at: Date.now() });
+      refuseBackup(knobs.listRefuse);
+      const l = backupList(programOf(knobs, "cd-controller 1.0.0"), [{ part: "state", size: 4096 },
+        { part: "app:" + TERMINAL, size: 1048576, appVersion: VERSION }]);
+      if (backup.job !== null) {
+        if (backup.running > 0) backup.running--;
+        else backup.job.state = "ok";
+        l.job = { ...backup.job };
+        if (typeof knobs.backupMessage === "string") l.job.message = knobs.backupMessage;
+      }
+      return enc.encode(JSON.stringify(l));
+    },
+    "cd.backup/controller/backup": async () => {
+      refuseBackup(knobs.backupRefuse);
+      backup.job = { kind: "backup", run: RUN, state: "running", started: 1796558600 };
+      return enc.encode(JSON.stringify({ run: RUN }));
+    },
+    "cd.backup/controller/restore-app": async (_body, _params, taskBytes) => {
+      refuseBackup(knobs.backupRefuse);
+      const p = taskParams(taskBytes);
+      backup.job = { kind: "restore-app", run: p.run, app: p.app, state: "running", started: 1796558600 };
+      return enc.encode(JSON.stringify({ run: p.run }));
+    },
     "cd.desktop/apps": async () => enc.encode(JSON.stringify(APPS)),
     "cd.desktop/ui-proof": async (_body, params) => await proofFor(appOf(params), uiHashes()),
     // The second factor of this world's admin, with the API's three rules
@@ -754,10 +822,15 @@ export async function fakeWorld() {
     // begun secret right or wrong, and off counts wrong codes like a login -
     // two are free, from the third on even the right code is E_LOCKED. The one
     // code that counts is window.__cdTOTPCode; nobody here computes a TOTP.
-    "cd.desktop/me": async () => enc.encode(JSON.stringify({
-      id: admin.id, name: admin.name, roles: admin.roles, admin: true, passwordLogin: true,
-      totp: factor.on, level,
-    })),
+    // Test hook factor.meDown: "who am I" fails from then on, so a case can
+    // take the answer away that totp.js asks for after a refused off.
+    "cd.desktop/me": async () => {
+      if (factor.meDown === true) throw new ChannelError(CODES.UNREACHABLE, "");
+      return enc.encode(JSON.stringify({
+        id: admin.id, name: admin.name, roles: admin.roles, admin: true, passwordLogin: true,
+        totp: factor.on, level,
+      }));
+    },
     "cd.desktop/totp-begin": async () => {
       // Knob totpBeginHeld: the answer waits until a case calls
       // window.__cdTOTPGo(), so the window can be closed while begin runs.
@@ -864,6 +937,14 @@ export async function fakeWorld() {
       return enc.encode("{}");
     },
     "cd.store/install": async () => enc.encode("{}"),
+    // knobs.refuseMigrate is the code a migration ends with, as a controller
+    // whose cd-api migrate did not run through answers (update.ErrMigrate).
+    "cd.store/migrate": async () => {
+      if (typeof knobs.refuseMigrate === "string" && knobs.refuseMigrate !== "") {
+        throw new ChannelError(knobs.refuseMigrate, "");
+      }
+      return enc.encode("{}");
+    },
     // The upload is the one answer this stand-in WORKS OUT instead of making
     // up: it reads the package the shell streamed with the same
     // pack.packageUI the shell used. So an answer that agrees is an answer
@@ -952,7 +1033,7 @@ export async function fakeWorld() {
         body: b64encode(body),
       });
       if (refused !== null) throw refused;
-      const make = results[`${app}/${name}`];
+      const make = results[`${app}/${service}/${name}`] ?? results[`${app}/${name}`];
       if (make === undefined) throw new Error(`fake-link: nothing for ${app}/${service}/${name}`);
       return await make(body, params, o.taskBytes);
     },

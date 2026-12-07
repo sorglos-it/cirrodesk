@@ -594,7 +594,12 @@ const NEEDS_X25519 = [
 // the task of an app's own channel and one from core.refusedField. The number
 // is the sum and not one of the two - a merge that kept either would count
 // what the other added as "not in the list".
-const CALLABLES = 218;
+//
+// 220 since 06.12.2026: core.validRun and core.appOfPart, with the window of
+// cd.backup. Both take a string - the name of a run, the name of a part - and
+// refuse anything else before they read it, so neither brings a line to
+// ENTRIES; what they accept is held by core.spec.js against core-backup.json.
+const CALLABLES = 220;
 
 // The classes whose methods the walk reaches. A method needs an instance, and
 // an instance cannot be guessed: a Transport is handed two cipher states that
