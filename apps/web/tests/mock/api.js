@@ -247,6 +247,36 @@ function withAssetWalls(url, headers) {
   return out;
 }
 
+// A TRACE FOR THE ONE HANG NOBODY COULD PLACE (U28 in docs/was-fehlt.md).
+// Twice a WebKit page.goto got not one byte of the head back, while php -S had
+// taken the request and closed it within a millisecond; the logs could not
+// tell whether the answer stopped before proxy() had it, inside res, or after
+// the socket. So an answer to the browser that closes without "finish" writes
+// one line to stderr - which Playwright puts into the job log next to the
+// [WebServer] lines of PHP. It is a diagnosis and changes nothing the proxy
+// does. bytesWritten counts the whole browser connection, earlier answers
+// on it included.
+function stamp() {
+  return new Date().toISOString().slice(11, 23);
+}
+
+function proxyTrack(req, res) {
+  const track = { req: stamp(), phpHead: "-", phpEnd: "-", phpError: null };
+  const socket = req.socket;
+  res.on("close", () => {
+    // Not for the font: a browser drops a font load it no longer needs, and in
+    // a green run (CI 47760947781) that was 12 of the 17 lines, all firefox.
+    // Every other path stays in, the language files too, because which ones
+    // can end like the hang is exactly what nobody knows yet.
+    if (res.writableFinished || String(req.url).startsWith("/assets/vendor/inter/")) return;
+    process.stderr.write(`${new Date().toISOString()} proxy: closed without finish`
+      + ` ${req.method} ${String(req.url).split("?")[0]} req ${track.req}`
+      + ` php-head ${track.phpHead} php-end ${track.phpEnd}`
+      + ` php-error ${track.phpError ?? "-"} bytesWritten ${socket?.bytesWritten ?? "-"}\n`);
+  });
+  return track;
+}
+
 // The GUID of RFC 6455, section 1.3. It is NOT written from memory: the line
 // below is held against the RFC's own example on every start (accept()), and
 // it was wrong for the first three hours of this file - "…-95CA-5AB0DC85B11F"
@@ -1743,10 +1773,14 @@ export async function startMockAPI({ world, port, phpPort }) {
       res.end("Not Found\n");
       return;
     }
+    const track = proxyTrack(req, res);
     const out = httpRequest({
       host: "127.0.0.1", port: phpPort, method: req.method, path: req.url,
       headers: { ...req.headers, host: `127.0.0.1:${phpPort}` },
     }, (answer) => {
+      track.phpHead = stamp();
+      answer.on("end", () => { track.phpEnd = stamp(); });
+      answer.on("error", (e) => { track.phpError ??= e.code ?? "error"; });
       res.writeHead(answer.statusCode, withAssetWalls(req.url, answer.headers));
       // An answer cut short (fewer bytes than announced, or a reset) is dropped
       // by Node without a word while nobody listens for "error", and pipe()
@@ -1756,7 +1790,8 @@ export async function startMockAPI({ world, port, phpPort }) {
       answer.on("error", () => res.destroy());
       answer.pipe(res);
     });
-    out.on("error", () => {
+    out.on("error", (e) => {
+      track.phpError ??= e.code ?? "error";
       // Once the head is out a 502 cannot be said any more: writeHead would
       // throw here and take the whole mock - and every later case - down.
       if (res.headersSent) { res.destroy(); return; }

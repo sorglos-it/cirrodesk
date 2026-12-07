@@ -2,25 +2,24 @@ package server
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/guard"
-	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/relay"
+	"github.com/sorglos-it/cirrodesk/shared/dbapi"
 )
-
-// licenceRoundWait bounds one round of pushing a node's licences after one was
-// taken. It is relay.CallTimeout and not less: pushLicense runs each call on
-// its own CallTimeout, so this deadline only reaches the reads between calls,
-// and a shorter one would end a round while its first call may still answer.
-const licenceRoundWait = relay.CallTimeout
 
 // licencePush runs the pushes that a taken licence starts (A32), apart from
 // the call that took it: the admin's answer never waits for a controller.
 //
 // At most one round runs per node. A licence taken while one runs only marks
 // that one more round follows, and that round reads the licences afresh, so an
-// older licence can never overtake a newer one. Nothing outlives the server:
+// older licence can never overtake a newer one. A round has no deadline of its
+// own (P356-1): each call has relay.CallTimeout, a silent node ends the round
+// after one of them, and the reads have dbwait.Round -- so a round ends, and a
+// node that answers slowly still gets the licence at the back of the list,
+// which is the one just taken as often as not. Nothing outlives the server:
 // rounds run on the context serve hands to start, and close marks the end
 // under the same lock as every wg.Add, so no round starts once Wait runs.
 type licencePush struct {
@@ -74,9 +73,7 @@ func (p *licencePush) run(node string, round func(ctx context.Context, node stri
 			// A panic ends this round, not the node's pushes for good: the
 			// mark below still clears.
 			defer func() { _ = guard.Hit(recover(), "server.licencePush", 0) }()
-			ctx, cancel := context.WithTimeout(p.ctx, licenceRoundWait)
-			defer cancel()
-			round(ctx, node)
+			round(p.ctx, node)
 		}()
 		p.mu.Lock()
 		again := p.running[node]
@@ -95,6 +92,11 @@ func (p *licencePush) run(node string, round func(ctx context.Context, node stri
 // row is read here; the push itself never runs in the admin's call.
 func (s *Server) licenceTaken(ctx context.Context, app string) {
 	a, err := s.st.S.DB.AppGet(ctx, app)
+	if errors.Is(err, dbapi.ErrNotFound) {
+		// A licence may come before its app is installed: that app runs
+		// nowhere yet, as a row without a node does, and is no warning.
+		return
+	}
 	if err != nil {
 		slog.Warn("the node of a taken licence could not be read", "app", app, "error", err)
 		return

@@ -590,10 +590,14 @@ jobs:
       - name: zaehlen - bestanden / rot / uebersprungen
         if: always()
         run: |
-          # TestConformance, its 14 subtests, TestAccountRights and
-          # TestTheClusterRefusesAStrangeCAOrName with its 2 subtests are 19 cases
-          # (measured against a node on 06.12.2026: 19 passed, 0 skipped).
-          CD_COUNT_FLOOR=19 bash tools/ci-count.sh "${{ runner.temp }}/mariadb.json" "MariaDB, ein Knoten, TLS 1.3"
+          # The floor is what the run counted against a node: TestConformance and
+          # every subtest of dbtest.Run, TestAccountRights, and
+          # TestTheClusterRefusesAStrangeCAOrName with its subtests. A subtest
+          # added to dbtest.Run, or a case that matches the -run above, makes
+          # the real number larger, and the floor goes up in the same change.
+          # Measured on main ba9541bd (run 47763714736, 07.12.2026): 21 cases,
+          # 21 passed, 0 skipped.
+          CD_COUNT_FLOOR=21 bash tools/ci-count.sh "${{ runner.temp }}/mariadb.json" "MariaDB, ein Knoten, TLS 1.3"
           if grep -q '"Action":"skip"' "${{ runner.temp }}/mariadb.json"; then
             echo "::error title=mariadb::a case skipped itself - the conformance run measured nothing"
             exit 1
