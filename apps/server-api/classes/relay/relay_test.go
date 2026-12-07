@@ -716,6 +716,12 @@ func TestTheShellsCloseTravelsUnchanged(t *testing.T) {
 	// A CLOSE of the shell is passed on as it stands, and a CLOSE with status
 	// ok is the case that catches the obvious shortcut: a relay that carries
 	// only the code has no code to carry here and would invent one.
+	//
+	// The shell gets exactly one CLOSE back, status ok, and its number is free
+	// afterwards. Until U39 this case said the opposite -- "the shell hears
+	// nothing back" -- and the contract asks for an answer to every CLOSE
+	// (shared/README.md, "Schließen"): without it the number stayed taken, and
+	// a session ran out of numbers after wire.MaxSessionChannels windows.
 	for _, want := range []wire.Close{{Status: wire.StatusOK}, wire.Error(wire.CodeExit)} {
 		rl := newRelay()
 		sh, hop := newShell(), newHop(wire.MaxTunnelChannels)
@@ -740,11 +746,100 @@ func TestTheShellsCloseTravelsUnchanged(t *testing.T) {
 		if got != want {
 			t.Errorf("CLOSE on the tunnel %+v, want %+v", got, want)
 		}
-		// The shell said it, so the shell hears nothing back.
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the channel was still running after 5 s")
+		}
+		var answers []ev
 		for _, ev := range sh.events() {
 			if ev.kind == "closecode" || ev.kind == "close" {
-				t.Errorf("the shell was answered with %+v %q", ev.cl, ev.code)
+				answers = append(answers, ev)
 			}
+		}
+		if len(answers) != 1 || answers[0].kind != "close" ||
+			answers[0].cl != (wire.Close{Status: wire.StatusOK}) {
+			t.Errorf("the shell was answered with %+v, want one CLOSE with status ok", answers)
+		}
+		if _, ok := sh.tbl.Get(c.Num); ok {
+			t.Errorf("number %d is still taken in the session table", c.Num)
+		}
+	}
+}
+
+func TestTheShellsCloseIsAnsweredBeforeTheTunnel(t *testing.T) {
+	// The shell first, then the tunnel: the controller here never answers the
+	// CLOSE on the tunnel, so endHop waits the whole drain. The shell's answer
+	// must not wait with it.
+	rl := &Relay{Drain: 10 * time.Second}
+	sh, hop := newShell(), newHop(wire.MaxTunnelChannels)
+	fw := forwarded(t, rawOpen(t, "vendor.app", "main", "run", true), "c1")
+	c := sh.channel(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan wire.Code, 1)
+	go func() { done <- rl.ForwardRaw(ctx, sh, c, hop, fw) }()
+	hop.await(t, "open")
+	hop.send(grant(wire.MinWindow, handshake()))
+	sh.await(t, "grant")
+	payload, err := json.Marshal(wire.Close{Status: wire.StatusOK})
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	sh.send(t, c, wire.Frame{Type: wire.TypeClose, Channel: c.Num, Payload: payload})
+	hop.await(t, "close")
+	// await gives up after 5 s, half the drain: an answer that waits for
+	// endHop is not there by then.
+	if e := sh.await(t, "close"); e.cl != (wire.Close{Status: wire.StatusOK}) {
+		t.Fatalf("the shell was answered with %+v", e.cl)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the channel did not end with its context")
+	}
+}
+
+func TestTheShellCanCloseMoreChannelsThanItMayHold(t *testing.T) {
+	// Twice wire.MaxSessionChannels rounds of "open, the shell closes", each
+	// on a number of its own, in one session table. A number the relay never
+	// gives back makes the table refuse round wire.MaxSessionChannels+1 with
+	// ErrLimit -- which in browser.Session ends the whole link, not only the
+	// channel.
+	rl := newRelay()
+	sh, hop := newShell(), newHop(wire.MaxTunnelChannels)
+	fw := forwarded(t, rawOpen(t, "vendor.app", "main", "run", true), "c1")
+	payload, err := json.Marshal(wire.Close{Status: wire.StatusOK})
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	for i := range 2 * wire.MaxSessionChannels {
+		// A fresh recorder per round, because await takes the first event of
+		// a kind it ever saw. The last round's channel has ended (done below),
+		// so nothing writes into the old one any more.
+		sh.recorder, hop.recorder = newRecorder(), newRecorder()
+		c, err := sh.tbl.Open(uint32(i+1), wire.DefaultWindow)
+		if err != nil {
+			t.Fatalf("round %d: the session table refused a number: %v", i+1, err)
+		}
+		done := make(chan wire.Code, 1)
+		go func() { done <- rl.ForwardRaw(context.Background(), sh, c, hop, fw) }()
+		o := hop.await(t, "open")
+		g := grant(wire.MinWindow, handshake())
+		g.Channel = o.num
+		hop.send(g)
+		sh.await(t, "grant")
+		sh.send(t, c, wire.Frame{Type: wire.TypeClose, Channel: c.Num, Payload: payload})
+		hc := hop.await(t, "close")
+		hop.send(wire.Frame{Type: wire.TypeClose, Channel: hc.num, Payload: payload})
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("round %d: the channel was still running after 5 s", i+1)
+		}
+		if _, ok := sh.tbl.Get(c.Num); ok {
+			t.Fatalf("round %d: number %d is still taken", i+1, c.Num)
 		}
 	}
 }

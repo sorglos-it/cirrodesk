@@ -156,7 +156,15 @@ func (s *fakeShell) SendEOF(_ context.Context, c *link.Channel) error {
 	return nil
 }
 
-func (s *fakeShell) CloseWith(_ context.Context, c *link.Channel, cl wire.Close) error {
+// CloseWith answers the error of a ctx that has ended and records nothing.
+// It holds the relay to the outer ctx for its answer to the shell (U39):
+// pctx is cancelled by then, and whether a write survives a cancelled
+// context is the link's business (U42), not something the relay may lean on.
+// Without it, a relay that answered with pctx would pass every case here.
+func (s *fakeShell) CloseWith(ctx context.Context, c *link.Channel, cl wire.Close) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	s.add(ev{kind: "close", num: c.Num, cl: cl})
 	c.SentClose()
 	return nil
