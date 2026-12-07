@@ -102,6 +102,13 @@ jobs:
       - name: zaehlwerk selbst pruefen
         run: bash tools/ci-count-test.sh
 
+      # The fuzz job below keeps what a red target said and the input it found.
+      # This runs the script against a target that is red on purpose, so that
+      # "the finding survives" is measured here and not first wanted at the next
+      # real finding (FuzzUnpack, 06.12.2026: only the last five lines were left).
+      - name: fuzz-skript selbst pruefen
+        run: bash tools/ci-fuzz-test.sh
+
       - name: check.sh
         env:
           # check.sh writes the JSON stream of its own test run here instead of
@@ -260,6 +267,19 @@ jobs:
           FUZZTIME: ${{ github.event.inputs.fuzztime || '5' }}
           SHARD: ${{ matrix.shard }}
         run: bash tools/ci-fuzz.sh
+      # A red target writes its input into the checkout of this runner, and the
+      # log kept only the last five lines of its output: both went with the
+      # runner (FuzzUnpack, 06.12.2026). tools/ci-fuzz.sh now collects the whole
+      # output and the new input in fuzz-funde/; this keeps them for a week.
+      # if: failure() only, so a green run uploads nothing.
+      - name: funde hochladen
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-funde-shard${{ matrix.shard }}
+          path: fuzz-funde/
+          retention-days: 7
+          if-no-files-found: ignore
 
   # ---------------------------------------------------------------- web
   # The Playwright suite ran in NO step of this file until 3.11.2026, and that
