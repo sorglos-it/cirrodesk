@@ -198,9 +198,10 @@ mehr sucht. Jeder Punkt kommt aus dem Bericht der Aufgabe, die ihn gemessen hat.
    Antwort des Datenbankpakets darauf ist `busyTimeout` 10 s plus Wiederholung. Wer zwei
    Controller auf eine Datei lässt, muss das zuerst messen. (Punkt 32.)
 4. **Die Abbild-Referenz fehlt in `dbapi.App`** (Punkt 24). Verliert eine App beim Update ihre
-   Dienste, bleibt ihr Abbild liegen — im **Datenverzeichnis** der App, und `DataSize` zählt es
-   als Benutzerdaten mit. Ein Verwalter liest vor dem Löschen eine Zahl, die etwas anderes zählt,
-   als ihr Name sagt. Die Lösung ist eine Änderung im eingefrorenen `shared/`.
+   Dienste, bleibt ihr Abbild liegen — im **Datenverzeichnis** der App, und `KeptSize` zählt es
+   mit. Das ist seit #372 gewollt (U23, Protokoll des Entwurfs, 07.12.): Gezählt wird, was
+   `delete-data` freigibt, und ein liegengebliebenes Abbild liegt dort. Die Referenz selbst in
+   `dbapi.App` zu ergänzen ist eine Änderung im eingefrorenen `shared/`.
 5. **Die Lizenz hält keinen App-Kanal auf.** `license.Allowed` ist gebaut und gemessen und
    hängt im Startweg (`node.run` → `Licensed`, `node.Restore`) — aber **nicht** in
    `serve/app.go`. Die Stelle ist im Code benannt („here the licence of the app belongs"), und
