@@ -256,10 +256,10 @@ func (s *store) OncePurge(ctx context.Context, now int64) error {
 //
 // That the same owner may take it again with the very same time rests on the
 // driver counting matched rows and not changed ones, the same as put. On
-// MariaDB that is the ClientFoundRows flag of the DSN; no MariaDB connection
-// is opened anywhere in this repository yet, so nothing sets it today, and
-// whoever writes that DSN has to. Without it this method gives false where it
-// should give true, and SQLite never shows it: it counts every row its UPDATE
+// MariaDB that is the ClientFoundRows flag of the DSN, which nodeConfig in
+// classes/mariadb sets today, and every other DSN written for this store has
+// to set as well. Without it this method gives false where it should give
+// true, and SQLite never shows it: it counts every row its UPDATE
 // went through.
 func (s *store) LockTake(ctx context.Context, name, owner string, now, until int64) (bool, error) {
 	if name == "" || owner == "" || until <= now || !okKey(name) || !okText(owner) {

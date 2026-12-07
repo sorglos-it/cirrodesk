@@ -571,7 +571,7 @@ func applyOne(ctx context.Context, db *sql.DB, d sqlstore.Dialect, f File, owner
 			// and the honest answer to it is to play the file from the start,
 			// because stepping into the middle of it would skip statements
 			// this database may never have seen. What makes that safe is the
-			// step-over above, for ADD COLUMN as much as for CREATE;
+			// step-over above, for ADD as much as for CREATE;
 			// migrate's TestAColumnMigrationSurvivesASecondRun measures both
 			// shapes of the record. A slice expression here would promise a
 			// resume that one transaction does not have.
