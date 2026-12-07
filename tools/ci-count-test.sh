@@ -447,13 +447,18 @@ list_cases_exist() { # <list>... -> prints each entry without a case; returns 1 
 	return $rc
 }
 
-# The lists only work when the job hands them over: every count of the normal
-# job names the user list (the step and the report in the summary), and the
-# count of the root job names the root list.
+# The lists only work when the job hands them over. The cases of the user list
+# get a run of their own with go test -json (the stream of check.sh carries no
+# package, so on it every listed case is "not in the stream at all"): the step
+# reads the user list and runs with -json into must-user.json, every count of
+# that stream (the step and the report in the summary) is made with a CD_MUST_RUN,
+# and the count of the root job names the root list.
 lists_in_workflow() { # <workflow>
 	local w=$1 n u
-	n=$(grep -c 'ci-count.sh.*"Linux, normaler Benutzer' "$w" || true)
-	u=$(grep 'ci-count.sh.*"Linux, normaler Benutzer' "$w" | grep -c 'CD_MUST_RUN=tools/ci-must-run-user.txt' || true)
+	grep -q 'list=tools/ci-must-run-user.txt' "$w" || return 1
+	grep -q 'go test .*-json .*must-user.json' "$w" || return 1
+	n=$(grep -c 'ci-count.sh.*Muss-Faelle' "$w" || true)
+	u=$(grep 'ci-count.sh.*Muss-Faelle' "$w" | grep -c 'CD_MUST_RUN=' || true)
 	[ "$n" -ge 2 ] && [ "$n" = "$u" ] || return 1
 	grep 'ci-count.sh.*"Linux als root' "$w" | grep -q 'CD_MUST_RUN=tools/ci-must-run-root.txt' || return 1
 	return 0
@@ -590,11 +595,17 @@ dies_file() { # <name> <file> <sed program> <check fn>
 # M17, M18 (c) - a name that no case carries any more.
 dies_file user-list-renamed "$userlist" 's/TestPruneLeavesWhatItCannotRead/TestPruneLeavesWhatItCannotReadX/' list_cases_exist
 dies_file root-list-renamed "$rootlist" 's/TestAttackContainerEscape/TestAttackContainerEscapeX/' list_cases_exist
-# M19, M20, M21 (a) - a count that no longer names its list: the step, the report
-# in the summary, the count of the root job.
-dies_file user-step-without-list "$wf" '/(podman da)/s/CD_MUST_RUN=tools\/ci-must-run-user.txt //' lists_in_workflow
-dies_file user-report-without-list "$wf" '/"Linux, normaler Benutzer" 2>&1/s/CD_MUST_RUN=tools\/ci-must-run-user.txt //' lists_in_workflow
+# M19-M23 (a) - the workflow no longer hands over the list: the counting step
+# without its CD_MUST_RUN, the report in the summary without it, the count of the
+# root job without its list, the step reading another list, and the run of the
+# listed cases without -json (its stream would carry no package).
+# The $ in the single quotes is meant for the program that receives the text, not for this shell.
+# shellcheck disable=SC2016
+dies_file user-step-without-list "$wf" 's/CD_MUST_RUN=\$list //' lists_in_workflow
+dies_file user-report-without-list "$wf" '/ci-count.sh.*Muss-Faelle.*2>&1/s/CD_MUST_RUN=tools\/ci-must-run-user.txt //' lists_in_workflow
 dies_file root-step-without-list "$wf" 's/CD_MUST_RUN=tools\/ci-must-run-root.txt //' lists_in_workflow
+dies_file user-step-reads-another-list "$wf" 's/list=tools\/ci-must-run-user.txt/list=tools\/ci-must-run-root.txt/' lists_in_workflow
+dies_file user-run-without-json "$wf" 's/go test -count=1 -json -run/go test -count=1 -run/' lists_in_workflow
 
 # The control: a local name inside the awk program, renamed everywhere it
 # occurs. It changes nothing the script decides, so it MUST live. If it dies,
@@ -637,4 +648,4 @@ if [ "$fails" != 0 ]; then
 	exit 1
 fi
 # The proof is this printed line, never the exit code alone.
-echo "ci-count-test: ok (16 claims, 8 halves, 21 mutants dead, 2 controls alive)"
+echo "ci-count-test: ok (16 claims, 8 halves, 23 mutants dead, 2 controls alive)"
