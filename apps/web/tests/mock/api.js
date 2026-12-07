@@ -248,10 +248,10 @@ function withAssetWalls(url, headers) {
 }
 
 // A TRACE FOR THE ONE HANG NOBODY COULD PLACE (U28 in docs/was-fehlt.md).
-// Twice a WebKit page.goto got not one byte of the head back, while php -S had
-// taken the request and closed it within a millisecond; the logs could not
-// tell whether the answer stopped before proxy() had it, inside res, or after
-// the socket. So an answer to the browser that closes without "finish" writes
+// Several times a WebKit page.goto got not one byte of the head back, while
+// php -S had taken the request and closed it within a millisecond; the logs
+// could not tell whether the answer stopped before proxy() had it, inside
+// res, or after the socket. So an answer to the browser that closes without "finish" writes
 // one line to stderr - which Playwright puts into the job log next to the
 // [WebServer] lines of PHP. It is a diagnosis and changes nothing the proxy
 // does. bytesWritten counts the whole browser connection, earlier answers
