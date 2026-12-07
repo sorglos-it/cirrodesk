@@ -236,6 +236,21 @@ func (s *Server) ensure(ctx context.Context, app, name string, l runtime.Limits)
 		if err != nil {
 			return refuse(wire.CodeInternal), ReasonInternal
 		}
+		// The licence again, under the guard, for the same reason as the row:
+		// runApp asked it before the guard, and a licence round of node may
+		// have stopped this app since because it ran out (node.Licenses). That
+		// round holds the guard while it stops; without this question a
+		// channel that passed the first one would start the container again
+		// right after it.
+		if s.d.Licensed != nil {
+			ok, err := s.d.Licensed(ctx, row)
+			if err != nil {
+				return refuse(wire.CodeInternal), ReasonLicenseIO
+			}
+			if !ok {
+				return refuse(wire.CodeLicense), ReasonLicense
+			}
+		}
 	}
 	if s.d.Prepare != nil {
 		if err := s.d.Prepare(ctx, app); err != nil {

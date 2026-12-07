@@ -126,7 +126,7 @@ fern() {
 		# shellcheck disable=SC2086
 		ssh -i "$SSH_KEY" $SSH_OPTS "$ziel" "$@"
 	else
-		# shellcheck disable=SC2086
+		# shellcheck disable=SC2086,SC2029
 		ssh $SSH_OPTS "$ziel" "$@"
 	fi
 }

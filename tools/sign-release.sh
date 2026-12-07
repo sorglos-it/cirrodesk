@@ -30,7 +30,7 @@ unset PS4 2>/dev/null || true
 LC_ALL=C
 export LC_ALL
 
-self=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+self=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 verify="$self/../shared/testdata/release/verify.sh"
 
 die() {
@@ -46,9 +46,9 @@ key=$2
 [ -f "$key" ] || die "no such key file: $key"
 [ -f "$verify" ] || die "verify.sh is missing: $verify"
 
-dir=$(CDPATH= cd -- "$dir" && pwd)
+dir=$(CDPATH='' cd -- "$dir" && pwd)
 # The key must not live in the directory that gets published.
-case $(CDPATH= cd -- "$(dirname -- "$key")" && pwd) in
+case $(CDPATH='' cd -- "$(dirname -- "$key")" && pwd) in
 "$dir" | "$dir"/*) die "the key lies in the release directory; move it out first" ;;
 esac
 

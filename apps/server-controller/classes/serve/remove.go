@@ -114,7 +114,20 @@ func (o *openApps) of(app string) []*link.Channel {
 // guard before its container is asked about (Server.ensure), and the guard is
 // what the removal holds while it calls this.
 func (s *Server) hangup(app string) {
+	s.closeAll(app, wire.CodeForbidden)
+}
+
+// EndUnlicensed ends every channel open to app with E_LICENSE: its licence ran
+// out past its grace while the channel ran, and a licence round of node stops
+// the container next (node.Licenses). The caller holds the guard of the app,
+// so a channel that enters the list after this call meets the licence again in
+// Server.ensure.
+func (s *Server) EndUnlicensed(app string) {
+	s.closeAll(app, wire.CodeLicense)
+}
+
+func (s *Server) closeAll(app string, code wire.Code) {
 	for _, ch := range s.open.of(app) {
-		ch.Close(wire.Error(wire.CodeForbidden))
+		ch.Close(wire.Error(code))
 	}
 }
