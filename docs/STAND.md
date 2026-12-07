@@ -42,7 +42,7 @@ ist es noch nicht** — was fehlt, steht in [`was-fehlt.md`](was-fehlt.md).
 | Was | Stand am 06.12.2026 | Gemessen mit |
 |---|---|---|
 | `main` | `25eb0635`, 2202 Commits | `git rev-list --count origin/main` |
-| Offene Pull Requests | außer dem, der diese Fassung bringt, **fünf:** #369 (U40, Kopf `a43761a3` mit allen Punkten, das Delta von cd-dbknoten geprüft), #371 (U32, die Fälle X7 und X2 kommen dazu), #372 (U23, ein Commit mit vier kleinen Punkten folgt), #373 (U43) und #375 (Web-Kommentare zu U23) | `gh pr list -R sorglos-it/cirrodesk` |
+| Offene Pull Requests | außer dem, der diese Fassung bringt, **fünf:** #369 (U40, in Zug 47), #371 (U32, die Fälle X7 und X2 kommen dazu), #372 (U23, ein Commit mit vier kleinen Punkten folgt), #373 (U43) und #375 (Web-Kommentare zu U23) | `gh pr list -R sorglos-it/cirrodesk` |
 | Zuletzt zusammengeführt | am 07.12. Zug 43 (#357, #354, #348, #361), Zug 44 (#359, #363, #364), #362, Zug 45 (#360, #367) und Zug 46 (#358, #356, #366, #365, #368, #370); davor Zug 40 (#350, #349, #352), Zug 41 (#337, #353), #351 und Zug 42 (#355); davor am 07.12. #308, #336, #339, #338, #341, #345, #344, #314, Zug 38 (#340, #342, #343, #347) und Zug 39 (#346); davor #330 und #335 in der Nacht zum 07.12., #264–#334 am 06.12. (#322 über #329), #263 am 02.12., #243–#262 am 19. und 20.11. | `gh pr list --state merged` |
 | Prüfung auf GitHub | Zug 46 (Lauf 47772958424, Zweig `zug-46`, Kopf `e4445341`) prüfte den Baum `89388b02`, den `25eb0635` hat. **Alle zehn Jobs grün**, die Fuzz-Teile laufen dort nicht. Go: 4367 Fälle, 35 übersprungen; mit `-race` 4224, 35 übersprungen; als root 1479, 9 übersprungen, die fünf Pflichtfälle liefen („must run: 5 listed, 0 did not pass“); MariaDB 21. Web: chromium 732, firefox 727, webkit 722 bestanden, je 0 rot, kein Flattern. Der Lauf auf `main` `25eb0635` (47775438812) war in allen 14 Jobs grün, auch in allen vier Fuzz-Teilen | `gh run view 47772958424`, Job-Logs |
 | Veröffentlicht | 0.2.0 (19.10.), 0.2.1 und **0.2.2** (beide 23.10.) | `gh release list` |
@@ -125,10 +125,10 @@ das Blatt gibt den Stand vom 24.10. wieder und nennt dort noch `Updater: nil`.
 3. **`FuzzUnpack` auf `main` (A33): erledigt.** Es war nur das Aufräumen des Falls, kein Ausbruch.
    Den Fall berichtigt #339, Meldung und Eingabe zeigt `tools/ci-fuzz.sh` seit #338; der Lauf
    47732072200 auf `01a43354` war mit allen vier Fuzz-Teilen grün.
-4. **In Arbeit:** U40 (#369, Kopf `a43761a3` mit allen Punkten, das Delta hat cd-dbknoten geprüft), U32 (#371,
+4. **In Zug 47:** U40 (#369). **In Arbeit:** U32 (#371,
    mit den Fällen X7 und X2), U23 (#372, ein Commit mit vier kleinen Punkten; die Web-Kommentare #375) und U43
-   (#373). **Danach, alle nach #372:** U46 (cd-ctl, auch nach #369), U47 (cd-sicherung) und U48 (cd-wire,
-   Vertrag). Seit der Fassung davor in `main`: U38 (#357), U24, U25 und S12 (#354), A22 (3)
+   (#373). **Danach, nach #372:** im Controller U47 (cd-sicherung), U46 (cd-ctl) und
+   U49 (Plan cd-ctl), in dieser Reihenfolge; U48 (cd-wire, Controller, Vertrag, API und Web in einem PR). Seit der Fassung davor in `main`: U38 (#357), U24, U25 und S12 (#354), A22 (3)
    und (4) samt U31 (2) (#348), U41 (#361), U39 (#359), U26 (#363), die letzte Prüfung in `pin.sh` (#364),
    A31 Schritt 2b (#360), das HTML-Verbot (#367), U42 (#358), U36 und U45 (#356), der Temp-Ordner für
    `config-test.php` (#366), die Diagnosezeile für U28 (#365), U44 (#368) und die Mindestzahl des MariaDB-Jobs (#370).
