@@ -11,18 +11,22 @@ import (
 // WHAT AN cd-web RELEASE FILE IS, measured at the programs and not at the
 // decoy in shared/testdata.
 //
-// Two different things carry the extension ".tar" today, and the code says so
-// plainly:
+// Two different dialects carry the extension ".tar" today, and the code says
+// so plainly:
 //
-//   - cd-web: apps/server-controller/classes/update/install.go, unpack (line
-//     881) hands the file to store.WalkUI and strips the one prefix "ui/". So
-//     a cd-web release file is a tar in the ONE dialect shared/store/ui.go
+//   - cd-web: apps/server-controller/classes/update/install.go, Manager.unpack
+//     hands the file to store.WalkUI and strips the one prefix "ui/". So a
+//     cd-web release file is a tar in the ONE dialect shared/store/ui.go
 //     describes at its top: names "ui/<ValidPath>", mode "0000644" (a
 //     directory "0000755"), mtime "00000000000", ustar magic, the end marker.
-//   - cd-api and cd-controller: installPart (line 527) calls copyInto,
-//     chmod 0755 and os.Rename onto BinDir/cd-api. It unpacks NOTHING. So
-//     that release file is the naked program, and ".tar" is a misleading name
-//     (docs/release-weg.md, D3).
+//   - cd-api and cd-controller: the release archive of store.WalkRelease.
+//     installPart (same file) UNPACKS it with unpackPart, program by program,
+//     to temporary names under BinDir, links each old program to <file>.prev,
+//     chmods 0755 and renames the new one over it. Until PR 283 it copied the
+//     release file itself onto BinDir/cd-api, and a real tar started as a
+//     service died with exit 126 (docs/release-weg.md, D3, decided for the
+//     tar). The archive of cd-api also carries cd-store and cd-db; the
+//     controller does not install cd-db and removes it again.
 //
 // shared/testdata/release/cd-web-all.tar is 18 bytes of ASCII text
 // ("CD web test file."), and nothing in the repository ever unpacks it: the

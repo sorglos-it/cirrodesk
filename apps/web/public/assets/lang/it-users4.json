@@ -14,5 +14,6 @@
   "users.kind.controller": "Controller",
   "users.kind.api": "Server API",
   "users.kind.db": "Database",
-  "users.missing": "Manca una parte: {kind} «{name}» non è raggiungibile dal {when}."
+  "users.missing": "Manca una parte: {kind} «{name}» non è raggiungibile dal {when}.",
+  "users.log.system": "Sistema (automatico)"
 }

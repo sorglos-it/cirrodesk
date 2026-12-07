@@ -26,7 +26,7 @@ import {
   UPDATE_INSTALLING, UPDATE_NEEDSGRANTS, UPDATE_REJECTED, UPDATE_ROLLEDBACK,
   validTarget, verifyCatalog,
 } from "./catalog.js";
-import { MAX_CALL_RESULT, MAX_MESSAGE_TEXT, MAX_PARAMS, CODES } from "./wire.js";
+import { MAX_CALL_RESULT, MAX_MESSAGE_TEXT, MAX_PARAMS, validCode } from "./wire.js";
 
 // Core apps, services, rights.
 export const APP_DESKTOP = "cd.desktop";
@@ -506,8 +506,11 @@ const MODES = new Set([MODE_AUTO, MODE_SEMI, MODE_NOTIFY]);
 export const UPDATE_NEEDSMIGRATION = "needsmigration";
 const UPDATE_STATES = new Set([UPDATE_AVAILABLE, UPDATE_DOWNLOADED, UPDATE_INSTALLING, UPDATE_INSTALLED,
   UPDATE_ROLLEDBACK, UPDATE_FAILED, UPDATE_REJECTED, UPDATE_NEEDSGRANTS, UPDATE_NEEDSMIGRATION]);
-// The result of a log entry is "ok" or one of wire's codes, and nothing else.
-const LOG_RESULTS = new Set(["ok", ...Object.values(CODES)]);
+// Two values stand in a log row that are no ID, name or code (Go:
+// core.LogUserSystem and core.LogDropped). A reader that refused either would
+// refuse the whole page, and the log is the page an administrator opens when
+// something went wrong.
+export const LOG_USER_SYSTEM = "system", LOG_DROPPED = "-";
 // The roles a server carries and the machines CirroDesk is built for (Go:
 // tunnel.ValidRole, tunnel.Hello.Arch).
 const NODE_ROLES = new Set(["web", "api", "db", "services"]);
@@ -936,11 +939,18 @@ function pendingAPIFault(v) {
   return "";
 }
 
+// A field of a log row is empty, the placeholder, or what it is otherwise. The
+// result is "ok", the placeholder or a code of the form a CLOSE has, known to
+// this shell or not (P10); the kinds stay a closed list.
+const orDropped = (s, ok) => s === "" || s === LOG_DROPPED || ok;
+
 function checkLogEntry(v) {
-  return validLogID(v.id) && whole(v.time) && v.time > 0 && (v.user === "" || validID(v.user))
-    && LOG_KINDS.has(v.kind) && (v.app === "" || validAppID(v.app))
-    && (v.action === "" || validName(v.action)) && (v.node === "" || validName(v.node))
-    && LOG_RESULTS.has(v.result) && (v.detail === "" || validText(v.detail, MAX_MESSAGE_TEXT));
+  return validLogID(v.id) && whole(v.time) && v.time > 0
+    && orDropped(v.user, v.user === LOG_USER_SYSTEM || validID(v.user))
+    && LOG_KINDS.has(v.kind) && orDropped(v.app, validAppID(v.app))
+    && orDropped(v.action, validName(v.action)) && orDropped(v.node, validName(v.node))
+    && (v.result === "ok" || v.result === LOG_DROPPED || validCode(v.result))
+    && (v.detail === "" || validText(v.detail, MAX_MESSAGE_TEXT));
 }
 
 function checkSourceInfo(v) {

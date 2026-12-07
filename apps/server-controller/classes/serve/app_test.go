@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log/slog"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -14,6 +15,7 @@ import (
 	"github.com/flynn/noise"
 
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/runtime"
+	"github.com/sorglos-it/cirrodesk/shared/dbapi"
 	"github.com/sorglos-it/cirrodesk/shared/noisep"
 	"github.com/sorglos-it/cirrodesk/shared/wire"
 )
@@ -703,5 +705,40 @@ func TestAnEndThatGetsNoCreditStillClosesTheChannel(t *testing.T) {
 	})
 	if err := waitFor(t, ended); err != nil {
 		t.Fatalf("Run = %v, want an orderly end after bye", err)
+	}
+}
+
+// A channel that passed the licence before the guard, while the licence runs
+// out and a licence round of node stops the app (A32 f): the second question,
+// under the guard, ends it E_LICENSE and the container is not started again.
+func TestALicenceThatRunsOutUnderwayStartsNothing(t *testing.T) {
+	envHere(t)
+	w := newWorld(t)
+	l := &lines{}
+	var asked atomic.Int32
+	w.rebuild(func(d *Deps) {
+		d.Log = slog.New(l)
+		d.Licensed = func(context.Context, dbapi.App) (bool, error) { return asked.Add(1) == 1, nil }
+	})
+	payload, hs := w.appOpen(t, nil)
+	ended := w.tunnel(t, func(a *apiSide) {
+		sh := start(t, a, 1, payload, hs)
+		sh.inner(wire.E2EEnd, nil)
+		_, end := sh.out()
+		wantCode(t, end, wire.CodeLicense)
+		a.shut(1)
+		a.bye()
+	})
+	if err := waitFor(t, ended); err != nil {
+		t.Fatalf("Run = %v, want an orderly end after bye", err)
+	}
+	if n := asked.Load(); n != 2 {
+		t.Errorf("the licence was asked %d times, want 2: before the guard and under it", n)
+	}
+	if n := w.eng.starts.Load(); n != 0 {
+		t.Errorf("the container was started %d times, want none", n)
+	}
+	if r := onlyCut(t, l); r["grund"] != ReasonLicense {
+		t.Errorf("grund = %q, want %q", r["grund"], ReasonLicense)
 	}
 }

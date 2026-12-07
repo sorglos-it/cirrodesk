@@ -19,9 +19,9 @@ const (
 	// it "Error 1020: Record has changed since last read in table 'cd_user'"
 	// under concurrent switches (dbtest "concurrent totp", measured by
 	// cd-tools on 06.12.2026), which Retry does not know and which reached
-	// the caller in place of ErrUsed. userIDOfLocked is the same case not
-	// measured: the row of the name is the row the UPDATE writes whenever the
-	// name stays.
+	// the caller in place of ErrUsed. userIDOfLocked is the same case: the row
+	// of the name is the row the UPDATE writes whenever the name stays, and
+	// dbtest "concurrent user" races such writers.
 	userIDOfLocked   = "SELECT id FROM cd_user WHERE name = ? FOR UPDATE"
 	userTOTPOfLocked = "SELECT totp FROM cd_user WHERE id = ? FOR UPDATE"
 	userWithID       = "SELECT id FROM cd_user WHERE id = ?"
