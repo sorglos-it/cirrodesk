@@ -15,6 +15,7 @@ import (
 	"github.com/sorglos-it/cirrodesk/shared/backup"
 	"github.com/sorglos-it/cirrodesk/shared/core"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
+	"github.com/sorglos-it/cirrodesk/shared/wire"
 )
 
 const app = "org.sorglos.notes"
@@ -356,11 +357,14 @@ func TestALockedInactiveApp(t *testing.T) {
 		t.Fatal(err)
 	}
 	j := wait(t, s.n)
-	if j.State != core.JobOK || !strings.HasSuffix(j.Message, ", inaktive App "+inactive+" nicht gesichert: kein Schlüssel") {
+	// The message names the app, the log says why.
+	if j.State != core.JobOK || !strings.Contains(j.Message, ", inaktive App nicht gesichert: "+inactive) ||
+		strings.Contains(j.Message, "kein Schlüssel") {
 		t.Fatalf("a run with a locked inactive app: %+v", j)
 	}
-	if !strings.Contains(log.String(), "level=WARN") || !strings.Contains(log.String(), "app="+inactive) {
-		t.Fatalf("no warning: %q", log.String())
+	if w := log.String(); !strings.Contains(w, "level=WARN") || !strings.Contains(w, "app="+inactive) ||
+		!strings.Contains(w, "kein Schlüssel") {
+		t.Fatalf("no warning with the reason: %q", w)
 	}
 	l, _ := s.n.List(ctx)
 	i := slices.IndexFunc(l.Runs, func(r core.BackupRun) bool { return r.Run == second })
@@ -378,5 +382,52 @@ func TestALockedInactiveApp(t *testing.T) {
 	same(t, "left", content(t, filepath.Join(s.data, inactive)), map[string]string{"off.txt": "kaputt"})
 	if len(s.stopped) != 0 || len(s.started) != 0 {
 		t.Fatalf("stopped %v, started %v", s.stopped, s.started)
+	}
+}
+
+// The shell shows no message that is not wire.ValidText of at most
+// wire.MaxMessageText: no line break, no more bytes. Reasons of errors.Join
+// span lines, and many long app ids are more than fit. The message stays
+// valid and still names the first of them.
+func TestSkippedAppsKeepTheMessageValid(t *testing.T) {
+	s := newNode(t, "1.0.0")
+	rows := s.n.Apps.(apps)
+	long := "org.sorglos." + strings.Repeat("a", 80)
+	ids := []string{inactive, long + ".b", long + ".c"}
+	for _, id := range ids[1:] {
+		rows[id] = dbapi.App{ID: id, Version: "1.0.0"}
+	}
+	s.locked = errors.Join(errors.New("fscrypt: kein Schlüssel"), errors.New("errno 126"))
+	if _, err := s.n.Backup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	j := wait(t, s.n)
+	if j.State != core.JobOK || !wire.ValidText(j.Message, wire.MaxMessageText) {
+		t.Fatalf("the message of a run is not shown: %q (%d bytes)", j.Message, len(j.Message))
+	}
+	// The ids come sorted, so the first is the smallest.
+	if !strings.Contains(j.Message, slices.Min(ids)) || !strings.Contains(j.Message, "weitere") {
+		t.Fatalf("the message names neither the first app nor the rest: %q", j.Message)
+	}
+}
+
+func TestSkippedText(t *testing.T) {
+	a, z := "a.b."+strings.Repeat("c", 30), "z.b."+strings.Repeat("c", 30)
+	both := ", inaktive Apps nicht gesichert: " + a + ", " + z
+	for _, c := range []struct {
+		ids  []string
+		room int
+		want string
+	}{
+		{nil, 100, ""},
+		{[]string{"a.b.c"}, 100, ", inaktive App nicht gesichert: a.b.c"},
+		{[]string{"z.b.c", "a.b.c"}, 100, ", inaktive Apps nicht gesichert: a.b.c, z.b.c"},
+		{[]string{z, a}, len(both), both},
+		{[]string{z, a}, len(both) - 1, ", inaktive Apps nicht gesichert: " + a + " und 1 weitere"},
+		{[]string{"z.b.c", "a.b.c"}, 10, ", 2 inaktive Apps nicht gesichert"},
+	} {
+		if got := skippedText(c.ids, c.room); got != c.want {
+			t.Errorf("%v in %d: %q, want %q", c.ids, c.room, got, c.want)
+		}
 	}
 }
