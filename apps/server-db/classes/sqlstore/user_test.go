@@ -136,13 +136,12 @@ func TestSessionAndPending(t *testing.T) {
 // them as what a hand-made run answered once, not as a guard that stood then.
 //
 // Since task 7 a standing one does. TestConformance in classes/sqlite calls
-// dbtest.Run on sqlite.Open, so go test ./... drives all eleven groups against
+// dbtest.Run on sqlite.Open, so go test ./... drives every group against
 // this store, log among them, and what holds it day to day is this package and
-// that run together. The package comment of dbtest - every implementation in
-// apps/server-db/ has to pass Run, against MariaDB and SQLite - is true of the
-// SQLite half from here on; no MariaDB connection is opened anywhere in this
-// repository yet, so the other half is still a promise. shared/ is the
-// coordinator's, so nothing there was changed for it.
+// that run together. TestConformance in classes/mariadb runs Run against one
+// MariaDB node in the CI job "MariaDB conformance". One node and no Galera:
+// what only a cluster does, a certification conflict (1213) above all, is not
+// measured there.
 func TestOneWriteAndOneDelete(t *testing.T) {
 	s := open(t)
 	u := dbapi.User{ID: "u-admin", Name: "admin", Roles: []string{"admin", "user"},
