@@ -184,6 +184,13 @@ type Deps struct {
 	// nothing, an error ends E_INTERNAL. nil: every app may, which is for a
 	// case only - node.wireUp always sets it.
 	Licensed func(ctx context.Context, a dbapi.App) (bool, error)
+	// Relicensed is told the app whose licence a cd.store/controller/license
+	// channel turned from "may not run" into "may run" (license.go). It is
+	// called from the goroutine of that channel and may do nothing slow: what
+	// it releases - starting the app as a restart would (node.Licenses) - runs
+	// elsewhere. nil: nobody is told, and the app comes up with the next
+	// start of this controller (Restore).
+	Relicensed func(app string)
 	// Log is where this package writes. nil: slog.Default(). Nothing a peer
 	// brings about is written here more than once, and almost all of it not at
 	// all (see the doc of this package).

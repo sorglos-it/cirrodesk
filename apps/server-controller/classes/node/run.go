@@ -291,6 +291,10 @@ type RunConfig struct {
 	// does not depend on how many versions arrived, only that one did. nil:
 	// only the daily beat runs Sync.
 	Listed <-chan struct{}
+	// Licenses stops the apps whose licence ran out while this controller
+	// runs and starts the renewed ones again (license.go). nil: only Restore
+	// and the channels look at a licence.
+	Licenses *Licenses
 	// The intervals. 0 is the constant of this file.
 	Status, Purge, Web, Grace time.Duration
 	// Now is the clock of Purge, in seconds. nil: time.Now().Unix().
@@ -376,6 +380,16 @@ func Run(ctx context.Context, c RunConfig) error {
 		defer func() { _ = catch.HitTo(log, recover(), "node.watchWeb", 0) }()
 		c.watchWeb(ctx, built)
 	}()
+	if c.Licenses != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			// The price of a catch here is that no licence is enforced
+			// while this process lives; Restore still does at the next start.
+			defer func() { _ = catch.HitTo(log, recover(), "node.licenses", 0) }()
+			c.Licenses.Run(ctx)
+		}()
+	}
 	c.clock(ctx)
 	// The context is over. The channels get their grace and then this program
 	// returns, whether or not they came back: a controller that hangs on a
@@ -695,17 +709,23 @@ func wireUp(version string, cfg *config.Controller, key noise.DHKey, st *state.S
 		rc.Recover = func(_ context.Context, app string) error { return bk.RecoverApp(app) }
 	}
 	listed := make(chan struct{}, 1)
+	lic := &Licenses{
+		State: st, Engine: engine, Licensed: licensed, Guard: guard,
+		Start: func(ctx context.Context, a dbapi.App) { rc.one(ctx, slog.Default(), a) },
+	}
 	srv := serve.New(serve.Deps{
-		// The one thing this does is release watchWeb, and it does it without
-		// holding the channel that brought the list: serve.Deps.TrustChanged
-		// may do nothing slow, and writing Apache's files plus a configtest
-		// and a reload is as slow as it gets.
+		// The one thing this does is release watchWeb and the licence round,
+		// and it does it without holding the channel that brought the list:
+		// serve.Deps.TrustChanged may do nothing slow, and writing Apache's
+		// files plus a configtest and a reload is as slow as it gets.
 		TrustChanged: func() {
 			select {
 			case listed <- struct{}{}:
 			default:
 			}
+			lic.Relist()
 		},
+		Relicensed: lic.Want,
 		// serve.Deps may not change once New has seen it, so this one is the
 		// ID AS IT STANDS AT THE START, and that is a named price: a server an
 		// admin lists while it runs says its node in the hello at once (nodeID
@@ -753,7 +773,8 @@ func wireUp(version string, cfg *config.Controller, key noise.DHKey, st *state.S
 		Backup:   backuper,
 		Guard:    guard,
 	})
-	c := RunConfig{State: st, Chain: keeper, Report: rep, Listed: listed}
+	lic.Hangup = srv.EndUnlicensed
+	c := RunConfig{State: st, Chain: keeper, Report: rep, Listed: listed, Licenses: lic}
 	for _, a := range cfg.APIs {
 		c.APIs = append(c.APIs, link.Config{
 			API: a, Noise: key, Hello: rep.Hello, Handler: srv,
