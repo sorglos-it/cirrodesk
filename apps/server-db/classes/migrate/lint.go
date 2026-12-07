@@ -68,6 +68,10 @@ var errOnlyAdd = errors.New("a migration may only add: no DROP, RENAME or TRUNCA
 var errAddedNullable = errors.New("a column added later is nullable: NOT NULL does not belong in an ALTER TABLE, " +
 	"because SQLite refuses it on a table that holds rows and MariaDB fills in a default of its own")
 
+// errAddColumn is the third: ADD COLUMN is MariaDB, MySQL and SQLite, while
+// MSSQL and Oracle know only ADD, and ADD alone all five take.
+var errAddColumn = errors.New("a column is added with ADD alone: MSSQL and Oracle do not know the word COLUMN there")
+
 // checkStatement checks one statement of a migration and gives back the form
 // it runs in: the pieces it was measured in, written back with one space
 // between every two of them.
@@ -308,7 +312,7 @@ func piece(t token) string {
 //	    [, PRIMARY KEY ( <column> {, <column>} )] ) {{opts}}
 //	CREATE INDEX <name> ON <table> ( <column> {, <column>} )
 //	CREATE UNIQUE INDEX <name> ON <table> ( <column> {, <column>} )
-//	ALTER TABLE <table> ADD [COLUMN] <column> <type>
+//	ALTER TABLE <table> ADD <column> <type>
 //
 // <table> is read where the form says a table stands and has to be one of
 // sqlstore.Tables, <column> where a column stands and has to be one of
@@ -437,10 +441,9 @@ func indexForm(c *cursor, w who, s string) error {
 	return atEnd(c, s)
 }
 
-// alterForm reads ALTER TABLE <table> ADD [COLUMN] <column> <type> and
-// nothing else - no NOT NULL, see errAddedNullable. MariaDB, MySQL and SQLite
-// all take ADD without the word COLUMN, and SQLite takes one ADD in a
-// statement, so the form takes one too.
+// alterForm reads ALTER TABLE <table> ADD <column> <type> and nothing else -
+// no NOT NULL, see errAddedNullable, and no word COLUMN, see errAddColumn.
+// SQLite takes one ADD in a statement, so the form takes one too.
 func alterForm(c *cursor, w who, s string) error {
 	table, err := takeTable(c, w, s)
 	if err != nil {
@@ -449,7 +452,9 @@ func alterForm(c *cursor, w who, s string) error {
 	if !c.takeKeyword("ADD") {
 		return unexpected(c, s, "the word ADD: an ALTER TABLE adds one column and does nothing else")
 	}
-	c.takeKeyword("COLUMN")
+	if c.takeKeyword("COLUMN") {
+		return fmt.Errorf("%w: %.40q", errAddColumn, s)
+	}
 	if _, err := columnDef(c, table, s); err != nil {
 		return err
 	}

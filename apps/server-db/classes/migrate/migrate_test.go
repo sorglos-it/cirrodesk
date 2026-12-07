@@ -838,9 +838,7 @@ func TestNothingUnlistedIsEverCreated(t *testing.T) {
 // say has to run on one.
 func TestAnAcceptedAlterRunsOnATableThatHoldsRows(t *testing.T) {
 	for _, s := range []string{
-		"ALTER TABLE cd_blob ADD COLUMN id {{key}}",
 		"ALTER TABLE cd_blob ADD id {{key}}",
-		"ALTER TABLE cd_blob ADD COLUMN id {{key}} NOT NULL",
 		"ALTER TABLE cd_blob ADD id {{key}} NOT NULL",
 	} {
 		form, err := checkStatement(s, fromMigration)

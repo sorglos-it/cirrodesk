@@ -125,17 +125,23 @@ echo "### L1  LEBENDE Kontrollmutation: eine lokale Variable umbenannt"
 # cs_file -> cs_pfad in check_target, throughout. The bolt is the same, so the
 # run must stay green. A control that does not parse or does not run is no
 # control.
+# The $ in the single quotes is meant for the program that receives the text, not for this shell.
+# shellcheck disable=SC2016
 f=$(mut L1 's/cs_file/cs_pfad/g' 'cs_pfad=\$1') || exit 1
 run L1 "$f" gruen "$version"
 
 echo
 echo "### M1  STERBENDER Mutant: go build OHNE -ldflags (der Fall von v0.2.0)"
+# The $ in the single quotes is meant for the program that receives the text, not for this shell.
+# shellcheck disable=SC2016
 f=$(mut M1 's/go build -trimpath -ldflags "\$ldflags"/go build -trimpath/' 'go build -trimpath -o') || exit 1
 run M1 "$f" rot "$version"
 
 echo
 echo "### M2  STERBENDER Mutant: ohne -ldflags UND ohne check_target"
 # Shows that the -version bolt kills on its own - not the buildinfo check.
+# The $ in the single quotes is meant for the program that receives the text, not for this shell.
+# shellcheck disable=SC2016
 f=$(mut M2 's/go build -trimpath -ldflags "\$ldflags"/go build -trimpath/; s/^\t\tcheck_target /\t\t: check_target /' ': check_target ') || exit 1
 run M2 "$f" rot "$version"
 
@@ -150,6 +156,8 @@ echo
 echo "### M3  STERBENDER Mutant: pack() bekommt zusaetzlich den Punkt"
 # Makes the entry "./" a hand-built release hung on on 18.10.2026. Has to fall
 # at the shape check or at cd-store contents.
+# The $ in the single quotes is meant for the program that receives the text, not for this shell.
+# shellcheck disable=SC2016
 f=$(mut M3 's/pack "\$out\/cd-controller-\$arch.tar" "\$bindir" \$controller_progs/pack "$out\/cd-controller-$arch.tar" "$bindir" . $controller_progs/' 'bindir" \. \$controller_progs') || exit 1
 run M3 "$f" rot "$version"
 

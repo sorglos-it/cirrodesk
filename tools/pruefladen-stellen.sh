@@ -94,4 +94,7 @@ systemctl reload apache2
 # now trusts. Without this the script reports success on a vhost nobody can
 # fetch from.
 curl -fsS "https://$NAME/catalog.json" >/dev/null
+# Counts (or lists) the entries of a directory this script filled itself; the names have no newline,
+# so ls and find would give the same answer.
+# shellcheck disable=SC2012
 echo "STORE-INSTALL-OK ($NAME, $(ls /srv/cd-store | tr '\n' ' '))"

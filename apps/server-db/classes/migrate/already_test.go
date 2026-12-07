@@ -75,15 +75,14 @@ func TestExactlyOneDialectCanSayWhatItHolds(t *testing.T) {
 	}
 }
 
-// TestAnAddedColumnIsKnownInBothForms: lint.go lets ADD through with and
-// without the word COLUMN (MSSQL and Oracle know only the second, 0002 is
-// written so), and a replay has to recognise the column it already added in
-// either. The stored text is the one SQLite rewrites a table into after an
-// ALTER TABLE; a column of the same name and another type is another column.
-func TestAnAddedColumnIsKnownInBothForms(t *testing.T) {
+// TestAnAddedColumnIsKnown: lint.go lets ADD through only without the word
+// COLUMN (MSSQL and Oracle do not know it there), and a replay has to
+// recognise the column it already added. The stored text is the one SQLite
+// rewrites a table into after an ALTER TABLE; a column of the same name and
+// another type is another column.
+func TestAnAddedColumnIsKnown(t *testing.T) {
 	stored := []string{"CREATE TABLE cd_app (id BLOB NOT NULL, image BLOB, PRIMARY KEY (id))"}
 	for _, stmt := range []string{
-		"ALTER TABLE cd_app ADD COLUMN image BLOB",
 		"ALTER TABLE cd_app ADD image BLOB",
 	} {
 		if !sameObject(stmt, stored) {
@@ -92,7 +91,6 @@ func TestAnAddedColumnIsKnownInBothForms(t *testing.T) {
 	}
 	for _, stmt := range []string{
 		"ALTER TABLE cd_app ADD image INTEGER",
-		"ALTER TABLE cd_app ADD COLUMN image INTEGER",
 		"ALTER TABLE cd_blob ADD image BLOB",
 	} {
 		if sameObject(stmt, stored) {

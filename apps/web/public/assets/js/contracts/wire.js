@@ -532,6 +532,10 @@ export const message = (code) => MESSAGES.get(code) ?? "";
 // not a broken frame. Only ASCII matches, so length counts bytes here.
 const CODE_FORM = /^E_[A-Z0-9]+(?:_[A-Z0-9]+)*$/;
 
+// validCode answers whether c has the form of a code, known to this shell or
+// not: what parseClose takes, and what a log row may carry in its result.
+export const validCode = (c) => typeof c === "string" && c.length <= MAX_CODE && CODE_FORM.test(c);
+
 // GENERAL are the codes whose text above says WHAT went wrong and nothing
 // about what to do: for them, and only for them, a sentence the server sent
 // along may be shown beside this table's own (Channel.serverText).
@@ -577,7 +581,7 @@ export function parseClose(p) {
   if (c.status === "ok") {
     if (c.code !== "") throw new BadFrame("close");
   } else if (c.status === "error") {
-    if (c.code.length > MAX_CODE || !CODE_FORM.test(c.code)) throw new BadFrame("close");
+    if (!validCode(c.code)) throw new BadFrame("close");
   } else {
     throw new BadFrame("close");
   }

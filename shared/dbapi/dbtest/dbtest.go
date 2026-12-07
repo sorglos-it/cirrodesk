@@ -36,7 +36,7 @@ func Run(t *testing.T, open func(t *testing.T) dbapi.Store) {
 		"sessions": testSessions, "pending": testPending, "log": testLog, "locks": testLocks,
 		"aliasing": testAliasing, "concurrent once": testConcurrentOnce, "concurrent lock": testConcurrentLock,
 		"user login": testUserLogin, "user totp": testUserTOTP, "concurrent totp": testConcurrentTOTP,
-		"not busy": testNotBusy,
+		"not busy": testNotBusy, "concurrent user": testConcurrentUser,
 	}
 	for name, fn := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -353,6 +353,60 @@ func testConcurrentTOTP(t *testing.T, s dbapi.Store) {
 	}
 }
 
+// testConcurrentUser holds the name check of UserPut and UserLogin under
+// racing writers. Writers of one user, all keeping its name, read the row of
+// that name and then write the very same row; a store whose read does not
+// lock it loses writes to an error of its own (MariaDB under
+// innodb_snapshot_isolation answers 1020). Writers that reach for one free
+// name under different IDs: exactly one gets it, and every other one is told
+// the name is taken (ErrInvalid), never that a key collided (ErrUsed).
+func testConcurrentUser(t *testing.T, s dbapi.Store) {
+	for round := range rounds {
+		id := "u-s" + strconv.Itoa(round)
+		if err := s.UserLogin(ctx, dbapi.User{ID: id, Name: id}); err != nil {
+			t.Fatal(err)
+		}
+		errs := race(func(i int) error {
+			u := dbapi.User{ID: id, Name: id, Failures: i}
+			if i%2 == 0 {
+				return s.UserLogin(ctx, u)
+			}
+			return s.UserPut(ctx, u)
+		})
+		for i, err := range errs {
+			if err != nil {
+				t.Fatalf("round %d, writer %d of one user: %v", round, i, err)
+			}
+		}
+		if got, err := s.UserGet(ctx, id); err != nil || got.Name != id || got.Failures < 0 || got.Failures >= racers {
+			t.Fatalf("round %d: %+v, %v", round, got, err)
+		}
+
+		name := "n" + strconv.Itoa(round)
+		errs = race(func(i int) error {
+			return s.UserLogin(ctx, dbapi.User{ID: name + "-" + strconv.Itoa(i), Name: name})
+		})
+		ok, taken, winner := 0, 0, ""
+		for i, err := range errs {
+			switch {
+			case err == nil:
+				ok++
+				winner = name + "-" + strconv.Itoa(i)
+			case errors.Is(err, dbapi.ErrInvalid):
+				taken++
+			default:
+				t.Errorf("round %d, reaching for a free name: %v", round, err)
+			}
+		}
+		if ok != 1 || taken != racers-1 {
+			t.Fatalf("round %d: %d got the name, %d refused, want 1 and %d", round, ok, taken, racers-1)
+		}
+		if got, err := s.UserByName(ctx, name); err != nil || got.ID != winner {
+			t.Fatalf("round %d: the name belongs to %q, %v; the one told yes was %q", round, got.ID, err, winner)
+		}
+	}
+}
+
 func testSessions(t *testing.T, s dbapi.Store) {
 	token := bytes.Repeat([]byte{0x11}, 32)
 	v := dbapi.Session{Token: token, User: "u-admin", Cert: []byte(`{"user":"u-admin"}`), Proof: []byte(`{}`),
@@ -526,6 +580,12 @@ func testLocks(t *testing.T, s dbapi.Store) {
 	}
 	if ok, err := s.LockTake(ctx, dbapi.LockUpdate, "api-1", now, now+120); err != nil || !ok {
 		t.Errorf("same owner again: %v, %v", ok, err)
+	}
+	// The very same values once more: an UPDATE that changes nothing has to
+	// count as a match, or the store falls through to an INSERT that fails.
+	// MariaDB counts changed rows unless the driver sets ClientFoundRows.
+	if ok, err := s.LockTake(ctx, dbapi.LockUpdate, "api-1", now, now+120); err != nil || !ok {
+		t.Errorf("same owner with the same time: %v, %v", ok, err)
 	}
 	if ok, err := s.LockTake(ctx, dbapi.LockUpdate, "api-2", now+121, now+180); err != nil || !ok {
 		t.Errorf("after the time ran out: %v, %v", ok, err)
