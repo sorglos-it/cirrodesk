@@ -63,9 +63,8 @@ func (h *Handler) Start(w http.ResponseWriter, r *http.Request) {
 	wait, err := lock.Check(ctx, h.S.DB, req.Name, now)
 	if err != nil {
 		// FailCoded and not Fail: a read that only did not come free in time
-		// gets the Retry-After and the log reason of httpapi/busy.go. The code
-		// stays the one written here -- there is no word of its own for busy
-		// (P9) -- and the error only picks the header. It cannot tell the two
+		// gets E_BUSY, the Retry-After and the log reason of httpapi/busy.go
+		// (P9); FailCoded reads that off the error. It cannot tell the two
 		// names apart for the reason just given: the look costs the same for a
 		// name that exists and one that does not, so the failure of it does
 		// too (TestStartAnswersTheSameWhenTheCountingIsBusy).
@@ -209,14 +208,8 @@ func (h *Handler) Start(w http.ResponseWriter, r *http.Request) {
 		// Busy is the only name in that error we may read, because it is the
 		// only one that cannot be about the row.
 		//
-		// E_UNREACHABLE and no word of its own: there is none to use. A code
-		// E_BUSY lies in frozen shared/wire/wire.go:450-462 -- BLOCKED, and
-		// P9 of docs/vertraege-v1-3-vorschlag.md is the decision. So what the
-		// caller gets is the 503 of "the database cannot be reached" with the
-		// Retry-After beside it that point 49 built, which is enough for a
-		// client that reads headers and for an admin reading the log, and not
-		// yet enough for one that reads only the code. It is still better
-		// than the answer before it, which was a lie about a password.
+		// E_BUSY (P9): a 503 with Retry-After, the word for "come back in a
+		// moment". The answer before it was a lie about a password.
 		if dbwait.Busy(err) {
 			// httpapi.FailFault and not an answer of this file's own: it is
 			// the one place that puts Retry-After and the reason db-busy

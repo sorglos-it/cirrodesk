@@ -5,6 +5,8 @@ import (
 	"context"
 	"crypto/sha256"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"log/slog"
 	"maps"
 	"net/http"
@@ -88,9 +90,8 @@ type errNoDeadline struct{}
 
 func (errNoDeadline) Error() string { return "the handler set no deadline at all" }
 
-// logging catches the log of the function under test: with E_BUSY still in
-// frozen shared/ (P9), the log line and the header are the only two places
-// busy and away are apart.
+// logging catches the log of the function under test: the log line names
+// the reason, beside the code (E_BUSY since P9) and the header.
 func logging(t *testing.T) *bytes.Buffer {
 	t.Helper()
 	var buf bytes.Buffer
@@ -129,10 +130,8 @@ func TestPairBoundsHowLongTheDatabaseMayTake(t *testing.T) {
 	}
 }
 
-// TestPairAnswersBusyWithRetryAfter is the second half of the same spot. The
-// code stays E_UNREACHABLE -- E_BUSY is in frozen shared/wire,
-// P9 -- so the header and the log line are the whole of what tells the two
-// apart.
+// TestPairAnswersBusyWithRetryAfter is the second half of the same spot.
+// Since P9 the code is E_BUSY, with the header and the log line beside it.
 //
 // What this changes is bigger than the one line the report named: the FIRST
 // store call of this handler is the one-time value, and its error arm answered
@@ -156,10 +155,10 @@ func TestPairAnswersBusyWithRetryAfter(t *testing.T) {
 	w := httptest.NewRecorder()
 	srv.Pair(w, post(pairPath(code), body))
 
-	if got := w.Code; got != session.HTTPStatus(wire.CodeUnreachable) {
-		t.Fatalf("status = %d, want %d", got, session.HTTPStatus(wire.CodeUnreachable))
+	if got := w.Code; got != session.HTTPStatus(wire.CodeBusy) {
+		t.Fatalf("status = %d, want %d", got, session.HTTPStatus(wire.CodeBusy))
 	}
-	if got := codeOfBody(t, w); got != wire.CodeUnreachable {
+	if got := codeOfBody(t, w); got != wire.CodeBusy {
 		t.Fatalf("code = %q", got)
 	}
 	if got := w.Header().Get("Retry-After"); got != "5" {
@@ -253,4 +252,39 @@ func codeOfBody(t *testing.T, rec *httptest.ResponseRecorder) wire.Code {
 		t.Fatalf("answer %q is not an error of the contract: %v", rec.Body.String(), err)
 	}
 	return e.Code
+}
+
+// spentStore is a store that spent its retries on a conflict at the first
+// write: the error is dbapi.ErrBusy with the driver's word behind it, and no
+// deadline of ours ran out.
+type spentStore struct {
+	dbapi.Store
+}
+
+func (spentStore) OnceUse(context.Context, string, []byte, int64) (string, error) {
+	return "", fmt.Errorf("%w: %w", dbapi.ErrBusy, errors.New("database is locked"))
+}
+
+// TestPairAnswersAStoreThatSpentItsRetriesBusy holds P9 at the one-time
+// value: a store that gave up on a held lock is E_BUSY with Retry-After, not
+// E_VERIFY - a controller that pairs correctly must not hear its code was
+// wrong because the store, and not dbwait, was the one that gave up.
+func TestPairAnswersAStoreThatSpentItsRetriesBusy(t *testing.T) {
+	srv, _ := newServer(t)
+	code, _, err := srv.NewPairCode(ctx)
+	if err != nil {
+		t.Fatalf("code: %v", err)
+	}
+	ctrl, _ := trusttest.NodeKeys(20)
+	body := pairBody(t, code, ctrl.Public, code.Secret)
+	httpapi.ResetCountsForTest()
+	logging(t)
+	srv.S.DB = spentStore{Store: srv.S.DB}
+
+	w := httptest.NewRecorder()
+	srv.Pair(w, post(pairPath(code), body))
+
+	if got := codeOfBody(t, w); got != wire.CodeBusy || w.Code != 503 || w.Header().Get("Retry-After") != "5" {
+		t.Fatalf("code %q, status %d, Retry-After %q", got, w.Code, w.Header().Get("Retry-After"))
+	}
 }

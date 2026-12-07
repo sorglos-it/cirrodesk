@@ -727,7 +727,9 @@ func roundReason(ctx context.Context, err error) string {
 	switch {
 	case err == nil:
 		return "none"
-	case dbwait.Busy(err), dbwait.Busy(context.Cause(ctx)):
+	case httpapi.IsBusy(err), dbwait.Busy(context.Cause(ctx)):
+		// httpapi.IsBusy: the same three names of a held lock a request path
+		// answers E_BUSY for (P9), so a round and a request agree.
 		return "db-busy"
 	case errors.Is(err, context.Canceled):
 		// The server is stopping; nothing is wrong with the database.

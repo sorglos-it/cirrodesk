@@ -36,8 +36,9 @@ const (
 // E_UNREACHABLE and over when it answers again, rows that are wrong are
 // E_INTERNAL and stay wrong until somebody mends them.
 //
-// Of other packages it reads one, and only what that one says about itself:
-// the three sentinels package dbapi gives its stores. Everything else of
+// Of other packages it reads two, and only what they say about themselves:
+// the four sentinels package dbapi gives its stores, and dbwait's deadline
+// (both busy ones through IsBusy). Everything else of
 // another package is the handler's to answer. A bad signature is E_VERIFY on
 // the setup path and E_LOGIN on the login paths, because no answer of a login
 // may say what failed; a missing row (dbapi.ErrNotFound) is the normal case
@@ -45,6 +46,11 @@ const (
 // handler knows which, so it says so itself before it asks here at all.
 func Fault(err error, from Origin) wire.Code {
 	switch {
+	case IsBusy(err):
+		// A held lock, whoever holds it: it passes by itself in a moment, and
+		// E_BUSY is the one word that says so (P9). First, because a busy
+		// store under any other name would send the caller away for good.
+		return wire.CodeBusy
 	case errors.Is(err, state.ErrBadVersion):
 		// A number no version has does not come out of a row: it comes out of
 		// the request, where session.ParseFrom refuses it already. E_INTERNAL
@@ -80,18 +86,12 @@ func Fault(err error, from Origin) wire.Code {
 		// not this one's. What matters here is that it is not the store: no
 		// waiting mends a version that does not verify.
 		return wire.CodeInternal
-	case errors.Is(err, state.ErrDamaged), errors.Is(err, state.ErrSetting),
-		errors.Is(err, state.ErrBusy):
+	case errors.Is(err, state.ErrDamaged), errors.Is(err, state.ErrSetting):
 		// The store answered, and what it answered with is wrong: rows of this
 		// installation's own that contradict each other or do not read. The
 		// caller can do nothing about any of them, and neither can a retry.
-		//
-		// ErrBusy rests on there being one API on one database, where nobody
-		// else holds the lock: with a second one it would pass by itself in a
-		// moment, and 500 tells the far side not to try again. On the day a
-		// second API joins, ErrBusy belongs apart with its own answer --
-		// E_LOCKED is not it, that one belongs to the failed logins alone
-		// (with Retry-After, counted in the buckets of package lock).
+		// (state.ErrBusy stood here until P9: it rested on one API per
+		// database, and point 50 measured two. It is E_BUSY now, above.)
 		return wire.CodeInternal
 	case errors.Is(err, dbapi.ErrNotFound), errors.Is(err, dbapi.ErrUsed),
 		errors.Is(err, dbapi.ErrInvalid):
@@ -101,7 +101,8 @@ func Fault(err error, from Origin) wire.Code {
 		// ErrInvalid and ErrUsed because nothing about the call changes by
 		// waiting, ErrNotFound because a row that is not there is an answer.
 		//
-		// These three are dbapi's whole set, which is the reason they stand
+		// These three and ErrBusy (IsBusy, above) are dbapi's whole set,
+		// which is the reason they stand
 		// here rather than in a handler: what the arm below claims is right
 		// only if what must stay out of it can be listed to the end, and for
 		// the store's own words it can be. An error of a package that is not

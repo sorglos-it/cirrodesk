@@ -119,8 +119,8 @@ func (srv *Server) Pair(w http.ResponseWriter, r *http.Request) {
 		// one that never did. TestPairSaysNothingAboutWhetherACodeExists holds
 		// that with the store calls, the headers and the body, as
 		// TestAcceptSaysNothingAboutWhetherACodeExists does in package join.
-		if dbwait.Busy(err) {
-			httpapi.FailCoded(w, wire.CodeUnreachable, err)
+		if httpapi.IsBusy(err) {
+			httpapi.FailCoded(w, wire.CodeBusy, err)
 			return
 		}
 		httpapi.Fail(w, wire.CodeVerify)
@@ -150,8 +150,8 @@ func (srv *Server) Pair(w http.ResponseWriter, r *http.Request) {
 		// first write is where a busy database really stops it. Only a request
 		// that holds the secret gets here -- the MAC is checked above -- so the
 		// answer tells nobody anything about a code he does not already hold.
-		if dbwait.Busy(err) {
-			httpapi.FailCoded(w, wire.CodeUnreachable, err)
+		if httpapi.IsBusy(err) {
+			httpapi.FailCoded(w, wire.CodeBusy, err)
 			return
 		}
 		// Another request with the same secret, or the lock of once.Miss,
@@ -165,10 +165,8 @@ func (srv *Server) Pair(w http.ResponseWriter, r *http.Request) {
 		// new one. A line that said nothing here would send him looking for a
 		// pairing that never arrived.
 		srv.note(ctx, wire.CodeUnreachable, reason.DB)
-		// The code is the same E_UNREACHABLE as before -- a word of its own
-		// for a busy database is a new wire.Code, and that list is in frozen
-		// shared/wire (BLOCKED, P9 of the v1.3 row). What the error adds is
-		// the Retry-After and the reason in the log.
+		// FailCoded answers E_BUSY with Retry-After when the error says the
+		// database was busy (P9), and E_UNREACHABLE when it was away.
 		httpapi.FailCoded(w, wire.CodeUnreachable, err)
 		return
 	}
