@@ -215,3 +215,24 @@ test("a refresh during a running job keeps one chain of asking, not two", async 
   expect(n).toBeGreaterThanOrEqual(2);
   expect(n).toBeLessThanOrEqual(3);
 });
+// Two asks of one machine can be out at once: a second click on "sichern"
+// while the first list is still on its way. Both come back and both used to arm
+// a timer; the first stayed in the window's set but not in its map, so it asked
+// on for as long as the job ran, and the machine was asked twice as often.
+test("two asks of one machine that overlap still leave one chain of asking", async ({ page }) => {
+  await backup(page, { backupRunning: 1000, listDelay: 1200 });
+  const pi = machine(page, "pi-1");
+  const run = pi.getByRole("button", { name: "pi-1 jetzt sichern", exact: true });
+  await run.click();
+  // The notice of the first start stands over the window; the second click
+  // goes to the button itself.
+  await run.dispatchEvent("click");
+  await expect(pi.locator(".bkjob")).toContainText("läuft");
+  const from = await page.evaluate(() => Date.now());
+  await page.waitForTimeout(8000);
+  // One chain: an ask takes 1.2 s and then waits 2 s, so at most three asks in
+  // eight seconds; two chains ask at least five.
+  const n = (await lists(page, "pi-1")).filter((l) => l.at > from).length;
+  expect(n).toBeGreaterThanOrEqual(2);
+  expect(n).toBeLessThanOrEqual(3);
+});
