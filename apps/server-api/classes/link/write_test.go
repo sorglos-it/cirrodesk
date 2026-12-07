@@ -159,9 +159,12 @@ func TestAWriteThatCannotFinishEndsTheLinkInBoundedTime(t *testing.T) {
 // by cd-zaehler): a writer behind a slow but live holder must not spend its
 // WriteWait in the queue, fail on a spent deadline after sealing and so end
 // the whole link. The sleep is the quantity measured, not a wait for an
-// event: twice WriteWait in the queue.
+// event: twice WriteWait in the queue. A whole second and not less, because
+// here two writes must succeed within WriteWait (the one that waited and the
+// one in standsAfterARoundTrip), and a runner stalled under -race and load for
+// longer than a short WriteWait would end the link and make the case flutter.
 func TestAWaitForTheLockCostsNoWriteWait(t *testing.T) {
-	const wait = 200 * time.Millisecond
+	const wait = 1 * time.Second
 	l, tr, conn, done := dialOptions(t, Options{Origins: []string{"https://cd.example"}, WriteWait: wait})
 	defer done()
 	l.wmu.Lock()
