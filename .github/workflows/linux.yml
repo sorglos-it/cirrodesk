@@ -123,9 +123,12 @@ jobs:
           CD_CHECK_TEST_JSON: ${{ runner.temp }}/test.json
         run: bash tools/check.sh
 
+      # CD_MUST_RUN: the cases in tools/ci-must-run-user.txt skip themselves as
+      # root and so have only this job to run in; a skip of one of them is red,
+      # the other skips are printed with their reason.
       - name: zaehlen - bestanden / rot / uebersprungen
         if: always()
-        run: bash tools/ci-count.sh "${{ runner.temp }}/test.json" "Linux, normaler Benutzer (podman da)"
+        run: CD_MUST_RUN=tools/ci-must-run-user.txt bash tools/ci-count.sh "${{ runner.temp }}/test.json" "Linux, normaler Benutzer (podman da)"
 
       - name: Bericht in die Zusammenfassung
         if: always()
@@ -133,7 +136,7 @@ jobs:
           {
             echo '### Linux-Lauf, normaler Benutzer'
             echo '```'
-            bash tools/ci-count.sh "${{ runner.temp }}/test.json" "Linux, normaler Benutzer" 2>&1 || true
+            CD_MUST_RUN=tools/ci-must-run-user.txt bash tools/ci-count.sh "${{ runner.temp }}/test.json" "Linux, normaler Benutzer" 2>&1 || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 

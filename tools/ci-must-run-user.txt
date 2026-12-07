@@ -1,0 +1,43 @@
+# Cases of the normal Linux job ("check.sh + counted test run", an ordinary user)
+# that must NOT skip there. The counterpart of tools/ci-must-run-root.txt.
+#
+# Wer einen Fall anlegt, der sich als root überspringt, trägt ihn hier ein.
+#
+# One case per line: "<package> <TestName>". The package is the end of the
+# import path, compared at a path boundary (tools/ci-count.sh, CD_MUST_RUN).
+# A case on this list that is skipped, fails or is missing from the stream turns
+# the job red; a case that is not on it may still skip, and its reason is
+# printed under its name in the log.
+#
+# WHY THESE: a case that skips itself when it runs as root has exactly one place
+# to run, this job - the root job runs the controller only, and skips them
+# there. And a skip is how such a case goes quiet: the job counted 35 skipped
+# cases and nothing said which of them was allowed to be. Measured on the
+# runner (run 47763714736, main ba9541bd, 07.12.2026) and as an ordinary user
+# in WSL over the five packages below: all of these pass, none is among the
+# skipped.
+#
+# NOT here: the cases that skip for the environment (no cluster, no fscrypt, no
+# podman for a system user, no /data, helper processes); they cannot run on this
+# runner for any user, and listing them would make the job red for no finding.
+# Also not here: a case that only branches on root (TestKillUIDEndsOnlyAProcessOfThatUid
+# runs both ways) and the file-mode check in shared/config (it drops a
+# statement on Windows and never skips as root).
+#
+# The names are checked against the sources by tools/ci-count-test.sh, so a case
+# that is renamed or deleted turns the check job red before this list can go stale.
+
+# What a run that cannot tidy up must still do: report and go on, never end red.
+apps/server-api/classes/backup TestARunThatCannotTidyIsOK
+apps/server-controller/classes/backup TestARunThatCannotTidyIsOK
+
+# Prune and tidy on a folder whose modes keep the owner out.
+shared/backup TestPruneLeavesWhatItCannotRead
+shared/backup TestPruneGoesOnPastWhatItCannotRemove
+shared/backup TestTidySaysWhenItCannotList
+
+# As root the anchor is allowed; the refusal for everybody else is measured here.
+apps/server-api TestAnchorIsForRootAlone
+
+# A controller without root cannot start a container for another user.
+apps/server-controller/classes/runtime TestWithoutRootNoContainerStartsForAnotherUser
