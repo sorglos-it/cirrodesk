@@ -94,11 +94,11 @@ func TestPruneKeepsSevenAndAWeek(t *testing.T) {
 		runs = append(runs, writeRun(t, s, start.Add(time.Duration(i)*24*time.Hour)))
 	}
 	// Ten runs, but the oldest is not a week old yet: none goes.
-	gone, err := s.Prune(start.Add(6 * 24 * time.Hour))
+	gone, _, err := s.Prune(start.Add(6 * 24 * time.Hour))
 	if err != nil || len(gone) != 0 {
 		t.Fatalf("within a week: removed %v, %v", gone, err)
 	}
-	gone, err = s.Prune(start.Add(30 * 24 * time.Hour))
+	gone, _, err = s.Prune(start.Add(30 * 24 * time.Hour))
 	if err != nil || len(gone) != 3 || gone[0] != runs[2] {
 		t.Fatalf("a month later: removed %v, %v", gone, err)
 	}
@@ -117,14 +117,141 @@ func TestQuickRunsDoNotPushTheGoodOnesOut(t *testing.T) {
 		writeRun(t, s, now.Add(time.Duration(i)*time.Second))
 	}
 	// Seven runs, the good one old: it stays, because only six are newer.
-	if gone, _ := s.Prune(now); len(gone) != 0 {
+	if gone, _, _ := s.Prune(now); len(gone) != 0 {
 		t.Fatalf("removed %v", gone)
 	}
 	writeRun(t, s, now.Add(time.Minute))
 	// Now seven newer ones exist and the good one is older than a week: it may
 	// go - which is why seven fast runs alone still need a week to do harm.
-	if gone, _ := s.Prune(now); len(gone) != 1 || gone[0] != good {
+	if gone, _, _ := s.Prune(now); len(gone) != 1 || gone[0] != good {
 		t.Fatalf("removed %v", gone)
+	}
+}
+
+// age sets the time of every entry of the run folder and then of the folder
+// itself, which writing an entry would change again.
+func age(t *testing.T, s *Store, run string, at time.Time) {
+	t.Helper()
+	dir := filepath.Join(s.Dir(), run)
+	es, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, e := range es {
+		if err := os.Chtimes(filepath.Join(dir, e.Name()), at, at); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Chtimes(dir, at, at); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// A run that stopped with its process has no index and never removes itself:
+// Prune removes it once nothing in it changed for a day. What has an index,
+// even one of other keys, what still changes and what is no run's folder
+// stays.
+func TestPruneRemovesAbortedRuns(t *testing.T) {
+	s := newStore(t, 1<<40)
+	now := time.Now()
+	old := now.Add(-AbortedAge - time.Hour)
+	at := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC)
+	begin := func(i int, part, tmp bool) string {
+		r, err := s.Begin(RunName(at.Add(time.Duration(i) * time.Second)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if part {
+			if err := r.Part(Header{Node: node1, Part: PartState}, Part{}, func(w io.Writer) error {
+				_, err := w.Write([]byte("state"))
+				return err
+			}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if tmp {
+			os.WriteFile(filepath.Join(s.Dir(), r.Name(), IndexFile+".tmp"), []byte("halb"), 0o600)
+		}
+		return r.Name()
+	}
+	cut := begin(1, true, true) // stopped while the index was written
+	empty := begin(2, false, false)
+	young := begin(3, true, false) // begun an hour ago
+	youngEntry := begin(4, true, false)
+	for _, r := range []string{cut, empty, youngEntry} {
+		age(t, s, r, old)
+	}
+	age(t, s, young, now.Add(-time.Hour))
+	// Ordner mit jungem Eintrag: the part was written to just now, the folder
+	// did not change by it.
+	if err := os.Chtimes(filepath.Join(s.Dir(), youngEntry, FileOf(PartState)), now, now); err != nil {
+		t.Fatal(err)
+	}
+	// Ordner mit Index unter fremdem Schluessel: a complete run of other keys.
+	other, err := OpenStore(s.Dir(), keys(t, 2))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer other.Close()
+	other.Free = s.Free
+	foreign := writeRun(t, other, at.Add(5*time.Second))
+	age(t, s, foreign, old)
+	mine := writeRun(t, s, at.Add(6*time.Second))
+	age(t, s, mine, old)
+	os.Mkdir(filepath.Join(s.Dir(), "fremd"), 0o700)
+	os.Chtimes(filepath.Join(s.Dir(), "fremd"), old, old)
+	link := RunName(at.Add(7 * time.Second))
+	// To an old folder without an index that stays: followed, the link would
+	// look like an aborted run. Relative, since os.Root follows no absolute
+	// link at all.
+	linked := os.Symlink("fremd", filepath.Join(s.Dir(), link)) == nil
+	if !linked {
+		t.Log("no symlink on this system")
+	}
+
+	gone, aborted, err := s.Prune(now)
+	if err != nil || len(gone) != 0 {
+		t.Fatalf("complete runs removed %v, %v", gone, err)
+	}
+	if len(aborted) != 2 || aborted[0] != cut || aborted[1] != empty {
+		t.Fatalf("aborted runs removed %v, want %s and %s", aborted, cut, empty)
+	}
+	for _, r := range []string{young, youngEntry, foreign, mine, "fremd"} {
+		if st, err := os.Lstat(filepath.Join(s.Dir(), r)); err != nil || !st.IsDir() {
+			t.Errorf("%s did not stay: %v", r, err)
+		}
+	}
+	if st, err := os.Lstat(filepath.Join(s.Dir(), link)); linked && (err != nil || st.Mode()&os.ModeSymlink == 0) {
+		t.Errorf("the link %s did not stay: %v", link, err)
+	}
+}
+
+// OpenToOthers looks at the mode of the opened folder: a group or others that
+// may write into it could replace or remove runs.
+func TestOpenToOthers(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("Windows has no modes for group and others")
+	}
+	for _, c := range []struct {
+		mode os.FileMode
+		want bool
+	}{{0o700, false}, {0o750, false}, {0o770, true}, {0o707, true}} {
+		dir := filepath.Join(t.TempDir(), "runs")
+		if err := os.Mkdir(dir, 0o700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.Chmod(dir, c.mode); err != nil {
+			t.Fatal(err)
+		}
+		s, err := OpenStore(dir, keys(t, 1))
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := s.OpenToOthers()
+		s.Close()
+		if err != nil || got != c.want {
+			t.Errorf("%v: %v, %v, want %v", c.mode, got, err, c.want)
+		}
 	}
 }
 

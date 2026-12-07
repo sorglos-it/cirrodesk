@@ -331,9 +331,89 @@ func (s *Store) complete(name string) (Index, bool) {
 	return idx, true
 }
 
+// AbortedAge is how long nothing in a run without an index may have changed
+// before Prune removes it: a run that stopped with its process (a power cut,
+// a kill) never removes itself.
+const AbortedAge = 24 * time.Hour
+
 // Prune removes the runs that may go: complete, older than KeepAge, and with at
-// least Keep complete runs newer than they are. It answers the runs it removed.
-func (s *Store) Prune(now time.Time) ([]string, error) {
+// least Keep complete runs newer than they are (gone), and the runs that were
+// begun and never finished (aborted).
+func (s *Store) Prune(now time.Time) (gone, aborted []string, err error) {
+	gone, err = s.pruneComplete(now)
+	if err != nil {
+		return gone, nil, err
+	}
+	entries, err := fs.ReadDir(s.root.FS(), ".")
+	if err != nil {
+		return gone, nil, err
+	}
+	for _, e := range entries {
+		if !s.aborted(e.Name(), now) {
+			continue
+		}
+		if err := s.root.RemoveAll(e.Name()); err != nil {
+			return gone, aborted, err
+		}
+		aborted = append(aborted, e.Name())
+	}
+	return gone, aborted, nil
+}
+
+// aborted reports whether name is a run that was begun and never finished:
+// a folder (not a link) with the name of a run and no index at all, in which
+// nothing changed for AbortedAge. Whether an index holds is not asked: a
+// folder with one that does not hold under these keys is somebody else's
+// and stays.
+func (s *Store) aborted(name string, now time.Time) bool {
+	if !ValidRun(name) {
+		return false
+	}
+	st, err := s.root.Lstat(name)
+	if err != nil || !st.IsDir() || now.Sub(st.ModTime()) < AbortedAge {
+		return false
+	}
+	if _, err := s.root.Lstat(name + "/" + IndexFile); !errors.Is(err, fs.ErrNotExist) {
+		return false
+	}
+	// The youngest entry counts, not the folder: writing into a file that is
+	// already there leaves the folder's time as it was. ReadDir's entries
+	// answer Info with Lstat, and WalkDir goes into no link.
+	young := false
+	err = fs.WalkDir(s.root.FS(), name, func(p string, d fs.DirEntry, err error) error {
+		if err != nil || p == name {
+			return err
+		}
+		i, err := d.Info()
+		if err != nil {
+			return err
+		}
+		if now.Sub(i.ModTime()) < AbortedAge {
+			young = true
+			return fs.SkipAll
+		}
+		return nil
+	})
+	return err == nil && !young
+}
+
+// OpenText is the sentence every run of a folder that its group or others
+// may write ends with (OpenToOthers).
+const OpenText = "Achtung: Der Ordner ist für andere beschreibbar. Wer dort schreiben darf, kann Sicherungen löschen oder ersetzen."
+
+// OpenToOthers reports whether the folder, the one opened and not whatever
+// is at its path now, may be written by its group or by others. A NAS share
+// often is; a backup there is said to be at risk, not refused.
+func (s *Store) OpenToOthers() (bool, error) {
+	st, err := s.root.Stat(".")
+	if err != nil {
+		return false, err
+	}
+	return st.Mode().Perm()&0o022 != 0, nil
+}
+
+// pruneComplete removes the complete runs Prune lets go.
+func (s *Store) pruneComplete(now time.Time) ([]string, error) {
 	runs, err := s.Complete()
 	if err != nil {
 		return nil, err

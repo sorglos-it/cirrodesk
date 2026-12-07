@@ -7,6 +7,8 @@ import (
 	"io"
 	"os"
 	"path/filepath"
+	"runtime"
+	"strings"
 	"testing"
 	"time"
 
@@ -130,5 +132,36 @@ func TestAJournalBesideIsRefused(t *testing.T) {
 		if err := n.Restore(run, io.Discard); err != nil {
 			t.Fatalf("%s: without it: %v", j, err)
 		}
+	}
+}
+
+// A run's message counts the aborted runs it removed and, where the folder is
+// open to its group or others, ends with the warning (sbackup.OpenText).
+func TestARunSaysWhatItRemovedAndWarns(t *testing.T) {
+	n := newNode(t)
+	ctx := context.Background()
+	dir := n.Store.Dir()
+	cut := filepath.Join(dir, "2026-12-01T030000Z")
+	old := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC) // the clock of newNode is days later
+	if err := os.Mkdir(cut, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	os.Chtimes(cut, old, old)
+	_, msg, err := n.Run(ctx)
+	if err != nil || !strings.Contains(msg, ", 1 abgebrochene Sicherungen entfernt") {
+		t.Fatalf("%q, %v", msg, err)
+	}
+	if runtime.GOOS == "windows" {
+		t.Log("Windows has no modes for group and others: every folder is 0777 there, the warning is not tried")
+		return
+	}
+	if strings.Contains(msg, "Achtung") {
+		t.Fatalf("a folder of 0700: %q", msg)
+	}
+	if err := os.Chmod(dir, 0o770); err != nil {
+		t.Fatal(err)
+	}
+	if _, msg, err = n.Run(ctx); err != nil || !strings.HasSuffix(msg, ". "+sbackup.OpenText) {
+		t.Fatalf("an open folder: %q, %v", msg, err)
 	}
 }

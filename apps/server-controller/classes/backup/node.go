@@ -226,13 +226,19 @@ func (n *Node) write(ctx context.Context, run string, apps []dbapi.App) (msg str
 		return "", err
 	}
 	// Only now, with this run complete, may an older one go.
-	gone, err := n.Store.Prune(n.Now())
+	gone, aborted, err := n.Store.Prune(n.Now())
 	if err != nil {
 		return "", fmt.Errorf("die Sicherung %s ist vollständig, ältere ließen sich nicht aufräumen: %w", run, err)
 	}
 	msg = fmt.Sprintf("%d Teile gesichert", parts)
 	if len(gone) > 0 {
 		msg += fmt.Sprintf(", %d ältere Sicherungen gelöscht", len(gone))
+	}
+	if len(aborted) > 0 {
+		msg += fmt.Sprintf(", %d abgebrochene Sicherungen entfernt", len(aborted))
+	}
+	if open, _ := n.Store.OpenToOthers(); open {
+		msg += ". " + backup.OpenText
 	}
 	return msg, nil
 }
