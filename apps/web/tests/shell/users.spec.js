@@ -1274,7 +1274,7 @@ test("a detail that is markup arrives as its own characters", async ({ page }) =
   expect(await page.evaluate(() => window.__cdXss === undefined)).toBe(true);
 });
 
-/// The machine, the placeholder and a code this shell does not know are rows of
+// The machine, the placeholder and a code this shell does not know are rows of
 // the log like any other: before, the first of them refused the whole page.
 // A person may be called "system" (a legal login name), so the machine is
 // shown in words no name can spell.
