@@ -10,14 +10,14 @@ Die Liste vom 20.11.2026 gilt für `d359b96a` (#252). Seitdem kamen 81 Pull Requ
 #335 außer #308 und #314 (beide offen) vom 06.12. bis 01:01 am 07.12.; #322 ging in #329 auf.
 Gemessen ist an `main` `c5b39efb` (Merge von #335, 2035 Commits), an ulh und auf GitHub; jede
 Zeilenangabe unten gilt für diesen Stand. Die Nummern vom 20.11. bleiben, neue Zeilen zählen weiter
-(A31–A34, U20–U45). Die Abschnitte ab „Stand am 20.11.2026" bleiben als Geschichte stehen.
+(A31–A34, U20–U46). Die Abschnitte ab „Stand am 20.11.2026" bleiben als Geschichte stehen.
 
 **Das Wichtigste**
 
 - **Die Liste vom 20.11. ist fast abgearbeitet.** Von ihren 69 Zeilen sind 53 zu (am 20.11.: 22),
   10 teilweise und 6 offen; „zu" heißt wie dort: im Code. Offen sind die vier Zeilen, die nur Thomas
-  schließen kann (S1, S3, S4, S10), A18 (nur an der Anlage) und U18 (gewollt); P9 (U7) ist seit #337 teilweise. Neu sind 30
-  Zeilen: sechs halten auf (A31–A34, U37, U39), 24 stören (U20–U36, U38, U40–U45). U19, am 20.11. nur eine Notiz, steht
+  schließen kann (S1, S3, S4, S10), A18 (nur an der Anlage) und U18 (gewollt); P9 (U7) ist seit #337 teilweise. Neu sind 31
+  Zeilen: sechs halten auf (A31–A34, U37, U39), 25 stören (U20–U36, U38, U40–U46). U19, am 20.11. nur eine Notiz, steht
   jetzt in der Tabelle.
 - **Beim Nutzer ist davon nichts.** Das letzte Release ist 0.2.2 vom 23.10.2026 (`gh release list`),
   und unter `apps/cli-ulh/` ist ulh-`main` seit dem 07.11. unverändert. Alles liegt in `main` und auf
@@ -174,6 +174,7 @@ ulh-Pfade liegen unter `apps/cli-ulh/`; `cdu:` = ulh-Zweig `cd-umbenennung` `0af
 | U43 | **neu.** Der normale Linux-Job (Zählung auf `fbbb6280`: 35 übersprungen) hat keine Liste der Fälle, die laufen müssen, wie sie der Root-Job mit `tools/ci-must-run-root.txt` hat. Fälle, die sich als root und unter Windows selbst überspringen, etwa die Dateirechte-Prüfung in `shared/config` und die Fälle zu Dateirechten aus #348, könnten dort still wegfallen, und niemand merkte es. | `.github/workflows/linux.yml:121` (ohne `CD_MUST_RUN`), `:189` (mit); `tools/ci-count.sh:30,46` | cd-tools, im Bau · tools |
 | U44 | **neu, schwach.** Läuft im Tunnel des Controllers `WriteTimeout` ab, während die Bibliothek ihr Rahmenschloss für einen eigenen Ping hält, kehrt `write` mit `ErrAPI` zurück, ohne die Leitung zu beenden. Die Nonce ist verbraucht, und die API beendet den Tunnel erst beim nächsten Rahmen. Das trifft nur nach mindestens 30 s Stillstand. Abhilfe: Scheitert `t.c.Write`, schließt die Leitung sich selbst, dieselbe Regel wie bei U42. Gefunden von cd-wire beim Lesen für U42. | `ctl/link/link.go:610-637` | #368 (cd-ctl), Kopf `5a958bf9` mit einem Fall zur Reihenfolge der `defer` (AST), von cd-wire geprüft; in Zug 46 · Controller |
 | U45 | **neu.** `TestServeRunsThePushesAndWaitsForThem` war im Lauf 47759736989 (#358, `9b90fb84`) rot: „a licence taken while serve runs started no push“. Gelesen, noch nicht nachgestellt: Der Fall öffnet den Listener selbst, und `waitUntilServing` wählt nur per TCP an. Das gelingt schon vor `s.push.start(ctx)`, und `kick` verwirft ohne `p.ctx`. Im Betrieb kann es nicht passieren, weil nur der Dispatcher `LicenseTaken` ruft, hinter `Serve`. | `api/server/licencepush_test.go:359`; `api/server/server_test.go:260`; `api/server/server.go:487`; `api/server/licencepush.go:54` | in #356 (cd-migrate), in Zug 46 · API |
+| U46 | **neu.** Die Schritte des Entfernens haben keine eigene Grenze: `halt` (`podman ps`, dann `podman stop --time 10`, dessen Prozess selbst unbegrenzt läuft, dann `kill`), `Engine.Remove` (`podman rm`), `RemoveImage` (`podman rmi`) und `DropRun` (ohne ctx). Der ctx der Aktion ist nur ein `WithCancel` des Kanals; begrenzt ist alles erst durch dessen Ende, praktisch durch `relay.CallTimeout` der API, 50 s. Gefunden von cd-sicherung in #372 (Abschnitt „Frist“). | `ctl/install/remove.go:113,120,122,172,296-304`; `ctl/runtime/podman.go:593,596-622`; `ctl/runtime/run.go:107`; `ctl/serve/serve.go:430`; `api/relay/relay.go:83` | Plan bei cd-ctl nach #369, Prüfer cd-sicherung · Controller |
 
 ### Nur an der Anlage messbar
 
@@ -223,7 +224,7 @@ mehrere Teile oder eine Vertragsänderung.
   Lizenz-Runden, U45, kommt mit #356. Erledigt: A32 (#350), U39 (#359), U26 (#363).
 - **Controller:** die Zeile nach einem gescheiterten Schritt in `activate`, U40, ist #369 (cd-ctl, frei mit drei kleinen
   Punkten, nach einem weiteren Commit in Zug 47) · das Schreiben im Tunnel nach `WriteTimeout`, U44, ist #368
-  (cd-ctl, in Zug 46) · die Größe aufgehobener Daten, U23, ist
+  (cd-ctl, in Zug 46) · Grenzen für die Schritte des Entfernens, U46 (Plan bei cd-ctl nach #369) · die Größe aufgehobener Daten, U23, ist
   entschieden und im Bau (cd-sicherung, #372, in Prüfung; die Web-Kommentare später cd-web-klein). Erledigt: U37 (#349), A22 (3)
   und (4) samt U31 (2) (#348), U38 (#357).
 - **Datenbank:** ein echter 1205 im MariaDB-Job, U7 (klein).
@@ -243,7 +244,7 @@ mehrere Teile oder eine Vertragsänderung.
 und der Code von `c5b39efb`, für die Nachträge vom 07.12. der von `264c6c20` samt den Anleitungen
 dieses Nachtrags, für U37, U10, S9 und U35 und für U21, U31, U33 und U38 der von `3af9db58`, für A22 (2) der von `4a1fdfe4` (Merge von #346; derselbe
 Baum `11d03947` wie Zug 39, dessen Lauf 47746650207 grün war), für die Zeilenangaben auf
-`docs/sicherungsziel-einhaengen.md` deren Fassung aus diesem Nachtrag, für die Züge 40 und 41 (A32, U3, U7, U20 und die Fälle von U37), für U27, U28, U36, U39–U45, das HTML-Verbot, den Temp-Ordner und die Bau-Liste oben der von `fa2579e1` (Merge von #351), für Zug 42 der von `77fccb31` (Merge von #355), für die Züge 43 und 44 (A22, S12, U24–U26, U31, U38, U39, U41), U23, U28, U32, U36, U40, U42, U44, U45, das HTML-Verbot und die Bau-Liste oben der von `65ce39c8` (Merge von #362), für Zug 45 (A31 Schritt 2b, das HTML-Verbot), Zug 46 und die Spalte „Wer“ der von `15d4a9b3` (Merge von #367), dazu `gh pr list` zum Kopf dieses PRs: Jede Pfad- und Zeilenangabe ist dort mit `git grep` oder `sed -n`
+`docs/sicherungsziel-einhaengen.md` deren Fassung aus diesem Nachtrag, für die Züge 40 und 41 (A32, U3, U7, U20 und die Fälle von U37), für U27, U28, U36, U39–U45, das HTML-Verbot, den Temp-Ordner und die Bau-Liste oben der von `fa2579e1` (Merge von #351), für Zug 42 der von `77fccb31` (Merge von #355), für die Züge 43 und 44 (A22, S12, U24–U26, U31, U38, U39, U41), U23, U28, U32, U36, U40, U42, U44, U45, das HTML-Verbot und die Bau-Liste oben der von `65ce39c8` (Merge von #362), für Zug 45 (A31 Schritt 2b, das HTML-Verbot), Zug 46, U46 und die Spalte „Wer“ der von `15d4a9b3` (Merge von #367), dazu `gh pr list` zum Kopf dieses PRs: Jede Pfad- und Zeilenangabe ist dort mit `git grep` oder `sed -n`
 nachgesehen, jeder Testname mit `git grep`. ulh ist nur gelesen (`git log`, `git grep` in
 `Z:\GitHub\unknown-helper`, `gh api`). Was nur der Koordinator weiß, etwa der Plan
 von A31 und die Ursachen von A33 (cd-sicherung) und U32 (cd-zaehler), steht ohne weiteren Beleg da. **Nicht gemessen:** alles an der
