@@ -316,7 +316,7 @@ Bis zum WebSocket spricht die Shell HTTPS mit JSON (`Content-Type: application/j
 
 Überall zusätzlich 400 `E_PROTOCOL` (kaputte Anfrage, `from` nicht nach `session.ParseFrom`), 413
 `E_TOOLARGE` (mehr als `session.MaxRequest`), 500 `E_INTERNAL`, 503 `E_UNREACHABLE` (Datenbank nicht
-erreichbar).
+erreichbar), 503 `E_BUSY` (Datenbank oder Schritt gerade belegt, ab 1.3, P9).
 
 - **Anmelde-Antwort** (`session.LoginChallenge`, gelesen mit `session.ParseLoginChallenge`): Nonce,
   Zeit, Höchstdauer, Installation, Benutzer, `kdf` fürs Passwort, `totp`, `passwordToo`, `rp` und
@@ -459,6 +459,13 @@ noch auf. Abwägung: `docs/superpowers/specs/2026-12-06-u19-pruefwerte.md`.
   `E_UNREACHABLE`. Eine App, die die Codes ihrer Shell durchreicht, bildet deren eigenes 123 auf
   einen anderen Fehler ab (das Terminal auf 1). Die Shell zeigt `E_IDLE` nur als Text. Gilt ab
   Vertragsfassung 1.3 (P8).
+- **Belegt** (`E_BUSY`, „Gerade belegt. Bitte in einem Moment erneut versuchen.“): Ein Schritt
+  traf auf eine gehaltene Sperre – die Frist der API lief ab (`dbwait.ErrBusy`), der Speicher hat
+  seine Wiederholungen bei einem Konflikt verbraucht (`dbapi.ErrBusy`, der Treiberfehler bleibt in
+  der Kette) oder eine andere API hält den Schritt (`state.ErrBusy`). Nichts ist kaputt; dieselbe
+  Anfrage gelingt meist einen Moment später. Vor dem WebSocket 503 mit `Retry-After` in Sekunden.
+  `Retry-After` trägt nur `E_BUSY` (und `E_LOCKED`), nie `E_UNREACHABLE`; die Shell liest am Code,
+  ob belegt ist, und am Header nur die Wartezeit, wenn er da ist. Gilt ab Vertragsfassung 1.3 (P9).
 - **Grenzen:** Eine Nummer zählt, bis sie wieder frei ist, auch beim Schließen: höchstens
   `wire.MaxSessionChannels` (64) je Sitzung und `wire.MaxTunnelChannels` (1024) je Tunnel. Ein
   Frame, der darüber führen würde (ein OPEN oder ein Frame, dessen CLOSE `E_PROTOCOL` eine Nummer zu
