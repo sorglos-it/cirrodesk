@@ -10,8 +10,10 @@ declare(strict_types=1);
 // It needs nothing but PHP: no npm, no browser, no API.
 
 require_once __DIR__ . '/../../classes/Config.php';
+require_once __DIR__ . '/../../classes/Page.php';
 
 use CirroDesk\Config;
+use CirroDesk\Page;
 use CirroDesk\Url;
 
 $root = dirname(__DIR__, 4);
@@ -295,6 +297,33 @@ check('config', 'rp of the test files', true,
 // this check only holds that Config::load hands it through unchanged.
 check('config', 'anchor of the test files', true,
     $c->anchor === ['seq' => 1, 'hash' => 'pRy62CiEG12gvugmTUoTiCgidCSPo4u-4wInAHkFtGc']);
+
+// --- the language of the error pages -------------------------------------
+
+// Page::pickLang reads Accept-Language the way shell/lang.js pick does: the
+// order of weight, the primary subtag, English for what nobody has.
+$langs = [
+    ['', 'en'], ['de', 'de'], ['de-CH', 'de'], ['DE-at', 'de'], ['fr-FR,fr;q=0.9', 'fr'],
+    ['xx, it', 'it'], ['xx', 'en'], ['*', 'en'], ['en;q=0.5, es;q=0.9', 'es'],
+    ['de;q=0, fr', 'fr'], ['de;q=0', 'en'], ['it;q=0.8, es;q=0.8', 'it'],
+    ["de
+X: y", 'en'], ['d', 'en'], ['de-', 'en'], ['de;q=2, fr', 'fr'],
+    [str_repeat('x,', 100) . 'fr', 'en'],
+];
+foreach ($langs as [$header, $want]) {
+    check('lang', 'Accept-Language ' . json_encode($header), true, Page::pickLang($header) === $want);
+}
+printf("%-9s %d cases
+", 'lang', count($langs));
+
+// The sentence the shell shows for the same fault is the one the page shows.
+foreach (['de', 'en', 'es', 'fr', 'it'] as $l) {
+    $file = json_decode((string)file_get_contents(__DIR__ . '/../../public/assets/lang/' . $l . '-shell.json'), true);
+    check('lang', 'boot.notsetup in ' . $l, true, Page::sentence('notsetup', $l) === $file['boot.notsetup']);
+    foreach (['getonly', 'notfound', 'badrequest'] as $k) {
+        check('lang', $k . ' in ' . $l, true, Page::sentence($k, $l) !== '');
+    }
+}
 
 @unlink($tmp . '/web.json');
 @unlink($tmp . '/anchor.json');
