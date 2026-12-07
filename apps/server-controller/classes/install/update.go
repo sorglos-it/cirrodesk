@@ -208,9 +208,9 @@ func (m *Manager) Update(ctx context.Context, in AppUpdate) error {
 	// store of the app's own user lies INSIDE its data directory -
 	// runtime.DataDirOf(app) is the home of that user (runtime.EnsureUser,
 	// --home-dir), and rootless podman runs with HOME set to it
-	// (runtime.Podman.run) - but runtime.DataSize(app) does not count it: it
-	// counts runtime.DataSub, the folder the container sees, and the store
-	// lies beside it.
+	// (runtime.Podman.run) - and runtime.KeptSize(ctx, app) counts it with
+	// runtime.DataSub, since both lie in the data directory that DropData
+	// frees.
 	return m.setUp(ctx, set, mf, old, true, nil, nil)
 }
 

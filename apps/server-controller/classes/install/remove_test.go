@@ -27,8 +27,8 @@ func (a *apps) DeleteApp(_ context.Context, id string) error {
 	delete(a.rows, id)
 	return nil
 }
-func (s *sys) DataSize(_ string) (int64, error) { return 0, s.did("DataSize") }
-func (s *sys) EndCgroup(_ string) error         { return s.did("EndCgroup") }
+func (s *sys) KeptSize(context.Context, string) (int64, error) { return 0, s.did("KeptSize") }
+func (s *sys) EndCgroup(_ string) error                        { return s.did("EndCgroup") }
 
 // box is this machine and this controller's store in one, for the removals:
 // one trail of every call in the order it came, because what these cases hold
@@ -108,8 +108,8 @@ func (b *box) EnsureRun(context.Context, runtime.User) (string, error) {
 	return "", b.did("EnsureRun")
 }
 func (b *box) DropRun(string) error { return b.did("DropRun") }
-func (b *box) DataSize(string) (int64, error) {
-	if err := b.did("DataSize"); err != nil {
+func (b *box) KeptSize(context.Context, string) (int64, error) {
+	if err := b.did("KeptSize"); err != nil {
 		return 0, err
 	}
 	return b.size, nil
@@ -204,13 +204,25 @@ func removeWith(t *testing.T, d Deps, act string, keep bool) ([]byte, error) {
 	}
 }
 
+// run is one removal and its answer: {}, but for an uninstall that keeps the
+// data, which answers the size it wrote into the row (core.UninstallResult).
 func run(t *testing.T, b *box, act string, keep bool) error {
 	t.Helper()
 	res, err := removeWith(t, b.deps(), act, keep)
-	if err == nil && string(res) != "{}" {
-		t.Fatalf("result %q, want {}", res)
+	if err != nil {
+		return err
 	}
-	return err
+	if act != core.ActUninstall || !keep {
+		if string(res) != "{}" {
+			t.Fatalf("result %q, want {}", res)
+		}
+		return nil
+	}
+	r, perr := core.ParseUninstallResult(res)
+	if perr != nil || r.KeptData != b.rows[testApp].KeptData {
+		t.Fatalf("result %q, %v, want the size of the row %d", res, perr, b.rows[testApp].KeptData)
+	}
+	return nil
 }
 
 // after is the trail without the reads of the row.
@@ -320,7 +332,7 @@ func TestUninstallKeepData(t *testing.T) {
 		t.Fatal(err)
 	}
 	wantTrail(t, b, "PutApp", "Hangup", "Running", "Stop", "EndCgroup", "Remove", "RemoveImage",
-		"DropRun", "DataSize", "PutApp")
+		"DropRun", "KeptSize", "PutApp")
 	got := b.rows[testApp]
 	if got.ID != testApp || got.Store != testStore || got.Node != "ctl-1" || got.Version != "" ||
 		got.Active || got.KeptData != 4096 || got.Manifest != nil || got.SHA256 != nil ||
@@ -405,6 +417,31 @@ func TestUninstallOfNoRow(t *testing.T) {
 			t.Fatalf("calls %v", b.trail)
 		}
 	})
+}
+
+// A size that cannot be measured is no failure of the uninstall (U23): the
+// row keeps the data with 0, not measured, the answer is {}, and the journal
+// says it. Before, a failed count stopped the uninstall at the step data.
+func TestAKeptSizeThatFailsIsSaidAndTheUninstallStands(t *testing.T) {
+	b := newBox()
+	b.rows[testApp], b.size, b.fail = installed(), 4096, "KeptSize"
+	var buf bytes.Buffer
+	d := b.deps()
+	d.Log = slog.New(slog.NewTextHandler(&buf, nil))
+	res, err := removeWith(t, d, core.ActUninstall, true)
+	if err != nil || string(res) != "{}" {
+		t.Fatalf("result %q, %v, want {}", res, err)
+	}
+	if got := b.rows[testApp]; got.KeptData != 0 || got.Version != "" {
+		t.Fatalf("row %+v", got)
+	}
+	if tr := b.after(); tr[len(tr)-1] != "PutApp" {
+		t.Fatalf("the row was not written after the failed count: %v", tr)
+	}
+	if got := buf.String(); !strings.Contains(got, "level=WARN") || !strings.Contains(got, "app="+testApp) ||
+		!strings.Contains(got, "could not be measured") {
+		t.Fatalf("journal %q", got)
+	}
 }
 
 func TestUninstallKeepDataOfKeptDataMeasuresAgain(t *testing.T) {

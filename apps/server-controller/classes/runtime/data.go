@@ -8,7 +8,9 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"time"
 
+	"github.com/sorglos-it/cirrodesk/shared/enc"
 	"github.com/sorglos-it/cirrodesk/shared/wire"
 )
 
@@ -312,47 +314,82 @@ func DropData(ctx context.Context, app string) error {
 	return nil
 }
 
-// DataSize is how many bytes the app keeps. It counts the files under DataSub,
-// what the app sees as /data, and follows no link out of it: a link is a way to
-// make the size of one app answer for the files of something else. That holds
-// for DataSub itself as well - WalkDir does not follow a link it starts on.
-// The store of podman beside it is not counted: it is the image, which the
-// store can hand out again, and not what the app wrote.
+// maxKeptEntries and keptTimeout bound one KeptSize: the data directory is
+// written by the app and by podman as the app's user, so how much it holds is
+// theirs to choose, and an uninstall waits for the count. A var and not a
+// const so a case can reach the bound without a million files.
+var maxKeptEntries = 1_000_000
+
+const keptTimeout = 15 * time.Second
+
+// ErrKeptSize reports a data directory KeptSize did not count to the end: more
+// entries than maxKeptEntries, or more bytes than a number of the contracts
+// holds (enc.MaxSafeInteger). A count cut short would be too small, and a size
+// that is said has to be the size.
+var ErrKeptSize = errors.New("runtime: the data directory of the app is too large to count")
+
+// KeptSize is how many bytes the data directory of the app takes: DataSub,
+// what the app wrote, and the store of podman beside it, which is the home of
+// the app's user. That is what DropData frees, and what the admin decides on
+// when the data is kept (core.UninstallResult). An image podman could not
+// remove counts with it, since it lies there all the same.
+//
+// It follows no link, not even one in place of the directory itself - a link
+// is a way to make the size of one app answer for the files of something
+// else - and counts only regular files, by their length.
+//
+// shortcut: a file with several hard links counts once for each of them, so
+// the size can come out too large but never too small; count by device and
+// inode (syscall.Stat_t) if a store full of hard links ever shows up.
 //
 // An app without a directory has no data, and that is 0 and not an error - it
 // is the answer before the first install.
-func DataSize(app string) (int64, error) {
+func KeptSize(ctx context.Context, app string) (int64, error) {
 	if !wire.ValidAppID(app) {
 		return 0, ErrApp
 	}
-	dir := DataDirOf(app) + "/" + DataSub
+	dir := DataDirOf(app)
+	if _, err := os.Lstat(dir); errors.Is(err, fs.ErrNotExist) {
+		return 0, nil
+	}
+	ctx, cancel := context.WithTimeout(ctx, keptTimeout)
+	defer cancel()
 	var total int64
+	entries := 0
 	err := filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
 		if err != nil {
+			// What went away while this was walking takes no room any more.
+			if p != dir && errors.Is(err, fs.ErrNotExist) {
+				return nil
+			}
 			return err
 		}
-		// Only what really holds bytes. A directory, a link, a socket or a
-		// device counts as nothing: what is asked for is how much the app
-		// wrote.
+		entries++
+		if entries > maxKeptEntries {
+			return ErrKeptSize
+		}
+		if entries%1024 == 1 {
+			if err := ctx.Err(); err != nil {
+				return err
+			}
+		}
 		if !d.Type().IsRegular() {
 			return nil
 		}
 		fi, err := d.Info()
 		if err != nil {
-			// The file went away while this was walking. That is not a failure
-			// of the count; it is a file that no longer takes any room.
-			if os.IsNotExist(err) {
+			if errors.Is(err, fs.ErrNotExist) {
 				return nil
 			}
 			return err
+		}
+		if fi.Size() > enc.MaxSafeInteger-total {
+			return ErrKeptSize
 		}
 		total += fi.Size()
 		return nil
 	})
 	if err != nil {
-		if os.IsNotExist(err) {
-			return 0, nil
-		}
 		return 0, err
 	}
 	return total, nil

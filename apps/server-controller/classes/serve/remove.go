@@ -47,6 +47,26 @@ func (s *Server) removal(call func(Remover, context.Context, *trust.List, access
 	}
 }
 
+// uninstall is the one removal that answers something: the size the app
+// keeps (core.UninstallResult), which only the API reads. The Remover hands it
+// as JSON and it is read back with the contract's parser, because
+// core.EncodeResult would write raw bytes as base64. What does not read is
+// not measured: the uninstall itself came off.
+func (s *Server) uninstall(ctx context.Context, list *trust.List, d access.Decision, _ []byte) (any, *wire.Close) {
+	if s.d.Remover == nil {
+		return nil, refuse(wire.CodeInternal)
+	}
+	res, err := s.d.Remover.Uninstall(ctx, list, d, s.hangup)
+	if err != nil {
+		return nil, removeCode(err)
+	}
+	r, err := core.ParseUninstallResult(res)
+	if err != nil {
+		return core.UninstallResult{}, nil
+	}
+	return r, nil
+}
+
 // removeCode is the CLOSE of a removal that did not come off.
 func removeCode(err error) *wire.Close {
 	switch {
