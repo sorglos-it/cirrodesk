@@ -400,8 +400,9 @@ func (rl *Relay) openAndPump(ctx context.Context, sh Shell, c *link.Channel, hop
 	case theirs != nil:
 		// The controller closed and the shell has that CLOSE already; ours
 		// only answers it, which the contract asks for. Asked before the
-		// shell's CLOSE: a shell that closed before the first GRANT still
-		// sees the controller refuse, and then the refusal is what happened.
+		// shell's CLOSE: when the two cross after the GRANT, pump has passed
+		// the controller's CLOSE to the shell already, and the ok of the next
+		// branch would be a second CLOSE to it (U39).
 		if theirs.Status == wire.StatusError {
 			// Its code as it came, one this build does not know too (U26).
 			return "", wire.Close{Status: wire.StatusOK}, theirs.Code, reason.NodeRefused

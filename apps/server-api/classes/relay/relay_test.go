@@ -1204,6 +1204,11 @@ func TestTheLineOfAFullTunnelIsTheAPIsOwn(t *testing.T) {
 // carries the first code of the controller or of the API, never one of the
 // shell, so it says E_FORBIDDEN -- the refusal is what happened to the
 // channel, whatever the shell had given up on by then.
+//
+// It holds the path on which the shell closed before the GRANT, and not the
+// order of the switch in openAndPump: the shell's CLOSE is read only after
+// the first GRANT, so passOn is empty here. Two CLOSEs crossing after the
+// GRANT are a race, which no case here measures.
 func TestARefusalAfterTheShellClosedIsWhatTheLineSays(t *testing.T) {
 	rl := newRelay()
 	sh, hop := newShell(), newHop(wire.MaxTunnelChannels)
@@ -1214,4 +1219,21 @@ func TestARefusalAfterTheShellClosedIsWhatTheLineSays(t *testing.T) {
 	sh.send(t, c, closeFrame(t, 7, wire.Close{Status: wire.StatusOK}))
 	hop.send(closeFrame(t, 1, wire.Error(wire.CodeForbidden)))
 	wantLine(t, line(t), string(wire.CodeForbidden), reason.NodeRefused)
+}
+
+// TestTheLineOfAChannelTheAPIEndsIsTheAPIsOwn: a channel the API ends after
+// the OPEN went out -- here over a handshake in a later GRANT -- carries the
+// API's code with the backstop of that code, and not NodeRefused: it was not
+// the controller that said no, and the admin must see which side ended it.
+func TestTheLineOfAChannelTheAPIEndsIsTheAPIsOwn(t *testing.T) {
+	rl := newRelay()
+	sh, hop := newShell(), newHop(wire.MaxTunnelChannels)
+	fw := forwarded(t, rawOpen(t, "vendor.app", "main", "run", true), "c1")
+	c := sh.channel(t)
+	line := logged(rl, sh, c, hop, fw)
+	hop.await(t, "open")
+	hop.send(grant(wire.MinWindow, handshake()))
+	sh.await(t, "grant")
+	hop.send(grant(wire.MinWindow, handshake()))
+	wantLine(t, line(t), string(wire.CodeProtocol), reason.ForCode(wire.CodeProtocol))
 }
