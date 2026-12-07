@@ -48,6 +48,8 @@ type fakeStore struct {
 	// the app name it read out of the licence envelope.
 	uploaded int64
 	licensed string
+	// licenseErr is what TakeLicense answers, nil for a licence taken.
+	licenseErr error
 	// hold makes Upload collect the whole package instead of streaming it.
 	// It is the null control of TestUploadHoldsNoPackageOnTheChannel: without
 	// a run that really does hold the bytes, three flat numbers would only say
@@ -133,6 +135,9 @@ func (f *fakeStore) Upload(_ context.Context, r io.Reader) (core.UploadResult, e
 func (f *fakeStore) TakeLicense(_ context.Context, app string, _ []byte) (core.LicenseResult, error) {
 	f.note(core.ActLicense)
 	f.licensed = app
+	if f.licenseErr != nil {
+		return core.LicenseResult{}, f.licenseErr
+	}
 	return core.LicenseResult{App: app, State: "valid"}, nil
 }
 
@@ -1230,5 +1235,54 @@ func TestACatalogThatWasNeverFetchedIsNotFound(t *testing.T) {
 	if code := ask("kein-store"); code != wire.CodeUnreachable {
 		t.Fatalf("a store outside the trust list answered %q, want E_UNREACHABLE; "+
 			"the same code as above would mean this channel says E_NOTFOUND to everything", code)
+	}
+}
+
+// TestATakenLicenceIsToldAndNoOtherIs: Deps.LicenseTaken hears of a licence
+// the app store took (A32), and of nothing that ended before or in a refusal --
+// a push for those would carry the licence held before, for no reason.
+func TestATakenLicenceIsToldAndNoOtherIs(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		err  error
+		body func(h *harness) []byte
+		told bool
+	}{
+		{"a licence taken", nil, func(h *harness) []byte { return licenceBody(t, h, appY) }, true},
+		{"a licence refused", appstore.ErrLicense, func(h *harness) []byte { return licenceBody(t, h, appY) }, false},
+		{"bytes that are no envelope", nil, func(*harness) []byte { return []byte(`{"app":"` + appY + `"}`) }, false},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			told := make(chan string, 2)
+			sh := &storeHarness{Store: &fakeStore{licenseErr: c.err}, Up: &fakeUpdates{}}
+			sh.harness = newFixtureWith(t, func(_ *harness, d *Deps) {
+				d.Store, d.Updates = sh.Store, sh.Up
+				d.LicenseTaken = func(_ context.Context, app string) { told <- app }
+			})
+			ch := sh.Open(t, wire.Open{App: core.AppStore, Service: core.ServiceAPI,
+				Action: core.ActLicense, Window: wire.MinWindow})
+			if !ch.awaitGrant(t) {
+				t.Fatal("the channel was refused before it granted anything")
+			}
+			ch.send(t, c.body(sh.harness))
+			if c.told {
+				ch.result(t)
+			} else if cl := ch.closed(t); cl.Status == wire.StatusOK {
+				t.Fatalf("close %+v, want a refusal", cl)
+			}
+			select {
+			case app := <-told:
+				if !c.told {
+					t.Fatalf("told of %q", app)
+				}
+				if app != appY {
+					t.Fatalf("told of %q, want %q", app, appY)
+				}
+			default:
+				if c.told {
+					t.Fatal("a licence was taken and nobody was told")
+				}
+			}
+		})
 	}
 }

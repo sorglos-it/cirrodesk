@@ -269,3 +269,40 @@ func TestRetryAfterBelongsToEBusyAlone(t *testing.T) {
 		t.Fatal("IsBusy reads the chain wrong")
 	}
 }
+
+// TestTheBusyLineQuotesNothingOfTheDriver is condition 5 of P9: the line
+// db-busy carries the reason and the number, and nothing of the statement or
+// its parameters. A driver's error may quote them -- a nonce, a user ID -- and
+// it travels in the chain behind dbapi.ErrBusy right up to this function.
+func TestTheBusyLineQuotesNothingOfTheDriver(t *testing.T) {
+	const nonce, user = "nonce-7f3a9c41e2d8", "user-4711"
+	driver := fmt.Errorf("%w: %w", dbapi.ErrBusy, fmt.Errorf(
+		"Error 1213 (40001): Deadlock found when trying to get lock; statement INSERT INTO cd_once VALUES ('%s', '%s')",
+		nonce, user))
+	for _, c := range []struct {
+		name string
+		fail func(http.ResponseWriter) wire.Code
+	}{
+		{"FailFault", func(w http.ResponseWriter) wire.Code { return FailFault(w, driver, FromRows) }},
+		{"FailCoded", func(w http.ResponseWriter) wire.Code { return FailCoded(w, wire.CodeUnreachable, driver) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			reset(t)
+			buf := logging(t)
+			if code := c.fail(httptest.NewRecorder()); code != wire.CodeBusy {
+				t.Fatalf("code = %q, the busy arm was not reached", code)
+			}
+			got := buf.String()
+			// The intermediate check: the line was written at all, or its
+			// silence would pass below for a line that keeps its mouth shut.
+			if !strings.Contains(got, "reason=db-busy") {
+				t.Fatalf("no db-busy line: %q", got)
+			}
+			for _, leak := range []string{nonce, user, "INSERT", "Deadlock", "1213"} {
+				if strings.Contains(got, leak) {
+					t.Fatalf("the line quotes %q of the driver: %q", leak, got)
+				}
+			}
+		})
+	}
+}

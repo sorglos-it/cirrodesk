@@ -183,6 +183,11 @@ type Deps struct {
 	// wiring rather than through this comment.
 	Store   Store
 	Updates Updates
+	// LicenseTaken hears of every licence Store.TakeLicense took without an
+	// error, a licence that was not newer included: the controller keeps only
+	// what is newer, so a second push is harmless. It must come back at once,
+	// the admin's answer waits for it. nil: nothing is told.
+	LicenseTaken func(ctx context.Context, app string)
 	// Backup carries out cd.backup/api/* (backup.go). nil: E_NOTFOUND.
 	Backup Backup
 	// Parts is what the minute round found about the nodes of the trust list

@@ -288,3 +288,65 @@ func TestPairAnswersAStoreThatSpentItsRetriesBusy(t *testing.T) {
 		t.Fatalf("code %q, status %d, Retry-After %q", got, w.Code, w.Header().Get("Retry-After"))
 	}
 }
+
+// peekBusyStore is a store that spent its retries at the first read: OncePeek
+// gives dbapi.ErrBusy with the driver's word behind it. It counts what the
+// handler writes after that, so a case can say that nothing was.
+type peekBusyStore struct {
+	dbapi.Store
+	misses, uses int
+}
+
+func (*peekBusyStore) OncePeek(context.Context, string, []byte, int64) (string, error) {
+	return "", fmt.Errorf("%w: %w", dbapi.ErrBusy, errors.New("database is locked"))
+}
+
+func (p *peekBusyStore) OnceCreate(ctx context.Context, kind string, value []byte, data string, expires int64) error {
+	if kind == dbapi.OncePairMiss {
+		p.misses++
+	}
+	return p.Store.OnceCreate(ctx, kind, value, data, expires)
+}
+
+func (p *peekBusyStore) OnceUse(ctx context.Context, kind string, value []byte, now int64) (string, error) {
+	p.uses++
+	return p.Store.OnceUse(ctx, kind, value, now)
+}
+
+// TestPairAnswersABusyPeekBusyAndCountsNoMiss holds P9 at the read before the
+// MAC: a store that gave up there is E_BUSY with Retry-After, for the right
+// secret and for a wrong one alike, and neither answer counts a miss or spends
+// the code. Once the store is free again, the controller that holds the code
+// pairs with it.
+func TestPairAnswersABusyPeekBusyAndCountsNoMiss(t *testing.T) {
+	srv, _ := newServer(t)
+	code, _, err := srv.NewPairCode(ctx)
+	if err != nil {
+		t.Fatalf("code: %v", err)
+	}
+	ctrl, _ := trusttest.NodeKeys(20)
+	wrong := bytes.Repeat([]byte{7}, len(code.Secret))
+	httpapi.ResetCountsForTest()
+	logging(t)
+	free := srv.S.DB
+	busy := &peekBusyStore{Store: free}
+	srv.S.DB = busy
+
+	for _, secret := range [][]byte{code.Secret, wrong} {
+		w := httptest.NewRecorder()
+		srv.Pair(w, post(pairPath(code), pairBody(t, code, ctrl.Public, secret)))
+		if got := codeOfBody(t, w); got != wire.CodeBusy || w.Code != 503 || w.Header().Get("Retry-After") != "5" {
+			t.Fatalf("code %q, status %d, Retry-After %q", got, w.Code, w.Header().Get("Retry-After"))
+		}
+	}
+	if busy.misses != 0 || busy.uses != 0 {
+		t.Fatalf("a busy answer wrote: %d misses, %d uses", busy.misses, busy.uses)
+	}
+
+	srv.S.DB = free
+	w := httptest.NewRecorder()
+	srv.Pair(w, post(pairPath(code), pairBody(t, code, ctrl.Public, code.Secret)))
+	if w.Code != 204 {
+		t.Fatalf("the code did not survive the busy answers: status %d, body %s", w.Code, w.Body)
+	}
+}

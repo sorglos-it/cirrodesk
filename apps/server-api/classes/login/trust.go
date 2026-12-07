@@ -33,11 +33,13 @@ func (h *Handler) Trust(w http.ResponseWriter, r *http.Request) {
 	live, code, err, ok := h.Live(ctx, r)
 	if !ok {
 		// FailCoded and not Fail, for the same reason the Chain error below
-		// goes through FailFault: a database that was only BUSY gets the
-		// Retry-After and the log reason that tell it from one that is away
+		// goes through FailFault: a database that was only BUSY is answered
+		// E_BUSY with Retry-After, apart from one that is away
 		// (httpapi/busy.go). Live hands the error up beside the code so this
-		// line can do it at all; the code is Live's and is not recomputed, so
-		// a session that is simply not there stays E_LOGIN.
+		// line can do it at all. The code is Live's, and the error is read for
+		// one thing only: an E_UNREACHABLE whose error is busy goes out as
+		// E_BUSY (P9). Every other code stays as Live gave it, so a session
+		// that is simply not there stays E_LOGIN.
 		httpapi.FailCoded(w, code, err)
 		return
 	}

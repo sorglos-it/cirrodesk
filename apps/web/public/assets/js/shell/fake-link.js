@@ -835,6 +835,9 @@ export async function fakeWorld() {
       // Knob totpBeginHeld: the answer waits until a case calls
       // window.__cdTOTPGo(), so the window can be closed while begin runs.
       if (knobs.totpBeginHeld === true) await new Promise((go) => { window.__cdTOTPGo = go; });
+      // Knob totpBeginRefuse: the code begin is refused with, E_LIMIT being
+      // the API's answer when too many setups are open (reason.FactorBusy).
+      if (typeof knobs.totpBeginRefuse === "string") throw new ChannelError(knobs.totpBeginRefuse, "");
       if (factor.on) throw new ChannelError(CODES.FORBIDDEN, "");
       factor.begun = TOTP_SECRET;
       return enc.encode(JSON.stringify({

@@ -36,7 +36,7 @@ func Run(t *testing.T, open func(t *testing.T) dbapi.Store) {
 		"sessions": testSessions, "pending": testPending, "log": testLog, "locks": testLocks,
 		"aliasing": testAliasing, "concurrent once": testConcurrentOnce, "concurrent lock": testConcurrentLock,
 		"user login": testUserLogin, "user totp": testUserTOTP, "concurrent totp": testConcurrentTOTP,
-		"not busy": testNotBusy, "concurrent user": testConcurrentUser,
+		"concurrent user": testConcurrentUser, "not busy": testNotBusy,
 	}
 	for name, fn := range tests {
 		t.Run(name, func(t *testing.T) {
