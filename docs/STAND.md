@@ -1,11 +1,12 @@
 # Stand: CirroDesk
 
-**Zuletzt aktualisiert:** 07.12.2026 · gemessen am 07.12.2026 an `origin/main` **`fa2579e1`** (Merge
-von PR #351, 2124 Commits)
+**Zuletzt aktualisiert:** 07.12.2026 · gemessen am 07.12.2026 an `origin/main` **`77fccb31`** (Merge
+von PR #355, 2127 Commits)
 
-> **Die Fassung davor beschrieb `4a1fdfe4`** (07.12.2026, PR #346). Seitdem kamen sechs Pull Requests nach
-> `main`: im Zug 40 #350, #349 und #352, im Zug 41 #337 und #353, danach #351 mit der Fassung davor. Was
-> sie geschlossen haben, steht in [`was-fehlt.md`](was-fehlt.md) bei A32, U3, U7, U20 und U37.
+> **Die Fassung davor beschrieb `4a1fdfe4`** (07.12.2026, PR #346). Seitdem kamen sieben Pull Requests nach
+> `main`: im Zug 40 #350, #349 und #352, im Zug 41 #337 und #353, danach #351 mit der Fassung davor, im
+> Zug 42 #355. Was sie geschlossen haben, steht in [`was-fehlt.md`](was-fehlt.md) bei A32, U3, U7, U20,
+> U27 und U37.
 >
 > **Die Fassung vor `4a1fdfe4` beschrieb `c5b39efb`** (06.12.2026, PR #335). Seitdem kamen am 07.12. dreizehn
 > Pull Requests nach `main`: #308, #336, #339, #338, #341, #345, #344, #314, im Zug 38 #340,
@@ -34,10 +35,10 @@ ist es noch nicht** — was fehlt, steht in [`was-fehlt.md`](was-fehlt.md).
 
 | Was | Stand am 06.12.2026 | Gemessen mit |
 |---|---|---|
-| `main` | `fa2579e1`, 2124 Commits | `git rev-list --count origin/main` |
-| Offene Pull Requests | außer dem, der diese Fassung bringt, **acht:** #348 (A22 (3) und (4), U31 (2)), #354 (U24, U25, S12, KW2), #355 (U27), #356 (U36), #357 (U38), #358 (U42), #359 (U39) und #360 (A31, Schritt 2b) | `gh pr list -R sorglos-it/cirrodesk` |
-| Zuletzt zusammengeführt | am 07.12. Zug 40 (#350, #349, #352), Zug 41 (#337, #353) und #351; davor am 07.12. #308, #336, #339, #338, #341, #345, #344, #314, Zug 38 (#340, #342, #343, #347) und Zug 39 (#346); davor #330 und #335 in der Nacht zum 07.12., #264–#334 am 06.12. (#322 über #329), #263 am 02.12., #243–#262 am 19. und 20.11. | `gh pr list --state merged` |
-| Prüfung auf GitHub | Der Lauf auf `main` `fa2579e1` (47755308343) war **in allen 14 Jobs grün**, auch in allen vier Fuzz-Teilen und in `release-gate.sh` mit den Schritten 0, 3, 4, 5 und 6. Go: 4296 Fälle, 35 übersprungen; mit `-race` 4152, 36 übersprungen; als root 1460, 8 übersprungen, die vier Pflichtfälle liefen („must run: 4 listed, 0 did not pass“); MariaDB 21. Web: chromium 717, firefox 712, webkit 707 bestanden, je 0 rot, kein Flattern. Der Lauf davor auf `fbbb6280` (47754495036, Ende von Zug 41) wurde durch den Merge von #351 abgebrochen; bis dahin waren dort alle elf Jobs ohne Browser grün | `gh run view 47755308343`, Job-Logs |
+| `main` | `77fccb31`, 2127 Commits | `git rev-list --count origin/main` |
+| Offene Pull Requests | außer dem, der diese Fassung bringt, **elf:** #348 (A22 (3) und (4), U31 (2)), #354 (U24, U25, S12, KW2), #356 (U36), #357 (U38), #358 (U42), #359 (U39), #360 (A31, Schritt 2b), #361 (U41), #363 (U26), #364 (`pin.sh`, SC2015) und #365 (U28, Diagnosezeile). In Zug 43 fahren #357, #354, #348 und #361 | `gh pr list -R sorglos-it/cirrodesk` |
+| Zuletzt zusammengeführt | am 07.12. Zug 40 (#350, #349, #352), Zug 41 (#337, #353), #351 und Zug 42 (#355); davor am 07.12. #308, #336, #339, #338, #341, #345, #344, #314, Zug 38 (#340, #342, #343, #347) und Zug 39 (#346); davor #330 und #335 in der Nacht zum 07.12., #264–#334 am 06.12. (#322 über #329), #263 am 02.12., #243–#262 am 19. und 20.11. | `gh pr list --state merged` |
+| Prüfung auf GitHub | Zug 42 (Lauf 47757642797, Zweig `zug-42`, Kopf `af96d9fc`) prüfte den Baum `0753fe74`, den `77fccb31` hat: **alle zehn Jobs grün**, die Fuzz-Teile laufen dort nicht. Go: 4296 Fälle, 35 übersprungen; mit `-race` 4153, 35 übersprungen; als root 1460, 8 übersprungen, die vier Pflichtfälle liefen („must run: 4 listed, 0 did not pass“); MariaDB 21. Web: chromium 718, firefox 713, webkit 708 bestanden, je 0 rot, kein Flattern. Davor war der Lauf auf `main` `fa2579e1` (47755308343) in allen 14 Jobs grün, auch in allen vier Fuzz-Teilen | `gh run view 47757642797`, Job-Logs |
 | Veröffentlicht | 0.2.0 (19.10.), 0.2.1 und **0.2.2** (beide 23.10.) | `gh release list` |
 | Entscheidungsbuch | bis **Punkt 102** | [`vertraege-v1.2.md`](vertraege-v1.2.md) |
 | Playwright (Web-Prüfsatz) | **1.65.0** seit #192 (09.11.2026). Der Sprung von 1.55.1 machte aus rund 290 übersprungenen Fällen je Engine gemessene. Für Firefox belegt, warum: Firefox 141 (zu 1.55.1) warf bei `exportKey("jwk")` eines Ed25519-Schlüssels `OperationError`, Firefox 159 (zu 1.65.0) nicht | `apps/web/tests/package-lock.json`; Nachricht von `681d4880` (#192) |
@@ -118,11 +119,12 @@ das Blatt gibt den Stand vom 24.10. wieder und nennt dort noch `Updater: nil`.
 3. **`FuzzUnpack` auf `main` (A33): erledigt.** Es war nur das Aufräumen des Falls, kein Ausbruch.
    Den Fall berichtigt #339, Meldung und Eingabe zeigt `tools/ci-fuzz.sh` seit #338; der Lauf
    47732072200 auf `01a43354` war mit allen vier Fuzz-Teilen grün.
-4. **In Prüfung:** A22 (3) und (4) als #348, U24, U25 und S12 als #354, U27 als #355 (frei, Zug 42),
-   U38 als #357, U42 als #358, U39 als #359 und A31 Schritt 2b (Web-Fälle auf dem echten Anmeldeweg
-   statt der Attrappe) als #360. U36 (#356) wird nach dem neuen Plan gebaut (Protokoll, 07.12.). Mit freigegebenem Plan: U32 und das
+4. **In Zug 43:** U38 (#357), U24, U25 und S12 (#354), A22 (3) und (4) (#348) und U41 (#361). **Frei für
+   Zug 44:** U26 (#363) und `pin.sh` (#364). **In Prüfung:** U42 als #358, U39 als #359, A31 Schritt 2b
+   (Web-Fälle auf dem echten Anmeldeweg statt der Attrappe) als #360 und die Diagnosezeile für U28 als
+   #365. U36 (#356) wird nach dem neuen Plan gebaut (Protokoll, 07.12.). Mit freigegebenem Plan: U32 und das
    HTML-Verbot; nach U38 kommen U40 und U44. Seit der Fassung davor in `main`: A32 in der API (#350), U37 (#349), U20 (#352), P9 (U7,
-   #337) und U3 Schritt 4 (#353).
+   #337), U3 Schritt 4 (#353) und der Dauerfall zu U27 (#355).
 5. **Ohne Thomas baubar:** die Liste am Ende von [`was-fehlt.md`](was-fehlt.md), Abschnitt „Stand am
    06.12.2026", nach Teilen geordnet. **Erst nachsehen, dann anfangen** — eine Zeile kann längst zu
    sein.
