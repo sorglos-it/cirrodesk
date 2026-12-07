@@ -306,9 +306,18 @@ $langs = [
     ['', 'en'], ['de', 'de'], ['de-CH', 'de'], ['DE-at', 'de'], ['fr-FR,fr;q=0.9', 'fr'],
     ['xx, it', 'it'], ['xx', 'en'], ['*', 'en'], ['en;q=0.5, es;q=0.9', 'es'],
     ['de;q=0, fr', 'fr'], ['de;q=0', 'en'], ['it;q=0.8, es;q=0.8', 'it'],
-    ["de
-X: y", 'en'], ['d', 'en'], ['de-', 'en'], ['de;q=2, fr', 'fr'],
+    ["de\r\nX: y", 'en'], ['d', 'en'], ['de-', 'en'], ['de;q=2, fr', 'fr'],
+    // The header is a stranger's text and has two limits, 512 bytes and 32
+    // offers: what lies behind either is not read.
     [str_repeat('x,', 100) . 'fr', 'en'],
+    [str_repeat('x,', 32) . 'fr', 'en'],
+    [str_repeat('x,', 31) . 'fr', 'fr'],
+    ['xx;' . str_repeat('a', 600) . ',fr', 'en'],
+    ['fr' . str_repeat(' ', 600), 'fr'],
+    ['fr' . str_repeat(',', 100000), 'fr'],
+    // Rubbish in, English out, and never a failure.
+    ["\0\xff;;;,,,q=", 'en'], [';q=1,;q=1', 'en'], ['de;q=;', 'en'], ['de;q', 'de'], ['--,..,__', 'en'],
+    ['de;q=0.5;q=1, fr;q=0.9', 'de'], [str_repeat('de;', 200), 'de'],
 ];
 foreach ($langs as [$header, $want]) {
     check('lang', 'Accept-Language ' . json_encode($header), true, Page::pickLang($header) === $want);

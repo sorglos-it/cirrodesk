@@ -219,20 +219,28 @@ test("a refresh during a running job keeps one chain of asking, not two", async 
 // while the first list is still on its way. Both come back and both used to arm
 // a timer; the first stayed in the window's set but not in its map, so it asked
 // on for as long as the job ran, and the machine was asked twice as often.
+//
+// THE PAGE'S OWN CLOCK, NOT THE SECONDS OF THE MACHINE: with the clock held,
+// what is asked and when is the same on every engine and under any load. A
+// count over eight real seconds was false red under load and a surviving
+// mutant on a slow one.
 test("two asks of one machine that overlap still leave one chain of asking", async ({ page }) => {
+  await page.clock.install();
   await backup(page, { backupRunning: 1000, listDelay: 1200 });
   const pi = machine(page, "pi-1");
   const run = pi.getByRole("button", { name: "pi-1 jetzt sichern", exact: true });
-  await run.click();
-  // The notice of the first start stands over the window; the second click
-  // goes to the button itself.
+  // The first list of the machine is out for 1.2 s of the page's time.
+  await page.clock.runFor(1500);
+  await expect(run).toBeVisible();
+  await page.clock.pauseAt(new Date(Date.now() + 60_000));
   await run.dispatchEvent("click");
-  await expect(pi.locator(".bkjob")).toContainText("läuft");
-  const from = await page.evaluate(() => Date.now());
-  await page.waitForTimeout(8000);
-  // One chain: an ask takes 1.2 s and then waits 2 s, so at most three asks in
-  // eight seconds; two chains ask at least five.
-  const n = (await lists(page, "pi-1")).filter((l) => l.at > from).length;
-  expect(n).toBeGreaterThanOrEqual(2);
-  expect(n).toBeLessThanOrEqual(3);
+  await run.dispatchEvent("click");
+  await page.clock.runFor(1);
+  const before = (await lists(page, "pi-1")).length;
+  // Both asks are out now. When they are back one chain asks again every
+  // 3.2 s of the page's time (1.2 held at the machine, 2 waiting): four times
+  // in the 14.1 s that follow. Two chains would ask eight times.
+  await page.clock.runFor(1300);
+  await page.clock.runFor(12_800);
+  expect((await lists(page, "pi-1")).length - before).toBe(4);
 });
