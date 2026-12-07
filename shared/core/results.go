@@ -184,7 +184,7 @@ const (
 	// login name may be spelled the same, which is why the shell shows it in
 	// words of its own.
 	LogUserSystem = "system"
-	// LogDropped stands in User, App, Action, Node or Result where the API
+	// LogDropped stands in User, App, Action, Node, Result or Detail where the API
 	// threw away a value outside the grammar and wrote the row anyway. It is
 	// no valid ID, name or code, so it cannot be taken for a value a caller
 	// really sent.
