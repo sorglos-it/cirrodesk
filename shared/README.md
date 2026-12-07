@@ -587,6 +587,15 @@ aus der Vertrauensliste. Die Shell findet den Controller in `core.DesktopApp` (F
     `cd.store/api/license`;
   - der Controller bei `cd.store/controller/activate` und `cd.store/controller/stage`
     (`transfer`) und bei `cd.users/controller/trust` und `cd.store/controller/license`.
+- **Zeilen des Protokolls** (`cd.users/log`, `core.LogEntry`): `user` ist leer, `system`
+  (`core.LogUserSystem`: ein Eintrag, den niemand bestellt hat), `-` oder eine Benutzer-ID. `app` ist
+  leer, `-` oder eine App-ID. `action` und `node` sind leer, `-` oder ein Name. `result` ist `ok`,
+  `-` oder ein Code in der Form, die der Vertrag für den Code im CLOSE nennt („Öffnen, Schließen,
+  Freigabe“, P10), bekannt oder nicht. `-` (`core.LogDropped`) steht, wo die API einen Wert außerhalb
+  der Grammatik verworfen hat; es ist weder ID noch Name noch Code und mit keinem echten Wert zu
+  verwechseln. Die Shell nimmt alle diese Zeilen an und zeigt sie als Text. Eine Seite mit einer
+  Zeile außerhalb dieser Grammatik lehnt sie als Ganzes ab; das gilt auch für eine unbekannte Art
+  (`kind`), die Liste der Arten ist geschlossen.
 - **Aufgaben:** Ein OPEN mit Aufgabe (`task`) hat keine eigenen Parameter; es gelten die der
   Aufgabe. Ob ein Kanal eine Aufgabe braucht, root ist oder kritisch, entscheidet `task.Check` mit
   einer Regel aus geprüften Daten, nie aus dem OPEN: `core.RuleFor` für Kern-Aktionen (ohne

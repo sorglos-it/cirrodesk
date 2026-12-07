@@ -4,8 +4,12 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"slices"
+	"sync"
 	"testing"
 
+	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/license"
+	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/runtime"
 	"github.com/sorglos-it/cirrodesk/shared/core"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
 	"github.com/sorglos-it/cirrodesk/shared/enc"
@@ -243,4 +247,124 @@ func (w *world) closedLicence(t *testing.T, params string, in []byte) wire.Close
 		t.Errorf("the controller answered %q on a channel it refuses", out)
 	}
 	return cl
+}
+
+// relicensed wires the world the way node does: Licensed is license.Allowed
+// over its own state and list at the clock of the world, and Relicensed
+// writes down every app it is told. told reads what was written.
+func (w *world) relicensed() (told func() []string) {
+	var (
+		mu  sync.Mutex
+		got []string
+	)
+	w.rebuild(func(d *Deps) {
+		d.Licensed = func(ctx context.Context, a dbapi.App) (bool, error) {
+			return license.Allowed(ctx, w.st, w.keep.List(), w.list.Installation, a, now)
+		}
+		d.Relicensed = func(app string) {
+			mu.Lock()
+			defer mu.Unlock()
+			got = append(got, app)
+		}
+	})
+	return func() []string {
+		mu.Lock()
+		defer mu.Unlock()
+		return slices.Clone(got)
+	}
+}
+
+// A renewal after the licence ran out is told once (A32 g). The same licence
+// again, an older one and a newer one while the app may already run are not
+// (h): the API hands the newest licence on at every hello, and telling each
+// of them would start an app that already runs.
+func TestARenewalIsToldOnceOnTheTurn(t *testing.T) {
+	w := newWorld(t)
+	told := w.relicensed()
+	expired := w.licenceOf(t, now-3*long, now-2*long, nil)
+	out, cl := w.pushLicence(t, appParams, expired)
+	w.wantState(t, out, cl, core.LicenseExpired)
+	if got := told(); len(got) != 0 {
+		t.Fatalf("a licence that ran out was told: %v", got)
+	}
+	renewed := w.licenceOf(t, now-long, 0, nil)
+	out, cl = w.pushLicence(t, appParams, renewed)
+	w.wantState(t, out, cl, core.LicenseValid)
+	if got := told(); !slices.Equal(got, []string{testApp}) {
+		t.Fatalf("told %v after the renewal, want [%s]", got, testApp)
+	}
+	for name, in := range map[string][]byte{
+		"the same licence": renewed,
+		"an older one":     w.licenceOf(t, now-2*long, 0, nil),
+		"a newer one":      w.licenceOf(t, now-10, 0, nil),
+	} {
+		out, cl = w.pushLicence(t, appParams, in)
+		w.wantState(t, out, cl, core.LicenseValid)
+		if got := told(); len(got) != 1 {
+			t.Fatalf("%s told again: %v", name, got)
+		}
+	}
+}
+
+// A newer licence that has run out as well is no renewal (A32 i).
+func TestANewerLicenceThatRanOutToo(t *testing.T) {
+	w := newWorld(t)
+	told := w.relicensed()
+	out, cl := w.pushLicence(t, appParams, w.licenceOf(t, now-3*long, now-2*long, nil))
+	w.wantState(t, out, cl, core.LicenseExpired)
+	out, cl = w.pushLicence(t, appParams, w.licenceOf(t, now-2*long, now-long, nil))
+	w.wantState(t, out, cl, core.LicenseExpired)
+	if got := w.kept(t); got != now-2*long {
+		t.Fatalf("the newer licence was not kept: %d", got)
+	}
+	if got := told(); len(got) != 0 {
+		t.Fatalf("a licence that ran out was told: %v", got)
+	}
+}
+
+// A deactivated app takes no licence, so nothing is told either (A32 j).
+func TestARenewalOfADeactivatedAppIsNotTold(t *testing.T) {
+	w := newWorld(t)
+	told := w.relicensed()
+	a, err := w.st.App(context.Background(), testApp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.Active = false
+	if err := w.st.PutApp(context.Background(), a); err != nil {
+		t.Fatal(err)
+	}
+	wantCode(t, w.closedLicence(t, appParams, w.licenceOf(t, now-10, 0, nil)), wire.CodeNotFound)
+	if got := told(); len(got) != 0 {
+		t.Fatalf("a deactivated app was told: %v", got)
+	}
+}
+
+// EndUnlicensed ends a channel to the app that is running with E_LICENSE, not
+// with the E_FORBIDDEN of a removal: the app was not taken back, its licence
+// ran out, and a renewal brings it back (A32 c).
+func TestEndUnlicensedEndsTheOpenChannelsWithELicense(t *testing.T) {
+	envHere(t)
+	w := newWorld(t)
+	w.eng.running = true
+	started := make(chan struct{})
+	w.eng.run = func(ctx context.Context, _ runtime.Exec) (int, error) {
+		close(started)
+		<-ctx.Done()
+		return 0, ctx.Err()
+	}
+	w.rebuild(func(d *Deps) {})
+	payload, hs := w.appOpen(t, nil)
+	ended := w.tunnel(t, func(a *apiSide) {
+		sh := start(t, a, 1, payload, hs)
+		sh.inner(wire.E2EEnd, nil)
+		<-started
+		w.srv.EndUnlicensed(testApp)
+		wantCode(t, sh.rest(), wire.CodeLicense)
+		a.shut(1)
+		a.bye()
+	})
+	if err := waitFor(t, ended); err != nil {
+		t.Fatalf("Run = %v", err)
+	}
 }

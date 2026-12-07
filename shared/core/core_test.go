@@ -1208,7 +1208,12 @@ func examples(t testing.TB) map[string]any {
 		"cd.users/pending": []Pending{{Name: "dienste", Key: bytes.Repeat([]byte{0xC1}, 32), Since: 1790000000}},
 		"cd.users/pending-api": []PendingAPI{{Node: "api-2", Noise: apiDH.Public, Sign: enc.Bytes(apiSign.Public().(ed25519.PublicKey)),
 			TLS: apiPin, URL: "wss://api-2.test:7443/tunnel", Since: 1790000000}},
-		"cd.users/log":         []LogEntry{{ID: "000102030405060708090a0b0c0d0e0f", Time: 1790000000, User: "ISEhISEhISEhISEhISEhIQ", Kind: LogTask, App: "cd.store", Action: "activate", Node: "ctl-1", Result: "ok"}},
+		"cd.users/log": []LogEntry{{ID: "000102030405060708090a0b0c0d0e0f", Time: 1790000000, User: "ISEhISEhISEhISEhISEhIQ", Kind: LogTask, App: "cd.store", Action: "activate", Node: "ctl-1", Result: "ok"},
+			// The three kinds of row a reader must not refuse (README, "Zeilen des Protokolls"):
+			// nobody ordered it, the API threw values away, and a code this build does not know.
+			{ID: "000102030405060708090a0b0c0d0e10", Time: 1790000100, User: LogUserSystem, Kind: LogStore, Result: "ok", Detail: "Abgleich mit dem Store"},
+			{ID: "000102030405060708090a0b0c0d0e11", Time: 1790000200, User: LogDropped, Kind: LogChannel, App: LogDropped, Action: LogDropped, Node: LogDropped, Result: LogDropped, Detail: LogDropped},
+			{ID: "000102030405060708090a0b0c0d0e12", Time: 1790000300, User: "ISEhISEhISEhISEhISEhIQ", Kind: LogChannel, App: "cd.store", Action: "activate", Node: "ctl-1", Result: "E_NEWCODE_2"}},
 		"cd.store/sources":     []SourceInfo{{ID: "global", Name: "CirroDesk Store", URL: "https://store.cd.test", Seq: 5, Checked: 1790000000}},
 		"cd.store/refresh":     []SourceInfo{{ID: "global", Name: "CirroDesk Store", URL: "https://store.cd.test", Seq: 5, Checked: 1790000000}},
 		"cd.store/catalog":     CatalogResult{Catalog: *f.catalog(t, uiCatalog(), f.global)},
@@ -1242,6 +1247,15 @@ func TestExamples(t *testing.T) {
 	for _, e := range examples["cd.users/log"].([]LogEntry) {
 		if !ValidLogID(e.ID) {
 			t.Errorf("log entry ID %q", e.ID)
+		}
+		// The grammar of the row, as the README gives it: a value is empty, the
+		// placeholder or what it normally is. The code is judged by the form a
+		// CLOSE has, known to this build or not.
+		one := func(s string, ok bool) bool { return s == "" || s == LogDropped || ok }
+		if !one(e.User, e.User == LogUserSystem || trust.ValidID(e.User)) || !one(e.App, wire.ValidAppID(e.App)) ||
+			!one(e.Action, wire.ValidName(e.Action)) || !one(e.Node, wire.ValidName(e.Node)) ||
+			!(e.Result == "ok" || e.Result == LogDropped || (wire.Close{Status: wire.StatusError, Code: wire.Code(e.Result)}).Validate() == nil) {
+			t.Errorf("log entry %s outside the grammar of the contract: %+v", e.ID, e)
 		}
 	}
 	for _, a := range examples["cd.desktop/apps"].([]DesktopApp) {

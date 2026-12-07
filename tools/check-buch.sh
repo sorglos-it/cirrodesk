@@ -63,6 +63,8 @@ done
 [ -z "$missing" ] || die "no chapter carries these numbers, although they lie between $first and $last:$missing - a log has no holes; if one is meant, say so in the chapter that explains it"
 
 # 3. An addendum continues a point that exists.
+# The words are numbers; they hold no blank and no glob character, so the split is the one wanted.
+# shellcheck disable=SC2013
 for a in $(sed -n 's/^## Punkt \([0-9][0-9]*\), Nachtrag.*/\1/p' "$buch"); do
 	printf '%s\n' "$nums" | grep -qx "$a" || die "the addendum '## Punkt $a, Nachtrag' continues a point $a that no chapter carries"
 done

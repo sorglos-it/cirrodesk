@@ -303,6 +303,8 @@ tpm2_startauthsession --policy-session -S "$probe/sess3.ctx" -g sha384 \
 tpm2_sessionconfig --enable-encrypt --enable-decrypt "$probe/sess3.ctx" >/dev/null
 tpm2_policyauthvalue -S "$probe/sess3.ctx" >/dev/null
 flush
+# The text is only taken from the command so that it is not printed; the if asks for the exit status.
+# shellcheck disable=SC2034
 if got3="$(tpm2_unseal -c "$probe/p.ctx" -p "session:$probe/sess3.ctx+file:$pin_wrong" 2>"$probe/wrong-pin.err")"; then
 	cat "$probe/wrong-pin.err" >&2
 	stop_and_ask "tpm2-tools öffnet mit falschem PIN-Inhalt aus einer Datei - der Dateiinhalt wird nicht wirklich geprüft."

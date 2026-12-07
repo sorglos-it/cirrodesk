@@ -53,7 +53,6 @@ SSH="ssh -o ConnectTimeout=8 -o BatchMode=yes"
 A1=10.2.3.210
 A2=10.2.3.211
 SVC1=10.2.3.213
-SVC2=10.2.3.214
 H_SVC1=cd-svc-1
 H_SVC2=cd-svc-2
 H_A1=cd-api-1
@@ -146,6 +145,8 @@ container() {
 # Die Waisenfrage braucht mehr als die Namen: ein Container, der weiterlaeuft,
 # nachdem sein Verwalter starb, hat einen conmon, dessen Elternteil 1 ist.
 waisen() {
+  # The $ in the single quotes is meant for the program that receives the text, not for this shell.
+  # shellcheck disable=SC2016
   $SSH "$1" 'for p in $(pgrep -f "^/usr/bin/conmon" 2>/dev/null); do
       ppid=$(awk "{print \$4}" /proc/$p/stat 2>/dev/null)
       name=$(tr "\0" "\n" < /proc/$p/cmdline 2>/dev/null | grep -A1 "^-n$" | tail -1)

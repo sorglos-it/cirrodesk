@@ -72,7 +72,7 @@ anm_code() {
 vierzig() {
   local ok=0 bad=0 codes="" c
   for i in $(seq 1 40); do
-    c=$(anm_code); [ "$c" = 200 ] && ok=$((ok+1)) || { bad=$((bad+1)); codes="$codes $c"; }
+    c=$(anm_code); if [ "$c" = 200 ]; then ok=$((ok+1)); else bad=$((bad+1)); codes="$codes $c"; fi
   done
   echo "$ok/40 gut, $bad schlecht:${codes:- -}"
 }
