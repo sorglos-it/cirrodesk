@@ -438,6 +438,7 @@ func TestSkippedText(t *testing.T) {
 		{[]string{z, a}, len(both), both},
 		{[]string{z, a}, len(both) - 1, ", inaktive Apps nicht gesichert: " + a + " und 1 weitere"},
 		{[]string{"z.b.c", "a.b.c"}, 10, ", 2 inaktive Apps nicht gesichert"},
+		{[]string{"a.b.c"}, 10, ", 1 inaktive App nicht gesichert"},
 	} {
 		if got := skippedText(c.ids, c.room); got != c.want {
 			t.Errorf("%v in %d: %q, want %q", c.ids, c.room, got, c.want)

@@ -283,6 +283,9 @@ func skippedText(ids []string, room int) string {
 			return text
 		}
 	}
+	if len(ids) == 1 {
+		return ", 1 inaktive App nicht gesichert"
+	}
 	return fmt.Sprintf(", %d inaktive Apps nicht gesichert", len(ids))
 }
 
