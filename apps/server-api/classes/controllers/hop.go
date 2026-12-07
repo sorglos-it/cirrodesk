@@ -54,6 +54,10 @@ var (
 // instead of the table itself.
 func (t *Tunnel) Open(window uint32) (*link.Channel, error) { return t.table.Next(window) }
 
+// Gone says whether the tunnel has ended (Server.run hung its table up). It is
+// what the API itself saw, never a code the controller sent.
+func (t *Tunnel) Gone() bool { return t.table.Gone() }
+
 // Get returns a channel of the tunnel that is open or closing.
 func (t *Tunnel) Get(num uint32) (*link.Channel, bool) { return t.table.Get(num) }
 

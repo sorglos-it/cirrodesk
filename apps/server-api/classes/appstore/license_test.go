@@ -8,11 +8,14 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"time"
 
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/dbwait"
 	"github.com/sorglos-it/cirrodesk/shared/core"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
 	"github.com/sorglos-it/cirrodesk/shared/enc"
@@ -529,7 +532,7 @@ func TestPushLicensesSendsOnlyToTheArrivingNode(t *testing.T) {
 	}
 	for node, want := range map[string]string{"ctl-1": lf.App, "ctl-2": second} {
 		var got []string
-		if err := lf.St.PushLicenses(ctx, node, func(to, app string, env sign.Envelope) error {
+		if err := lf.St.PushLicenses(ctx, node, func(_ context.Context, to, app string, env sign.Envelope) error {
 			if to != node {
 				t.Errorf("hello of %s sent %s to %s", node, app, to)
 			}
@@ -546,7 +549,7 @@ func TestPushLicensesSendsOnlyToTheArrivingNode(t *testing.T) {
 		}
 	}
 	// A failed send is reported.
-	if err := lf.St.PushLicenses(ctx, "ctl-1", func(string, string, sign.Envelope) error {
+	if err := lf.St.PushLicenses(ctx, "ctl-1", func(context.Context, string, string, sign.Envelope) error {
 		return errors.New("tunnel down")
 	}); err == nil {
 		t.Error("a failed send is not reported")
@@ -567,11 +570,138 @@ func TestPushLicensesSendsNothingWithoutANode(t *testing.T) {
 	if _, err := lf.St.TakeLicense(ctx, nowhere, mint(t, nowhere, nil)); err != nil {
 		t.Fatalf("licence of the row without a node: %v", err)
 	}
-	if err := lf.St.PushLicenses(ctx, "", func(node, app string, _ sign.Envelope) error {
+	if err := lf.St.PushLicenses(ctx, "", func(_ context.Context, node, app string, _ sign.Envelope) error {
 		t.Errorf("a hello without a node sent %s to %q", app, node)
 		return nil
 	}); err != nil {
 		t.Fatalf("push: %v", err)
+	}
+}
+
+// U36 (c): a pass stops when its deadline runs out and says how many licences
+// it left unsent, as one error that still is the context's, and without any
+// envelope in it.
+func TestPushLicensesStopsAtItsDeadline(t *testing.T) {
+	lf := newLicenseFixture(t)
+	for _, app := range []string{"org.sorglos.mail", "org.sorglos.notes"} {
+		lf.putApp(t, app, lf.V.Store, "ctl-1")
+	}
+	for _, app := range []string{lf.App, "org.sorglos.mail", "org.sorglos.notes"} {
+		if _, err := lf.St.TakeLicense(ctx, app, mint(t, app, nil)); err != nil {
+			t.Fatalf("licence of %s: %v", app, err)
+		}
+	}
+	for name, c := range map[string]struct {
+		stop      func() (context.Context, context.CancelFunc)
+		cancelled bool  // the first send ends the context
+		fail      error // what the first send answers
+		sends     int
+		want      error
+		text      string
+	}{
+		"cancelled during the first send": {func() (context.Context, context.CancelFunc) { return context.WithCancel(ctx) },
+			true, nil, 1, context.Canceled, "2 licences for ctl-1 not sent"},
+		"a deadline that ran out before": {func() (context.Context, context.CancelFunc) { return context.WithDeadline(ctx, time.Unix(1, 0)) },
+			false, nil, 0, context.DeadlineExceeded, "3 licences for ctl-1 not sent"},
+		// P356-1: a send that ran out of its own clock while the pass lives.
+		"a node that is silent": {func() (context.Context, context.CancelFunc) { return context.WithCancel(ctx) },
+			false, fmt.Errorf("no answer: %w", context.DeadlineExceeded), 1, context.DeadlineExceeded, "2 licences for ctl-1 not sent after"},
+		"a node that is gone": {func() (context.Context, context.CancelFunc) { return context.WithCancel(ctx) },
+			false, fmt.Errorf("no tunnel: %w", ErrGone), 1, ErrGone, "2 licences for ctl-1 not sent after"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			pctx, cancel := c.stop()
+			defer cancel()
+			sends := 0
+			var payloads [][]byte
+			err := lf.St.PushLicenses(pctx, "ctl-1", func(sctx context.Context, _, _ string, env sign.Envelope) error {
+				if sctx != pctx {
+					t.Error("the sender did not get the context of the pass")
+				}
+				sends++
+				payloads = append(payloads, env.Payload)
+				if c.cancelled {
+					cancel()
+				}
+				if sends == 1 {
+					return c.fail
+				}
+				return nil
+			})
+			if sends != c.sends {
+				t.Errorf("%d sends, want %d", sends, c.sends)
+			}
+			if !errors.Is(err, c.want) {
+				t.Fatalf("got %v, want an error that is %v", err, c.want)
+			}
+			if strings.Count(err.Error(), "not sent") != 1 || !strings.Contains(err.Error(), c.text) {
+				t.Errorf("got %q, want exactly one %q", err, c.text)
+			}
+			for _, p := range payloads {
+				if len(p) > 0 && strings.Contains(err.Error(), string(p)) {
+					t.Error("the error carries an envelope")
+				}
+			}
+		})
+	}
+}
+
+// P356-1: a node that answers stops no pass, whatever it answers -- a refusal
+// of one licence leaves the next ones to be tried.
+func TestPushLicensesGoesOnAfterARefusal(t *testing.T) {
+	lf := newLicenseFixture(t)
+	for _, app := range []string{"org.sorglos.mail", "org.sorglos.notes"} {
+		lf.putApp(t, app, lf.V.Store, "ctl-1")
+	}
+	for _, app := range []string{lf.App, "org.sorglos.mail", "org.sorglos.notes"} {
+		if _, err := lf.St.TakeLicense(ctx, app, mint(t, app, nil)); err != nil {
+			t.Fatalf("licence of %s: %v", app, err)
+		}
+	}
+	sends := 0
+	err := lf.St.PushLicenses(ctx, "ctl-1", func(context.Context, string, string, sign.Envelope) error {
+		sends++
+		if sends == 1 {
+			return errors.New("server: the controller refused the licence: E_TIMEOUT")
+		}
+		return nil
+	})
+	if sends != 3 || err == nil || strings.Contains(err.Error(), "not sent") {
+		t.Fatalf("%d sends and %v, want 3 sends and the one refusal", sends, err)
+	}
+}
+
+// readsSeen records the deadline of every read of a pass.
+type readsSeen struct{ *seenDB }
+
+func (d readsSeen) AppList(ctx context.Context) ([]dbapi.App, error) {
+	d.saw(ctx)
+	return d.seenDB.Store.AppList(ctx)
+}
+
+// P356-1: a pass has no deadline, but its reads do (dbwait.Round), so a read
+// that hangs ends and does not hold the node's rounds for good -- and the
+// sends still get the pass's own ctx, without that deadline.
+func TestPushLicensesBoundsItsReads(t *testing.T) {
+	lf := newLicenseFixture(t)
+	if _, err := lf.St.TakeLicense(ctx, lf.App, mint(t, lf.App, nil)); err != nil {
+		t.Fatalf("licence: %v", err)
+	}
+	seen := &seenDB{Store: lf.S.DB}
+	lf.S.DB = readsSeen{seen}
+	sends := 0
+	if err := lf.St.PushLicenses(ctx, "ctl-1", func(sctx context.Context, _, _ string, _ sign.Envelope) error {
+		sends++
+		if _, ok := sctx.Deadline(); ok {
+			t.Error("a send got the deadline of the reads")
+		}
+		return nil
+	}); err != nil {
+		t.Fatalf("push: %v", err)
+	}
+	if sends != 1 || seen.calls == 0 || seen.noneA != 0 || seen.worst > dbwait.RoundWait {
+		t.Fatalf("%d sends; %d reads, %d without a deadline, the longest %v (want at most %v)",
+			sends, seen.calls, seen.noneA, seen.worst, dbwait.RoundWait)
 	}
 }
 
@@ -590,7 +720,7 @@ func TestPushLicensesSkipsAnInactiveApp(t *testing.T) {
 	if err := lf.S.DB.AppPut(ctx, a); err != nil {
 		t.Fatal(err)
 	}
-	if err := lf.St.PushLicenses(ctx, "ctl-1", func(node, app string, _ sign.Envelope) error {
+	if err := lf.St.PushLicenses(ctx, "ctl-1", func(_ context.Context, node, app string, _ sign.Envelope) error {
 		t.Errorf("a licence was sent for the inactive %s on %s", app, node)
 		return nil
 	}); err != nil {
@@ -655,7 +785,7 @@ func TestNoKeyAndNoLicenseReachesTheLog(t *testing.T) {
 	if _, _, _, err := lf.St.License(ctx, lf.App); err != nil {
 		t.Fatalf("licence: %v", err)
 	}
-	if err := lf.St.PushLicenses(ctx, "ctl-1", func(string, string, sign.Envelope) error { return nil }); err != nil {
+	if err := lf.St.PushLicenses(ctx, "ctl-1", func(context.Context, string, string, sign.Envelope) error { return nil }); err != nil {
 		t.Fatalf("push: %v", err)
 	}
 	// A refused licence too: a refusal is the moment a line about the input
@@ -735,7 +865,7 @@ func TestOnlyTakeLicenseWritesToTheLog(t *testing.T) {
 	if _, _, err := lf.St.UsersAllowed(ctx, lf.App); err != nil {
 		t.Fatal(err)
 	}
-	if err := lf.St.PushLicenses(ctx, "ctl-1", func(string, string, sign.Envelope) error { return nil }); err != nil {
+	if err := lf.St.PushLicenses(ctx, "ctl-1", func(context.Context, string, string, sign.Envelope) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	after, err := lf.St.Log.Query(ctx, core.LogQuery{Limit: 500})

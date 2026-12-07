@@ -25,6 +25,7 @@ import (
 	"slices"
 
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/audit"
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/dbwait"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/rights"
 	"github.com/sorglos-it/cirrodesk/shared/core"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
@@ -42,6 +43,12 @@ import (
 // whoever asks for a content key learns nothing about the licences of apps
 // they did not buy.
 var ErrLicense = errors.New("appstore: licence refused")
+
+// ErrGone is what a sender of PushLicenses wraps when this API itself knows the
+// node is gone: no tunnel to it, or the tunnel of the call ended during it.
+// The pass stops there, because the node's next hello brings every licence
+// again; a code the controller sends never means gone (P356-1).
+var ErrGone = errors.New("appstore: the node is gone")
 
 // ErrNoLicense reports that no licence is on record for the app at all, which
 // is the normal state of a free app. It wraps ErrLicense, so every caller that
@@ -374,27 +381,49 @@ func (st *Stores) InstallKey(ctx context.Context) (core.InstallKey, error) {
 // installation's private key alone.
 //
 // One app that fails does not stop the others: every failure is collected and
-// reported at the end.
+// reported at the end. Three things do stop them, and in each the licences not
+// sent yet are counted into one error and not tried:
+//   - the end of ctx (the tunnel of a hello closed or was replaced, or the
+//     server stops), which send gets as well, so its call ends with it;
+//   - a send that ran out of its OWN clock while ctx lives (an error that is
+//     context.DeadlineExceeded): the node is silent, and one that let a call
+//     run out takes the next one no better;
+//   - a send that says the node is gone (ErrGone).
+//
+// There is no deadline over the whole pass (P356-1): a node that answers,
+// however slowly, gets every licence, so the bound is one call's silence and
+// not the sum -- a sum cut off the same licences at the back on every pass.
+// The reads have a bound of their own (dbwait.Round), so a read that hangs
+// cannot hold the pass, and with it the node's rounds, for good.
 func (st *Stores) PushLicenses(ctx context.Context, node string,
-	send func(node, app string, env sign.Envelope) error) error {
+	send func(ctx context.Context, node, app string, env sign.Envelope) error) error {
 	if send == nil {
 		return ErrLicense
 	}
 	if node == "" {
 		return nil
 	}
-	apps, err := st.S.DB.AppList(ctx)
+	rctx, cancel := dbwait.Round(ctx)
+	defer cancel()
+	apps, err := st.S.DB.AppList(rctx)
 	if err != nil {
 		return err
 	}
 	var failed []error
+	type licence struct {
+		app string
+		env sign.Envelope
+	}
+	// The licences are read first, so a pass that runs out knows how many it
+	// leaves unsent.
+	var due []licence
 	for _, a := range apps {
 		// A controller takes no licence for an app it does not run (E_NOTFOUND),
 		// and an inactive row would put that refusal into the log at every hello.
 		if !a.Active || a.Node != node {
 			continue
 		}
-		_, env, ok, err := st.License(ctx, a.ID)
+		_, env, ok, err := st.License(rctx, a.ID)
 		if errors.Is(err, ErrLicense) {
 			// A licence this API cannot judge is not sent on; the app stays
 			// listed and the next refresh may mend it.
@@ -408,9 +437,29 @@ func (st *Stores) PushLicenses(ctx context.Context, node string,
 			// A free app has no licence, and that is the normal case.
 			continue
 		}
-		if err := send(a.Node, a.ID, env); err != nil {
-			failed = append(failed, err)
+		due = append(due, licence{a.ID, env})
+	}
+	for i, l := range due {
+		if err := ctx.Err(); err != nil {
+			failed = append(failed, fmt.Errorf("appstore: %d licences for %s not sent: %w", len(due)-i, node, err))
+			break
 		}
+		err := send(ctx, node, l.app, l.env)
+		if err == nil {
+			continue
+		}
+		silent := errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil
+		if !silent && !errors.Is(err, ErrGone) {
+			// A refusal or an answer that does not read stops nothing: the
+			// node answers, and the next licence may well be taken.
+			failed = append(failed, err)
+			continue
+		}
+		if rest := len(due) - i - 1; rest > 0 {
+			err = fmt.Errorf("appstore: %d licences for %s not sent after: %w", rest, node, err)
+		}
+		failed = append(failed, err)
+		break
 	}
 	return errors.Join(failed...)
 }

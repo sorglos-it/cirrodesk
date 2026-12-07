@@ -14,7 +14,6 @@ import (
 
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/appstore"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/controllers"
-	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/relay"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
 	"github.com/sorglos-it/cirrodesk/shared/sign"
 )
@@ -28,7 +27,7 @@ const (
 )
 
 // pushedSend is the type of the sender PushLicenses takes.
-type pushedSend = func(node, app string, env sign.Envelope) error
+type pushedSend = func(ctx context.Context, node, app string, env sign.Envelope) error
 
 // servePush hands srv's pusher a context of the case, as serve does, and
 // stops it when the case ends.
@@ -62,16 +61,15 @@ func logged(t *testing.T) *bytes.Buffer {
 }
 
 // TestATakenLicenceReachesItsNodeWithoutAHello is A32 (d), first case: the
-// node of the app gets a round of its own, on a deadline no shorter than one
-// call to it may take.
+// node of the app gets a round of its own, with no deadline over it.
 func TestATakenLicenceReachesItsNodeWithoutAHello(t *testing.T) {
 	srv, db, _ := newServer(t)
 	putApp(t, db, paidApp, "ctl-1", true)
 	got := make(chan string, 4)
 	srv.licences = func(c context.Context, node string, send pushedSend) error {
-		dl, ok := c.Deadline()
-		if !ok || time.Until(dl) < relay.CallTimeout-time.Second {
-			t.Errorf("the round has no deadline as long as one call (%v, %v)", dl, ok)
+		// No deadline over the round (P356-1): each call has its own.
+		if dl, ok := c.Deadline(); ok {
+			t.Errorf("the round has a deadline of its own (%v left)", time.Until(dl))
 		}
 		if send == nil {
 			t.Error("the round handed no sender")
@@ -92,7 +90,8 @@ func TestATakenLicenceReachesItsNodeWithoutAHello(t *testing.T) {
 }
 
 // TestALicenceForAnAppThatRunsNowhereIsNotPushed: no row, an inactive row and
-// a row without a node start nothing, and the row that cannot be read says so.
+// a row without a node start nothing and say nothing: a licence taken before
+// its app is installed is an ordinary way, not a fault.
 func TestALicenceForAnAppThatRunsNowhereIsNotPushed(t *testing.T) {
 	srv, db, _ := newServer(t)
 	said := logged(t)
@@ -114,15 +113,45 @@ func TestALicenceForAnAppThatRunsNowhereIsNotPushed(t *testing.T) {
 	if rounds != 0 {
 		t.Fatalf("%d rounds for apps that run nowhere", rounds)
 	}
-	if line := said.String(); !strings.Contains(line, "could not be read") ||
-		!strings.Contains(line, "org.sorglos.nowhere") {
-		t.Fatalf("a row that could not be read left no line: %q", line)
+	if line := said.String(); line != "" {
+		t.Fatalf("apps that run nowhere left a line: %q", line)
+	}
+}
+
+// appGetBroken is a database that can no longer read an app row.
+type appGetBroken struct{ dbapi.Store }
+
+func (appGetBroken) AppGet(context.Context, string) (dbapi.App, error) {
+	return dbapi.App{}, errors.New("database stopped")
+}
+
+// TestARowThatCannotBeReadSaysSo: a read that fails, unlike a row that is not
+// there, is one line with the app, and no round starts.
+func TestARowThatCannotBeReadSaysSo(t *testing.T) {
+	srv, db, _ := newServer(t)
+	said := logged(t)
+	putApp(t, db, paidApp, "ctl-1", true)
+	srv.State.DB = appGetBroken{Store: db}
+	var rounds atomic.Int32
+	srv.licences = func(context.Context, string, pushedSend) error {
+		rounds.Add(1)
+		return nil
+	}
+	servePush(t, srv)
+	srv.licenceTaken(ctx, paidApp)
+	srv.push.close()
+	if rounds.Load() != 0 {
+		t.Fatal("a row that could not be read started a round")
+	}
+	if line := said.String(); strings.Count(line, "could not be read") != 1 ||
+		!strings.Contains(line, paidApp) || !strings.Contains(line, "database stopped") {
+		t.Fatalf("a row that could not be read left %q, want one line with the app and the error", line)
 	}
 }
 
 // TestOneRoundRunsPerNodeAndLaterLicencesMarkOneMore is A32 (c): ten licences
-// taken while a round runs give exactly one more round for that node, and
-// another node does not wait for it.
+// taken while a round runs give exactly one more round for that node, another
+// node does not wait for it, and no taking waits for a round (KA2).
 func TestOneRoundRunsPerNodeAndLaterLicencesMarkOneMore(t *testing.T) {
 	srv, db, _ := newServer(t)
 	putApp(t, db, paidApp, "ctl-1", true)
@@ -142,15 +171,36 @@ func TestOneRoundRunsPerNodeAndLaterLicencesMarkOneMore(t *testing.T) {
 		}
 		return nil
 	}
+	var once sync.Once
+	t.Cleanup(func() { once.Do(func() { close(release) }) })
 	servePush(t, srv)
-	srv.licenceTaken(ctx, paidApp)
+	// The admin's call never waits for a round: each taking must return while
+	// the first round of ctl-1 is still blocked.
+	taken := func(apps ...string) {
+		t.Helper()
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			for _, app := range apps {
+				srv.licenceTaken(ctx, app)
+			}
+		}()
+		select {
+		case <-done:
+		case <-time.After(waitLong):
+			t.Fatal("taking a licence waits for the push")
+		}
+	}
+	taken(paidApp)
 	if n := <-started; n != "ctl-1" {
 		t.Fatalf("first round for %q", n)
 	}
-	for range 10 {
-		srv.licenceTaken(ctx, paidApp)
+	ten := make([]string, 10)
+	for i := range ten {
+		ten[i] = paidApp
 	}
-	srv.licenceTaken(ctx, otherApp)
+	taken(ten...)
+	taken(otherApp)
 	select {
 	case n := <-started:
 		if n != "ctl-2" {
@@ -159,7 +209,7 @@ func TestOneRoundRunsPerNodeAndLaterLicencesMarkOneMore(t *testing.T) {
 	case <-time.After(waitLong):
 		t.Fatal("ctl-2 waits for the round of ctl-1")
 	}
-	close(release)
+	once.Do(func() { close(release) })
 	srv.push.close()
 	if rounds["ctl-1"] != 2 || rounds["ctl-2"] != 1 {
 		t.Fatalf("rounds %v, want ctl-1: 2 and ctl-2: 1", rounds)
@@ -213,11 +263,11 @@ func TestAControllerThatIsAwayGetsTheLicenceAtItsHello(t *testing.T) {
 	putApp(t, db, paidApp, "ctl-1", true)
 	var mu sync.Mutex
 	var calls []string
-	srv.licences = func(_ context.Context, node string, send pushedSend) error {
+	srv.licences = func(c context.Context, node string, send pushedSend) error {
 		mu.Lock()
 		calls = append(calls, node)
 		mu.Unlock()
-		return send(node, paidApp, sign.Envelope{Payload: []byte("secret-payload")})
+		return send(c, node, paidApp, sign.Envelope{Payload: []byte("secret-payload")})
 	}
 	servePush(t, srv)
 	srv.licenceTaken(ctx, paidApp)
@@ -310,7 +360,7 @@ func TestBuildWiresTheRealPushLicenses(t *testing.T) {
 		Data: []byte("not an envelope"), Updated: 1}); err != nil {
 		t.Fatalf("licence row: %v", err)
 	}
-	send := func(node, app string, _ sign.Envelope) error {
+	send := func(_ context.Context, node, app string, _ sign.Envelope) error {
 		t.Errorf("a licence nobody could judge was sent to %s for %s", node, app)
 		return nil
 	}
