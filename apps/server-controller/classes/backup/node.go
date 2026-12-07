@@ -47,10 +47,12 @@ var (
 	// installed; its data may not fit the program that would read it.
 	ErrNewer = errors.New("backup: the backup is of a newer version of the app")
 	// ErrInactive: restore-app of an app that is not active. Its words are
-	// the message of the job, which a person reads in the window. A swap in
-	// the folder of an inactive app that stopped with the controller would
-	// stay half done: activating runs no Recover, only a boot of an active
-	// app does (node.RestoreConfig.one). So there is never a swap there.
+	// the message of the job, which a person reads in the window. Decided
+	// as (c): the data of an app come back one by one once it is active
+	// again. A swap that stopped with the controller is finished by the boot
+	// of an active app (node.RestoreConfig.one) and by every activation
+	// (install.Deps.Recover), so the refusal no longer has to keep a half
+	// swap from a container; it keeps restore-app to the apps that run.
 	ErrInactive = errors.New("Die App ist deaktiviert. Ihre Daten lassen sich erst zurückholen, wenn sie wieder aktiviert ist.")
 )
 
@@ -520,7 +522,9 @@ func (n *Node) decrypt(run, node string, p backup.Part, w io.Writer) error {
 }
 
 // RecoverApp finishes or takes back a restore of app that stopped with the
-// controller (Recover). node.RestoreConfig calls it before the app starts.
+// controller (Recover). node.RestoreConfig calls it before the app starts,
+// and an activation before anything of the app runs on its data
+// (install.Deps.Recover).
 func (n *Node) RecoverApp(app string) error {
 	root, err := os.OpenRoot(n.DataDir(app))
 	if errors.Is(err, fs.ErrNotExist) {
