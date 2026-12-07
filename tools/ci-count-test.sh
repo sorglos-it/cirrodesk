@@ -52,10 +52,17 @@ fixture() {
 }
 
 mkstream() { # <module dir> <stream out>; the run's own exit code is not asserted here
-	# The || true is meant for the go test run, whose exit code is not asserted here. Gap from before this change: raw.log is
-	# reused, so a cd that fails from the second call on leaves the old stream in place, and it is converted again.
+	# The file is emptied first: it is the same one for every call, and a cd that
+	# fails would otherwise leave the stream of the call before in place, to be
+	# converted again and taken for the stream of this module.
+	: >"$work/raw.log"
+	# The || true is meant for the go test run, whose exit code is not asserted
+	# here. A cd that fails leaves the emptied file, and the next lines refuse that.
 	# shellcheck disable=SC2015
 	( cd "$1" && go test -v ./... >"$work/raw.log" 2>&1 || true )
+	# test2json turns an EMPTY file into a few bytes of its own (measured: 62), so
+	# the check on its output below does not catch a run that wrote nothing.
+	[ -s "$work/raw.log" ] || { echo "fixture: go test wrote nothing for $1 - the directory or the fixture is broken, not the code" >&2; exit 1; }
 	go tool test2json -t <"$work/raw.log" >"$2"
 	[ -s "$2" ] || { echo "fixture: the stream for $1 came out empty - the fixture is broken, not the code" >&2; exit 1; }
 }
@@ -74,6 +81,13 @@ func TestFour(t *testing.T)  {}
 func TestFive(t *testing.T)  {}
 GOEOF
 mkstream "$g" "$work/green.json"
+# The builder has to refuse when its directory is not there, and must not hand on
+# the stream of the call before (measured as a gap on 7.12.2026: it did).
+if ( mkstream "$work/no-such-dir" "$work/gone.json" ) >/dev/null 2>&1; then
+	bad "mkstream took a directory that does not exist and handed on the stream of the call before"
+else
+	ok "mkstream refuses a directory that does not exist"
+fi
 
 # red: four pass, one falls with a reason of its own
 r=$(fixture red)

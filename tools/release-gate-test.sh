@@ -7,9 +7,18 @@
 # passed on any release. A gate that was only ever seen green has not been seen.
 # Every red case below is a mutant of the green case beside it.
 #
-# Usage: bash tools/release-gate-test.sh [5] [6]    (default: both)
-#   5 needs go (it builds cd-store), 6 needs jq (verify.sh is what the server
-#   runs). A step asked for whose tool is missing is a FAILURE, not a skip. The
+# STEP 4 (shellcheck) has no release directory, so it is tried on a small tree
+# made in a temp directory: a copy of release-gate.sh, scripts of its own and
+# the real verify.sh. Its cases are the green tree, one script at each of three
+# levels (SC2086 and SC2015 are only INFO, SC2034 a warning), and a PATH without
+# shellcheck - which has to be red, because a gate that calls a missing tool a
+# pass has switched itself off. Then the gate itself is mutated (on copies, in
+# this temp directory, never in the tree) and every one of those cases has to
+# notice.
+#
+# Usage: bash tools/release-gate-test.sh [4] [5] [6]    (default: all three)
+#   4 needs shellcheck, 5 needs go (it builds cd-store), 6 needs jq (verify.sh is
+#   what the server runs). A step asked for whose tool is missing is a FAILURE, not a skip. The
 #   argument exists so a machine with only one of the two tools (a Windows
 #   shell with go, a WSL with jq) can still run its half; the CI job runs both.
 #
@@ -19,12 +28,13 @@ cd "$(dirname "$0")/.."
 gate=$PWD/tools/release-gate.sh
 vector=$PWD/shared/testdata/release
 
-asked=${*:-5 6}
+asked=${*:-4 5 6}
 for s in $asked; do
 	case $s in
+	4) command -v shellcheck >/dev/null 2>&1 || { echo "release-gate-test: step 4 needs shellcheck" >&2; exit 1; } ;;
 	5) command -v go >/dev/null 2>&1 || { echo "release-gate-test: step 5 needs go" >&2; exit 1; } ;;
 	6) command -v jq >/dev/null 2>&1 || { echo "release-gate-test: step 6 needs jq" >&2; exit 1; } ;;
-	*) echo "release-gate-test: no such step: $s (5 or 6)" >&2; exit 1 ;;
+	*) echo "release-gate-test: no such step: $s (4, 5 or 6)" >&2; exit 1 ;;
 	esac
 done
 
@@ -47,6 +57,8 @@ run() {
 }
 
 for st in $asked; do
+	# Step 4 takes no release directory; it has its own section below.
+	if [ "$st" = 4 ]; then continue; fi
 	echo "== step $st"
 	# GREEN: the real vector. The line differs from the full gate's on purpose.
 	run "step $st passes on the test vector" 0 "release-gate: partial ok (steps $st only) - NOT the release gate" "$st" "$vector"
@@ -93,6 +105,89 @@ for st in $asked; do
 done
 
 run "an unknown step is refused" 1 'names no step "9"' "9"
+
+# ------------------------------------------------------------------ step 4
+# tree4 <gate script> <kind>: a tree in which step 4 is run; prints its path.
+tree4() {
+	local t
+	t=$(mktemp -d "$work/tree4-XXXXXX")
+	mkdir -p "$t/tools" "$t/shared/testdata/release"
+	cp "$1" "$t/tools/release-gate.sh"
+	cp "$vector/verify.sh" "$t/shared/testdata/release/verify.sh"
+	printf '#!/usr/bin/env bash\nset -eu\necho "$1"\n' >"$t/tools/clean.sh"
+	case $2 in
+	clean) ;;
+	unquoted) printf '#!/usr/bin/env bash\nset -eu\necho $1\n' >"$t/tools/bad.sh" ;; # SC2086, info
+	ifelse) printf '#!/usr/bin/env bash\nset -eu\n[ -n "$1" ] && echo a || { echo b; exit 1; }\n' >"$t/tools/bad.sh" ;; # SC2015, info
+	unused) printf '#!/usr/bin/env bash\nset -eu\nunused=1\n' >"$t/tools/bad.sh" ;; # SC2034, warning
+	esac
+	printf '%s' "$t"
+}
+
+# run4 <gate script> <kind> [no-shellcheck]: output in $work/out4, exit code returned.
+run4() {
+	local t rc=0 bin
+	t=$(tree4 "$1" "$2")
+	if [ "${3:-}" = no-shellcheck ]; then
+		# A PATH that holds dirname (the gate needs it to find its own directory)
+		# and nothing else. bash is called by its full name.
+		bin=$work/nopath
+		mkdir -p "$bin"
+		cp "$(command -v dirname)" "$bin/dirname"
+		( cd "$t" && env -i PATH="$bin" CD_GATE_STEPS=4 "$BASH" tools/release-gate.sh ) >"$work/out4" 2>&1 || rc=$?
+	else
+		( cd "$t" && CD_GATE_STEPS=4 bash tools/release-gate.sh ) >"$work/out4" 2>&1 || rc=$?
+	fi
+	return $rc
+}
+
+c4_green() { run4 "$1" clean && grep -qF 'release-gate: partial ok (steps 4 only) - NOT the release gate' "$work/out4"; }
+c4_red() { # <kind>
+	local rc=0
+	run4 "$1" "$2" || rc=$?
+	[ "$rc" = 1 ] && grep -qF 'shellcheck found something' "$work/out4" && grep -qF 'release-gate: NOT ok' "$work/out4"
+}
+c4_unquoted() { c4_red "$1" unquoted; }
+c4_ifelse() { c4_red "$1" ifelse; }
+c4_unused() { c4_red "$1" unused; }
+c4_missing() {
+	local rc=0
+	run4 "$1" clean no-shellcheck || rc=$?
+	[ "$rc" = 1 ] && grep -qF 'MISSING TOOL shellcheck' "$work/out4" && grep -qF 'release-gate: NOT ok' "$work/out4"
+}
+
+case " $asked " in
+*" 4 "*)
+	echo "== step 4"
+	for c in c4_green c4_unquoted c4_ifelse c4_unused c4_missing; do
+		if "$c" "$gate"; then printf '  ok   %s\n' "$c"; else printf '  BAD  %s\n' "$c"; sed 's/^/       /' "$work/out4"; fails=$((fails + 1)); fi
+	done
+
+	# mut4 <name> <sed program> <claim that has to notice>: the gate is changed on a
+	# copy, and a claim that still holds on the changed copy is a claim nothing keeps.
+	mut4() {
+		local m=$work/gate-$1.sh
+		cp "$gate" "$m"
+		sed -i "$2" "$m"
+		# A sed that bit nothing leaves the original, and the claim would pass on it.
+		if cmp -s "$gate" "$m"; then echo "release-gate-test: mutant $1 changed nothing" >&2; exit 1; fi
+		bash -n "$m" || { echo "release-gate-test: mutant $1 does not parse" >&2; exit 1; }
+		if "$3" "$m"; then
+			printf '  BAD  mutant %s SURVIVED %s\n' "$1" "$3"
+			fails=$((fails + 1))
+		else
+			printf '  ok   mutant %s died on %s\n' "$1" "$3"
+		fi
+	}
+	# A finding is ignored.
+	mut4 findings-ignored 's/ || bad "shellcheck found something"/ || :/' c4_unquoted
+	mut4 findings-ignored-info 's/ || bad "shellcheck found something"/ || :/' c4_ifelse
+	# A missing shellcheck counts as a pass.
+	mut4 missing-is-ok 's/^\t\tmissing "shellcheck"/\t\tsay "shellcheck"/' c4_missing
+	# The step is not run at all, but the run still says "partial ok".
+	mut4 step-off 's/^if want 4; then/if false; then/' c4_unused
+	;;
+esac
 
 [ "$fails" = 0 ] || { echo "release-gate-test: $fails case(s) BAD"; exit 1; }
 echo "release-gate-test: ok"

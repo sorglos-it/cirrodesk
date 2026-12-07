@@ -444,16 +444,16 @@ jobs:
 
   # ---------------------------------------------------------------- release-gate
   # tools/release-gate.sh had never run (docs/was-fehlt.md, U3), and
-  # govulncheck ran in no check. This job runs the gate's steps 0, 3, 5 and 6
+  # govulncheck ran in no check. This job runs the gate's steps 0, 3, 4, 5 and 6
   # on every push, steps 5 and 6 against the signed test vector in
   # shared/testdata/release - the only "release" there is.
   #
-  # Step 4 (shellcheck over tools/*.sh) is left out ON PURPOSE and for a
-  # measured reason: 6.12.2026, shellcheck 0.10.0 over tools/*.sh and verify.sh
-  # reports 74 findings in 29 scripts (20 warnings, 53 infos, 1 error, SC1087 in
-  # tools/erstlauf.sh) - none in what this branch wrote. Switched on here it
-  # would be red on every push for reasons unrelated to the change, and that is
-  # a different job: clean the scripts first, then take step 4 in.
+  # Step 4 (shellcheck over tools/*.sh and verify.sh, every severity, no -S) is
+  # in since the 74 findings measured on 6.12.2026 are gone (PR 347: 0 with
+  # shellcheck 0.9.0, the version of this runner, and with 0.10.0). A finding
+  # of any level now turns this job red; it is not to be switched off again by
+  # taking the step out. Without shellcheck on the runner the step is red too
+  # ("MISSING TOOL"), and tools/release-gate-test.sh holds both.
   #
   # Steps 1 (check.sh) and 2 (-race) are left out ON PURPOSE: the jobs above run
   # exactly those on the same commit, and paying 9 minutes twice buys nothing.
@@ -466,7 +466,7 @@ jobs:
   # run is comparable with the one before; its database is always the current
   # one, which is the point.
   release-gate:
-    name: release-gate.sh (steps 0, 3, 5, 6)
+    name: release-gate.sh (steps 0, 3, 4, 5, 6)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -485,31 +485,29 @@ jobs:
         run: |
           jq --version
           "$(go env GOPATH)/bin/govulncheck" -version
+          shellcheck --version | sed -n 2p
       # The steps 5 and 6 are only worth something if they go red on a broken
       # release: this runs them against the vector and against four damaged
-      # copies of it.
-      - name: Schritte 5 und 6 selbst pruefen
+      # copies of it. Step 4 is tried on a small tree with a script at each of
+      # three levels and on a PATH without shellcheck.
+      - name: Schritte 4, 5 und 6 selbst pruefen
         run: bash tools/release-gate-test.sh
       - name: release-gate.sh
         env:
-          CD_GATE_STEPS: "0 3 5 6"
+          CD_GATE_STEPS: "0 3 4 5 6"
         run: |
           set -o pipefail
           bash tools/release-gate.sh shared/testdata/release | tee "${{ runner.temp }}/gate.txt"
           # The printed line is the proof, not the exit code.
-          grep -qx 'release-gate: partial ok (steps 0 3 5 6 only) - NOT the release gate' "${{ runner.temp }}/gate.txt"
+          grep -qx 'release-gate: partial ok (steps 0 3 4 5 6 only) - NOT the release gate' "${{ runner.temp }}/gate.txt"
 
   # ---------------------------------------------------------------- shellcheck
-  # Only the findings of level ERROR, over every tracked shell script. The 74
-  # lower ones (measured 6.12.2026: 20 warnings, 53 infos, in 29 scripts) are
-  # cleaned script by script by whoever owns the script, and switching them on
-  # here now would make this job red for reasons that have nothing to do with
-  # the change. What this job does is the one thing that can be done today: no
-  # NEW error gets in. The last one, SC1087 in tools/erstlauf.sh, was fixed with
-  # the commit that added this job, so the job starts green.
-  #
-  # tools/release-gate.sh step 4 is the same tool at full strength and stays out
-  # of the "release-gate" job above until the 74 are gone.
+  # Only the findings of level ERROR, over every tracked shell script. The
+  # lower levels are held for tools/*.sh and verify.sh by step 4 of the
+  # "release-gate" job above. What is left outside both is one info,
+  # SC2015 in shared/testdata/tls/pin.sh (measured 7.12.2026; shared/ is the
+  # coordinator's), the only finding of any level in the 55 tracked scripts that
+  # step 4 does not cover.
   shellcheck:
     name: shellcheck (errors only)
     runs-on: ubuntu-24.04
