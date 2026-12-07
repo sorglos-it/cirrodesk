@@ -30,6 +30,8 @@ Grenzen:
   App danach in der Oberfläche erneut zu aktivieren: das Abbild kommt nicht mit.
 - Eine deaktivierte App wird mitgesichert. Lassen sich ihre Daten nicht
   entsperren, fehlt sie in diesem Lauf, und die Meldung des Laufs nennt sie.
+  Einzeln zurückholen lassen sich ihre Daten erst, wenn sie wieder aktiviert
+  ist; mit der ganzen Maschine kommen sie immer zurück.
 
 Daten einer App zurückholen: in der Oberfläche, Fenster „Sicherung“.
 

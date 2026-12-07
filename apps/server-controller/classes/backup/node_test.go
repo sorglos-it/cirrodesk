@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -267,17 +268,18 @@ func TestRestoreAppDecidesByTheRowUnderItsLocks(t *testing.T) {
 		t.Fatalf("stopped %v", s.stopped)
 	}
 
-	// Deactivated while it waited: restored, not started.
+	// Deactivated while it waited: refused by the row under the locks,
+	// nothing stopped, nothing started.
 	rows[app] = dbapi.App{ID: app, Version: "1.0.0", Active: true}
 	s.n.Apps = &changing{apps: rows, then: dbapi.App{ID: app, Version: "1.0.0"}}
 	if err := s.n.RestoreApp(ctx, run, app); err != nil {
 		t.Fatal(err)
 	}
-	if j := wait(t, s.n); j.State != core.JobOK {
+	if j := wait(t, s.n); j.State != core.JobError || j.Message != ErrInactive.Error() {
 		t.Fatalf("%+v", j)
 	}
-	if len(s.started) != 0 {
-		t.Fatalf("a deactivated app was started: %v", s.started)
+	if len(s.stopped) != 0 || len(s.started) != 0 {
+		t.Fatalf("a deactivated app was stopped %v or started %v", s.stopped, s.started)
 	}
 
 	// Started while the app is still held: an update cannot come between.
@@ -300,9 +302,11 @@ func TestRestoreAppDecidesByTheRowUnderItsLocks(t *testing.T) {
 	}
 }
 
-// An inactive app is in a run and comes back like an active one: unlocked
-// before anything is stopped or swapped, and never started.
-func TestAnInactiveAppIsBackedUpAndRestored(t *testing.T) {
+// An inactive app is in a run, but restore-app refuses it until it is
+// active again (ErrInactive): nothing is unlocked, stopped, written or
+// started, so its folder never holds a swap that activating would not
+// finish. The whole machine brings its data back (TestRestoreAMachine).
+func TestAnInactiveAppIsBackedUpButNotRestored(t *testing.T) {
 	s := newNode(t, "1.0.0")
 	ctx := context.Background()
 	run, err := s.n.Backup(ctx)
@@ -313,31 +317,20 @@ func TestAnInactiveAppIsBackedUpAndRestored(t *testing.T) {
 		t.Fatalf("%+v", j)
 	}
 	write(t, filepath.Join(s.data, inactive, "off.txt"), "kaputt")
-	before := len(s.unlocked)
-	s.n.Stop = func(_ context.Context, a string) error {
-		if len(s.unlocked) == before {
-			t.Errorf("%s was stopped before it was unlocked", a)
-		}
-		s.stopped = append(s.stopped, a)
-		return nil
-	}
 	if err := s.n.RestoreApp(ctx, run, inactive); err != nil {
 		t.Fatal(err)
 	}
-	if j := wait(t, s.n); j.State != core.JobOK {
-		t.Fatalf("%+v", j)
+	if j := wait(t, s.n); j.State != core.JobError || j.Message != ErrInactive.Error() {
+		t.Fatalf("restore-app of an inactive app: %+v", j)
 	}
-	same(t, "restored", content(t, filepath.Join(s.data, inactive)), map[string]string{"off.txt": "aus"})
-	if !slices.Equal(s.unlocked, []string{inactive, inactive}) {
-		t.Fatalf("unlocked %v, want %s by the run and by the restore", s.unlocked, inactive)
-	}
-	if len(s.started) != 0 {
-		t.Fatalf("an inactive app was started: %v", s.started)
+	same(t, "left", content(t, filepath.Join(s.data, inactive)), map[string]string{"off.txt": "kaputt"})
+	if !slices.Equal(s.unlocked, []string{inactive}) || len(s.stopped) != 0 || len(s.started) != 0 {
+		t.Fatalf("unlocked %v (only by the run), stopped %v, started %v", s.unlocked, s.stopped, s.started)
 	}
 }
 
 // An inactive app whose data stays locked: the run goes on without it, names
-// it and warns; a restore of it fails before anything is stopped or written.
+// it and warns; restore-app refuses it before anything is stopped or written.
 func TestALockedInactiveApp(t *testing.T) {
 	s := newNode(t, "1.0.0")
 	ctx := context.Background()
@@ -376,8 +369,9 @@ func TestALockedInactiveApp(t *testing.T) {
 	if err := s.n.RestoreApp(ctx, run, inactive); err != nil {
 		t.Fatal(err)
 	}
-	if j := wait(t, s.n); j.State != core.JobError || !strings.Contains(j.Message, "kein Schlüssel") {
-		t.Fatalf("a restore that cannot unlock: %+v", j)
+	unlocks := len(s.unlocked)
+	if j := wait(t, s.n); j.State != core.JobError || j.Message != ErrInactive.Error() || len(s.unlocked) != unlocks {
+		t.Fatalf("restore-app of an inactive app: %+v, unlocked %v", j, s.unlocked)
 	}
 	same(t, "left", content(t, filepath.Join(s.data, inactive)), map[string]string{"off.txt": "kaputt"})
 	if len(s.stopped) != 0 || len(s.started) != 0 {
@@ -390,25 +384,44 @@ func TestALockedInactiveApp(t *testing.T) {
 // span lines, and many long app ids are more than fit. The message stays
 // valid and still names the first of them.
 func TestSkippedAppsKeepTheMessageValid(t *testing.T) {
-	s := newNode(t, "1.0.0")
-	rows := s.n.Apps.(apps)
-	long := "org.sorglos." + strings.Repeat("a", 80)
-	ids := []string{inactive, long + ".b", long + ".c"}
-	for _, id := range ids[1:] {
-		rows[id] = dbapi.App{ID: id, Version: "1.0.0"}
+	// skip makes ids inactive apps of the stand whose data stays locked
+	// with a reason that spans lines, and answers the message of a run.
+	skip := func(t *testing.T, ids ...string) string {
+		s := newNode(t, "1.0.0")
+		rows := s.n.Apps.(apps)
+		for _, id := range ids {
+			if !wire.ValidAppID(id) {
+				t.Fatalf("%s is no app id", id)
+			}
+			rows[id] = dbapi.App{ID: id, Version: "1.0.0"}
+		}
+		s.locked = errors.Join(errors.New("fscrypt: kein Schlüssel"), errors.New("errno 126"))
+		if _, err := s.n.Backup(context.Background()); err != nil {
+			t.Fatal(err)
+		}
+		j := wait(t, s.n)
+		if j.State != core.JobOK || !wire.ValidText(j.Message, wire.MaxMessageText) {
+			t.Fatalf("the message of a run is not shown: %q (%d bytes)", j.Message, len(j.Message))
+		}
+		return j.Message
 	}
-	s.locked = errors.Join(errors.New("fscrypt: kein Schlüssel"), errors.New("errno 126"))
-	if _, err := s.n.Backup(context.Background()); err != nil {
-		t.Fatal(err)
-	}
-	j := wait(t, s.n)
-	if j.State != core.JobOK || !wire.ValidText(j.Message, wire.MaxMessageText) {
-		t.Fatalf("the message of a run is not shown: %q (%d bytes)", j.Message, len(j.Message))
-	}
-	// The ids come sorted, so the first is the smallest.
-	if !strings.Contains(j.Message, slices.Min(ids)) || !strings.Contains(j.Message, "weitere") {
-		t.Fatalf("the message names neither the first app nor the rest: %q", j.Message)
-	}
+	t.Run("three with a reason of errors.Join", func(t *testing.T) {
+		// inactive is the third, already in the stand.
+		msg := skip(t, "org.sorglos.b", "org.sorglos.c")
+		if !strings.Contains(msg, ": org.sorglos.b, org.sorglos.c, "+inactive) {
+			t.Fatalf("the first app is not named: %q", msg)
+		}
+	})
+	t.Run("many with ids of 100 bytes", func(t *testing.T) {
+		var ids []string
+		for c := range "bcdefg" {
+			ids = append(ids, "org.sorglos."+strings.Repeat("a", 86)+"."+string(rune('b'+c)))
+		}
+		msg := skip(t, ids...)
+		if !regexp.MustCompile(`: org\.sorglos\.a+\.b(, org\.sorglos\.a+\.[a-z])* und \d+ weitere$`).MatchString(msg) {
+			t.Fatalf("the message does not end with the rest counted: %q", msg)
+		}
+	})
 }
 
 func TestSkippedText(t *testing.T) {
