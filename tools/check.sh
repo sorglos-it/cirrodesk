@@ -51,6 +51,11 @@ gone=$(git diff --name-only --diff-filter=D HEAD | grep -c . || true)
 # how it is written, not an accident that will stop happening.
 bash tools/check-buch.sh
 
+# The rule "nothing from outside is inserted as HTML" (CLAUDE.md, 4.6) is held
+# here by a pattern over the text of apps/web: a slip with innerHTML is red
+# before any browser test has to notice it. Costs about a second.
+bash tools/check-html-senken.sh
+
 files=$(git ls-files '*.go' ':!:vendor/*')
 nfiles=$(printf '%s\n' "$files" | grep -c . || true)
 # An empty list is not "nothing to format", it is a failed listing. git's own
