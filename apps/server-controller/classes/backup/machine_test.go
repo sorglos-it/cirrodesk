@@ -43,6 +43,8 @@ func TestRestoreAMachine(t *testing.T) {
 		t.Fatalf("state.db is %q", b)
 	}
 	same(t, "restored", content(t, filepath.Join(s.data, app)), map[string]string{"notes.txt": "alt"})
+	// An inactive app comes back too: Ensure unlocks its data.
+	same(t, "restored", content(t, filepath.Join(s.data, inactive)), map[string]string{"off.txt": "aus"})
 	// Again, as after a failure: nothing changes, nothing fails.
 	write(t, filepath.Join(s.data, app, "notes.txt"), "seither")
 	if err := s.n.RestoreMachine(ctx, run, m, out); err != nil {

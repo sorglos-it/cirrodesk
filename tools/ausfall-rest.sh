@@ -35,7 +35,7 @@ seite() {
 # Apache das totes Mitglied merkt? (lbmethod=byrequests, retry=5, timeout=65)
 reihe() {
   local ok=0 schlecht=0 out=""
-  for i in $(seq 1 20); do
+  for _ in $(seq 1 20); do
     c=$(curl.exe -sk -o NUL -w "%{http_code}" --max-time 20 \
       --resolve "cd.mein.lan:443:$A1" https://cd.mein.lan/ 2>/dev/null)
     out="$out ${c:-000}"
@@ -95,13 +95,13 @@ echo "=========== Fall: $NAME aus (VMID $VMID, $ADDR) ==========="
 echo "Gemessen von diesem PC aus, $(date -u '+%Y-%m-%d %H:%M:%S') UTC."
 echo
 runde "VORHER"
-[ "$NAME" != api-2 ] && echo "    App-Speicher $NAME : $(speicher $ADDR)"
+[ "$NAME" != api-2 ] && echo "    App-Speicher $NAME : $(speicher "$ADDR")"
 VOR=$(date -u '+%Y-%m-%d %H:%M:%S')
 
 echo
 echo ">>> qm stop $VMID"
 q "stop $VMID"
-for i in $(seq 1 20); do
+for _ in $(seq 1 20); do
   s=$(st); lebt && p=an || p=stumm
   [ "$s" = stopped ] && [ "$p" = stumm ] && break
   sleep 2
@@ -122,13 +122,13 @@ echo
 echo ">>> qm start $VMID"
 AUS=$(date -u '+%Y-%m-%d %H:%M:%S')
 q "start $VMID"
-for i in $(seq 1 60); do lebt && break; sleep 2; done
+for _ in $(seq 1 60); do lebt && break; sleep 2; done
 lebt && echo "    $ADDR antwortet wieder" || echo "    $ADDR antwortet NICHT"
 echo "    warte auf den Wiederanlauf der Dienste..."
 sleep 45
 runde "NACHHER, von selbst"
 if [ "$NAME" != api-2 ]; then
-  echo "    App-Speicher $NAME : $(speicher $ADDR)"
+  echo "    App-Speicher $NAME : $(speicher "$ADDR")"
   echo "    TasksCurrent/Max auf $NAME:"
   $SSH "root@$ADDR" 'systemctl show -p TasksCurrent -p TasksMax --value cd-controller | tr "\n" "/"; echo' 2>&1
   echo "    Journal des Controllers seit dem Hochfahren:"

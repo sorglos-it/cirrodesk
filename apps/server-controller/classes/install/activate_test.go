@@ -772,9 +772,10 @@ func TestActivateMakesUserDataAndRunDirBeforeTheContainer(t *testing.T) {
 	}
 }
 
-// Whatever fails, nothing of the setup stays behind - and for an app that was
-// installed before, its user and its data are never among what is taken back:
-// an update keeps the data.
+// Whatever fails, nothing of the setup stays behind - and for an app that had a
+// row before, its user and its data are never among what is taken back: an
+// update keeps the data, and so does an activation over a row that only keeps
+// data (Version empty), whose data the admin chose to keep on removal.
 func TestActivateTakesEveryStepBackWhenOneFails(t *testing.T) {
 	cases := []struct {
 		fail   string
@@ -841,6 +842,29 @@ func TestActivateTakesEveryStepBackWhenOneFails(t *testing.T) {
 			// The row of the version that was installed stays.
 			if row := s.row(); row.Version != "0.9.0" {
 				t.Fatalf("the row says %q, want the version that was installed", row.Version)
+			}
+		})
+		t.Run(c.fail+" fails over kept data", func(t *testing.T) {
+			s := newStand(t)
+			// The row Uninstall with KeepData leaves (remove.go): no version,
+			// the user and the data directory stay.
+			kept := dbapi.App{ID: testApp, Store: testStore, Node: "ctl-1", KeptData: 4096}
+			s.apps.rows[testApp] = kept
+			if c.engine {
+				s.eng.fail = c.fail
+			} else {
+				s.sys.fail = c.fail
+			}
+			if _, err := s.activate(); err == nil {
+				t.Fatal("Activate came off although a step failed")
+			}
+			for _, call := range s.sys.calls {
+				if call == "DropUser" || call == "DropData" {
+					t.Fatalf("an activation over kept data that failed took the kept data away: %v", s.sys.calls)
+				}
+			}
+			if row := s.row(); s.apps.puts != 0 || !reflect.DeepEqual(row, kept) {
+				t.Fatalf("%d rows written, the row is %+v; want none and the row that keeps the data", s.apps.puts, row)
 			}
 		})
 	}

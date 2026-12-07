@@ -28,7 +28,7 @@
 # stops there instead of blaming the need= list.
 set -u
 
-cd "$(dirname "$0")/.."
+cd "$(dirname "$0")/.." || exit 1
 env_script="tools/recovery-env.sh"
 [ -f "$env_script" ] || { echo "nicht gefunden: $env_script" >&2; exit 2; }
 
@@ -44,6 +44,8 @@ extra="basename dirname cat head tr wc mkdir rm ls cp mv date sort seq sha256sum
 for t in $need $extra; do
 	p="$(command -v "$t" 2>/dev/null)" && ln -sf "$p" "$d/$t"
 done
+# $need is a list of program names and is split on purpose; ls only counts what this script linked.
+# shellcheck disable=SC2012,SC2086
 printf 'Verknuepfungen im Ersatz-PATH: %s (need= nennt %s)\n' \
 	"$(ls "$d" | wc -l)" "$(printf '%s\n' $need | wc -l)"
 

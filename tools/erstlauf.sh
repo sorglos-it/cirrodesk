@@ -241,6 +241,8 @@ else
 			val=$(sed -n "s/^$var=\"\([^\"]*\)\".*/\1/p" "$script" | head -1)
 			[ -n "$val" ] && rwp=${rwp//\$\{$var\}/$val}
 		done
+		# The $ in the single quotes is meant for the program that receives the text, not for this shell.
+		# shellcheck disable=SC2016
 		case $rwp in
 		*'${'*) broken 1 "$s1" "ReadWritePaths of cd-api.sh still holds an unresolved variable: $rwp" ;;
 		esac
@@ -356,7 +358,7 @@ else
 		fail 2 "$s2" "a build WITHOUT -ldflags reports '$plain' and the interface accepts it - then this station can no longer tell a stamped build from an unstamped one and proves nothing"
 		bad=1
 	}
-	[ "$bad" = 0 ] && pass 2 "$s2" "$builder produced cd-api and cd-controller for '"$hostos/$hostarch"' with versions the interface's validVersion takes, and an unstamped build is refused by the same pattern"
+	[ "$bad" = 0 ] && pass 2 "$s2" "$builder produced cd-api and cd-controller for '$hostos/$hostarch' with versions the interface's validVersion takes, and an unstamped build is refused by the same pattern"
 fi
 
 # ---------------------------------------------------------------------------
@@ -400,7 +402,7 @@ else
 	mlog=$work/machine.log
 	echo "erstlauf: phase B on $machine (its station lines are indented; the ones above come out of the sources):"
 	set +e
-	# shellcheck disable=SC2029
+	# shellcheck disable=SC2029,SC2086
 	ssh $sshopts -- "$machine" "bash /tmp/erstlauf-maschine.sh --staged '$mstaged' --ulh '$mulh'${mkey:+ --test-release-key '$mkey'}${mhost:+ --hostname '$mhost'}${mname:+ --name '$mname'}" >"$mlog" 2>&1
 	mrc=$?
 	set -e

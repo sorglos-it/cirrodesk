@@ -41,14 +41,20 @@ echo
 echo "--- was der Kern wirklich haelt (cgroup + /proc), nur wenn er laeuft:"
 PID="$(sudo podman inspect -f '{{.State.Pid}}' "$C")"
 if [ "$PID" != "0" ]; then
-  CG="$(sudo cat /proc/$PID/cgroup | cut -d: -f3)"
+  CG="$(sudo cat /proc/"$PID"/cgroup | cut -d: -f3)"
+  # $CG is the cgroup path of the process; nothing here says it is one word, so it stays as it was.
+  # shellcheck disable=SC2086
   echo "pids.max  : $(sudo cat /sys/fs/cgroup$CG/pids.max 2>/dev/null)"
+  # $CG is the cgroup path of the process; nothing here says it is one word, so it stays as it was.
+  # shellcheck disable=SC2086
   echo "memory.max: $(sudo cat /sys/fs/cgroup$CG/memory.max 2>/dev/null)"
+  # $CG is the cgroup path of the process; nothing here says it is one word, so it stays as it was.
+  # shellcheck disable=SC2086
   echo "cpu.max   : $(sudo cat /sys/fs/cgroup$CG/cpu.max 2>/dev/null)"
-  echo "NoNewPrivs: $(sudo grep NoNewPrivs /proc/$PID/status 2>/dev/null)"
-  echo "CapEff    : $(sudo grep CapEff /proc/$PID/status 2>/dev/null)"
-  echo "mountinfo /data:"; sudo grep ' /data ' /proc/$PID/mountinfo 2>/dev/null
-  echo "mountinfo cd-hold:"; sudo grep 'cd-hold' /proc/$PID/mountinfo 2>/dev/null
+  echo "NoNewPrivs: $(sudo grep NoNewPrivs /proc/"$PID"/status 2>/dev/null)"
+  echo "CapEff    : $(sudo grep CapEff /proc/"$PID"/status 2>/dev/null)"
+  echo "mountinfo /data:"; sudo grep ' /data ' /proc/"$PID"/mountinfo 2>/dev/null
+  echo "mountinfo cd-hold:"; sudo grep 'cd-hold' /proc/"$PID"/mountinfo 2>/dev/null
 else
   echo "(Behaelter laeuft nicht - der Kern haelt nichts, nur podmans Sicht oben gilt)"
 fi
