@@ -89,6 +89,26 @@ const (
 	// link up therefore starts reading at once — the window is no grace period
 	// for the handler.
 	FirstFrameTimeout = 30 * time.Second
+
+	// WriteWait bounds one write once the lock of the writers is ours: the
+	// seal and the write of that one frame (Write). The caller's context does
+	// not bound it, because a frame that is sealed has to leave or the link has
+	// to end (U42).
+	//
+	// It may not cut a slow line that is alive sooner than one is cut today,
+	// so it is longer than every clock that already judges a link dead: a
+	// tunnel that hears nothing for controllers.IdleTimeout (90 s, three
+	// pings of the controller) ends at its read, and Apache, in front of
+	// every session, gives up a proxied connection after timeout=65 of the
+	// balancer (apps/server-controller/templates/apache-apis.conf.tmpl). A
+	// session has no clock of its own after its first frame
+	// (FirstFrameTimeout). The controller bounds its own writes with 30 s
+	// (WriteTimeout in apps/server-controller/classes/link), so a tunnel never
+	// waits on this one. 120 s is none of those lengths -- two clocks of one
+	// length race each other (package relay) -- and nothing measured says a
+	// shorter one meets no living line: stability first, fast detection
+	// second.
+	WriteWait = 120 * time.Second
 )
 
 // Options describe one link.
@@ -129,6 +149,10 @@ type Options struct {
 	// FirstFrame is the time from the finished handshake to the first frame;
 	// zero or less means FirstFrameTimeout.
 	FirstFrame time.Duration
+	// WriteWait is the time one sealed frame may take to reach the socket;
+	// zero or less means the constant WriteWait. A test sets it to
+	// milliseconds instead of waiting.
+	WriteWait time.Duration
 }
 
 // CheckOrigins reads the list of allowed origins. It is exported so that
@@ -181,6 +205,14 @@ func (o Options) firstFrame() time.Duration {
 	return o.FirstFrame
 }
 
+// writeWait is the deadline for one write of this link.
+func (o Options) writeWait() time.Duration {
+	if o.WriteWait <= 0 {
+		return WriteWait
+	}
+	return o.WriteWait
+}
+
 // Link is one open link.
 type Link struct {
 	conn *websocket.Conn
@@ -200,7 +232,16 @@ type Link struct {
 	// inside the lock as well, because each message takes the next nonce of
 	// the cipher state: sealed in one order and sent in another, they would
 	// not decrypt.
+	//
+	// It is a sync.Mutex, so the wait for it heeds no context: neither the
+	// caller's nor WriteWait. What bounds it is the holder's WriteWait, and
+	// once a write has ended the link every writer behind it fails at once
+	// (net.ErrClosed from the library).
 	wmu sync.Mutex
+
+	// wait is how long one sealed frame may take to reach the socket
+	// (Options.WriteWait).
+	wait time.Duration
 }
 
 // Accept upgrades the request and runs the Noise handshake as responder.
@@ -257,7 +298,7 @@ func Accept(w http.ResponseWriter, r *http.Request, o Options) (*Link, error) {
 		return nil, err
 	}
 	return &Link{conn: conn, tr: noisep.NewTransport(false, cs1, cs2),
-		first: time.Now().Add(o.firstFrame())}, nil
+		first: time.Now().Add(o.firstFrame()), wait: o.writeWait()}, nil
 }
 
 // Read returns the next frame; every failure ends the link — a broken rule of
@@ -303,6 +344,25 @@ func (l *Link) Read(ctx context.Context) (wire.Frame, error) {
 // is kept anyway: Encode allows wire.MaxPayload bytes, so the largest frame is
 // wire.MaxFrame, and that is exactly noisep.MaxPlaintext, the most Seal takes. The two limits come from two packages, and only their equality makes
 // the branch dead — nothing in this file would notice if one of them moved.
+//
+// What a caller may rely on: an error of Encode or Seal leaves the link
+// standing, and every other error means the link has ended. Callers lean on
+// that (browser.Session.SendGrant, controllers.Tunnel.SendClose: a CLOSE that
+// did not go out is noted nowhere, which is only harmless because its link is
+// gone).
+//
+// ctx is the caller's, and it does not decide whether a sealed frame leaves
+// (U42). Sealing spends a nonce; a frame that then does not reach the socket
+// leaves a gap the peer cannot decrypt past, so it ends the link of every
+// channel and not the one whose caller gave up. The library is no help there:
+// a write whose context ends picks at random between the end and its own lock,
+// and either spends the nonce for nothing or closes the connection
+// (vendor/github.com/coder/websocket, mu.lock and setupWriteTimeout). So the
+// write runs on the link's own deadline, WriteWait from the moment the lock is
+// ours, with the caller's values but without its end, and a write that fails
+// all the same ends the link here -- on purpose, before a frame after the gap
+// can go out. A caller whose context ended waits at most WriteWait longer than
+// it did.
 func (l *Link) Write(ctx context.Context, f wire.Frame) error {
 	raw, err := f.Encode()
 	if err != nil {
@@ -310,11 +370,17 @@ func (l *Link) Write(ctx context.Context, f wire.Frame) error {
 	}
 	l.wmu.Lock()
 	defer l.wmu.Unlock()
+	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), l.wait)
+	defer cancel()
 	sealed, err := l.tr.Seal(raw)
 	if err != nil {
 		return err
 	}
-	return l.conn.Write(ctx, websocket.MessageBinary, sealed)
+	if err := l.conn.Write(wctx, websocket.MessageBinary, sealed); err != nil {
+		l.drop()
+		return err
+	}
+	return nil
 }
 
 // Close ends the link in order and waits for the peer's answer to the close
