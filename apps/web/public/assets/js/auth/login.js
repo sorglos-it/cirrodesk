@@ -42,22 +42,19 @@ import { newSessionKeys, buildClientCert, proveWithPassword, proveWithPasskey } 
 // word for word, which is held by a case.
 const FAILED = () => t("login.failed");
 
-// unreachableText picks between the two answers that share E_UNREACHABLE.
+// busyText is the sentence for E_BUSY (P9). The code says busy by itself;
+// the Retry-After is only the wait, and only when it is there.
 //
 // A Retry-After is there or it is not: net/http.js answers 0 for a missing
 // header, for an HTTP-date, for a sign and for anything past 2^53-1, so
 // "a number of seconds above zero" is the whole question here and the shape
-// of the header was decided one layer down.
-//
-// A busy database WITHOUT a readable number gets the SAME sentence as one
-// that is away, and that is the honest answer rather than a gap: without the
-// header there is nothing left that tells the two apart, because the code is
-// the same E_UNREACHABLE for both. It is not dead code - FailRetry writes the
-// number, but a proxy that rewrote or dropped the header lands here - and it
-// is deliberately not a third wording: a sentence that promised "come back
-// soon" without a number would be a number nobody measured.
-function unreachableText(retryAfter) {
-  if (!Number.isSafeInteger(retryAfter) || retryAfter <= 0) return t("err.unreachable");
+// of the header was decided one layer down. Without a number the sentence is
+// the contract's own for E_BUSY, "in a moment", which promises no figure
+// nobody measured. Until P9 busy and away shared E_UNREACHABLE and the header
+// was the only thing that told them apart; nothing is read off it for that any
+// more.
+function busyText(retryAfter) {
+  if (!Number.isSafeInteger(retryAfter) || retryAfter <= 0) return t("code.E_BUSY");
   return t("err.busy", { seconds: retryAfter });
 }
 
@@ -485,15 +482,11 @@ export function loginView(root, { config, onSession, onNotSetUp, openTrust, pass
       // POINT 49 THERE ARE TWO OF THOSE, which is what the branch below is
       // about.
       //
-      // "The database is busy" and "the database is away" arrive as the SAME
-      // E_UNREACHABLE: a word of its own for busy would be a new wire.Code,
-      // and that list is in frozen shared/wire/wire.go:450-462 - BLOCKED,
-      // point 49, P9. The only thing that tells them apart on the wire is the
-      // Retry-After the API puts beside the busy one
-      // (apps/server-api/classes/httpapi/busy.go, FailCoded, httpapi.RetryBusy
-      // = 5). net/http.js already reads that header into ApiError.retryAfter
-      // for EVERY error answer, so nothing new had to be read - it was being
-      // thrown away here.
+      // "The database is busy" is E_BUSY since P9 (v1.3), with the
+      // Retry-After the API puts beside it (apps/server-api/classes/httpapi/
+      // busy.go, httpapi.RetryBusy = 5); "the database is away" is
+      // E_UNREACHABLE and carries none. Until P9 both were E_UNREACHABLE and
+      // this branch read the header to tell them apart; now the code does.
       //
       // MEASURED BEFORE THIS BRANCH EXISTED, rendered in a browser and not
       // read in the source: both answers drew "Dienst nicht erreichbar. Bitte
@@ -508,7 +501,8 @@ export function loginView(root, { config, onSession, onNotSetUp, openTrust, pass
       // and a mask that switched itself off for five seconds would take a
       // choice away for no reason. The sentence names the seconds, the
       // buttons stay on, and whoever wants to press again at once may.
-      say(e?.code === wire.CODES.UNREACHABLE ? unreachableText(e?.retryAfter) : FAILED());
+      say(e?.code === wire.CODES.BUSY ? busyText(e?.retryAfter)
+        : e?.code === wire.CODES.UNREACHABLE ? t("err.unreachable") : FAILED());
     } finally {
       busy = false;
       // Not after a login that worked: the mask is off the page by then, and

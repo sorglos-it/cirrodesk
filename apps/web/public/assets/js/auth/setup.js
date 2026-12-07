@@ -65,8 +65,18 @@ const REFUSED = () => t("setup.refused");
 const ALREADY = () => t("setup.already");
 const BROKEN = () => t("setup.broken");
 const UNREACHABLE = () => t("err.unreachable");
+// A busy database or a step another API holds (P9): the contract's own
+// sentence for E_BUSY, "in a moment". Nothing is read off the Retry-After for
+// the choice of sentence; the code alone says busy. At the step of the
+// one-time code it is SILENT below instead, which says the same and also that
+// the code is still good.
+const BUSY = () => t("code.E_BUSY");
 // THE SENTENCE THAT WAS MISSING, and the measurement that asked for it is in
 // the report: the installation answered, it just could not answer this.
+//
+// (Since P9 a busy database arrives as E_BUSY, 503, and gets this sentence at
+// the step of the code; what follows is the history of the key, which stays
+// for every 500 as well.)
 //
 // A busy database during the first run does NOT arrive here as E_UNREACHABLE.
 // apps/server-api/classes/setup/setup.go:94-99 (fault) turns every
@@ -409,6 +419,7 @@ export function setupView(root, { config, onDone } = {}) {
   function sentenceForOffer(e) {
     if (e?.code === wire.CODES.NOTFOUND) return t(NOT_SET_UP);
     if (e?.code === wire.CODES.UNREACHABLE) return UNREACHABLE();
+    if (e?.code === wire.CODES.BUSY) return SILENT();
     if (e?.code === wire.CODES.LOCKED) return t("login.locked");
     // An installation that answered and could not answer THIS is not a code
     // that does not fit. See SILENT above for the measurement and for the
@@ -525,6 +536,7 @@ export function setupView(root, { config, onDone } = {}) {
     if (e?.code === wire.CODES.VERIFY) return REFUSED();
     if (e?.code === wire.CODES.NOTFOUND) return ALREADY();
     if (e?.code === wire.CODES.UNREACHABLE) return UNREACHABLE();
+    if (e?.code === wire.CODES.BUSY) return BUSY();
     if (e?.code === wire.CODES.LOCKED) return t("login.locked");
     // E_INTERNAL keeps BROKEN here and does NOT get SILENT, and the
     // difference is the step and not the code: at this point the version has

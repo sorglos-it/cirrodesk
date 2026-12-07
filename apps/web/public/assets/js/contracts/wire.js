@@ -492,10 +492,11 @@ export const CODES = Object.freeze({
   LIMIT: "E_LIMIT", PROTOCOL: "E_PROTOCOL", CONFIRM: "E_CONFIRM", LICENSE: "E_LICENSE",
   NOTFOUND: "E_NOTFOUND", VERIFY: "E_VERIFY", INTERNAL: "E_INTERNAL", TOOLARGE: "E_TOOLARGE",
   LOGIN: "E_LOGIN", LOCKED: "E_LOCKED", NOT_SET_UP: "E_NOT_SET_UP", IDLE: "E_IDLE",
+  BUSY: "E_BUSY",
 });
 
 // The messages are a Map and not an object. Go's messages is a map[Code]string
-// and holds these sixteen names and nothing else; an object holds everything
+// and holds these seventeen names and nothing else; an object holds everything
 // Object.prototype holds as well, and message("constructor") would give back
 // a function instead of "". A Map answers only for a key that was put into
 // it. The check of a CLOSE no longer asks this table at all (CODE_FORM).
@@ -516,6 +517,7 @@ const MESSAGES = new Map([
   ["E_LOCKED", "Zu viele Fehlversuche. Bitte später erneut versuchen."],
   ["E_NOT_SET_UP", "CirroDesk ist noch nicht eingerichtet."],
   ["E_IDLE", "Nach langer Untätigkeit beendet."],
+  ["E_BUSY", "Gerade belegt. Bitte in einem Moment erneut versuchen."],
 ]);
 
 // message returns the German text shown to users, and "" for a code that is

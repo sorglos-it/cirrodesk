@@ -572,6 +572,7 @@ export const BUILT_IN = Object.freeze({
   "code.E_LOCKED": "Too many failed attempts. Please try again later.",
   "code.E_NOT_SET_UP": "CirroDesk is not set up yet.",
   "code.E_IDLE": "Ended after a long time without activity.",
+  "code.E_BUSY": "Busy right now. Please try again in a moment.",
   "code.unknown": "Ended for a reason this version does not know.",
   "world.noaction": "CirroDesk does not know this request.",
   "world.wrongway": "This request cannot be made this way.",
