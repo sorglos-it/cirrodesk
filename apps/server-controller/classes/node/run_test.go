@@ -18,6 +18,7 @@ import (
 
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/access"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/apache"
+	cbackup "github.com/sorglos-it/cirrodesk/apps/server-controller/classes/backup"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/chain"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/install"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/link"
@@ -806,6 +807,67 @@ func TestTheInstallerOfThisControllerIsWiredUpInFull(t *testing.T) {
 	if n := i.lastSeq(context.Background())("cd"); n != 0 {
 		t.Errorf("lastSeq of an unseen store = %d, want 0", n)
 	}
+}
+
+// An activation recovers the app's data with the same RecoverApp the boot runs,
+// on the backup node wireUp built (install.Deps.Recover), and with none where
+// cd.backup is not served. Measured on the installer of the built server: a
+// recover that wireUp forgot would leave every piece beside it green.
+func TestWireUpGivesTheActivationTheRecoverOfTheBackup(t *testing.T) {
+	cfg := &config.Controller{
+		Node: "ctl-1", Name: "srv-1", Roles: []string{tunnel.RoleServices},
+		NoiseKey: config.NewSecret(make([]byte, 32)), DBKey: config.NewSecret(make([]byte, 64)),
+		APIs: []config.APIRef{{URL: "wss://one.example:8443/tunnel"}},
+	}
+	key, err := staticKey(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	root := t.TempDir()
+	// A marker of a restore this controller did not write (classes/backup,
+	// swap.go): RecoverApp answers ErrMarker for it, so the answer shows that
+	// the very RecoverApp of this node ran on this folder.
+	if err := os.MkdirAll(filepath.Join(root, firstApp), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, firstApp, ".cd-restore"), []byte("x"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	deps := func(t *testing.T, bk *cbackup.Node) install.Deps {
+		t.Helper()
+		was := newBackupNode
+		t.Cleanup(func() { newBackupNode = was })
+		newBackupNode = func(string, *config.Controller, *state.Store, ctrlrt.Engine, func() string,
+			func(context.Context, dbapi.App)) *cbackup.Node {
+			return bk
+		}
+		st := newState(t)
+		c := wireUp("1.2.3", cfg, key, st, chain.New(st, trust.Anchor{Seq: 1}))
+		srv, ok := c.APIs[0].Handler.(*serve.Server)
+		if !ok {
+			t.Fatalf("the handler is a %T", c.APIs[0].Handler)
+		}
+		i, ok := srv.Installer().(installer)
+		if !ok {
+			t.Fatalf("the installer is a %T", srv.Installer())
+		}
+		return i.deps(context.Background(), &trust.List{})
+	}
+	t.Run("with a backup node", func(t *testing.T) {
+		d := deps(t, &cbackup.Node{Locks: &cbackup.Locks{},
+			DataDir: func(app string) string { return filepath.Join(root, app) }})
+		if d.Recover == nil {
+			t.Fatal("an activation recovers nothing although cd.backup is served")
+		}
+		if err := d.Recover(context.Background(), firstApp); !errors.Is(err, cbackup.ErrMarker) {
+			t.Fatalf("Recover answered %v, want the ErrMarker of RecoverApp on this folder", err)
+		}
+	})
+	t.Run("without one", func(t *testing.T) {
+		if d := deps(t, nil); d.Recover != nil {
+			t.Fatal("an activation recovers although cd.backup is not served")
+		}
+	})
 }
 
 // The removals are carried out by the same installer, with the hangup of the

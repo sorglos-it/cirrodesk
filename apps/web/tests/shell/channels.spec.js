@@ -43,6 +43,45 @@ test("the shell never opens more channels than MaxSessionChannels", async ({ she
   expect(out).toEqual({ refused: true, count: 64 });
 });
 
+// A number is free only once a CLOSE went each way (shared/README.md,
+// "Schließen"): right after its own CLOSE the shell still counts the channel
+// and refuses the next one itself, and the API's answer gives the number back.
+// Event by event, no clock: the close and the next open run in ONE turn of the
+// event loop, so no answer can have arrived in between - openNumber decides
+// before the open's first await. The mock answers each frame in the order it
+// came, and the link reads them in that order, so once a call sent after the
+// CLOSE has its result, the answer to the CLOSE has been read as well.
+test("a closed number is free only once the API answered its CLOSE", async ({ shell }) => {
+  const out = await shell.evaluate(async () => {
+    const { connectForTest } = await import("/assets/js/net/testlink.js");
+    const w = await import("/assets/js/contracts/wire.js");
+    const link = await connectForTest();
+    const open = [];
+    for (let i = 0; i < w.MAX_SESSION_CHANNELS; i++) open.push(await link.openRaw("cd.desktop", "api", "apps"));
+    const closed = open.pop().close("ok");
+    const early = { count: link.channelCount(), code: "opened" };
+    const next = link.openRaw("cd.desktop", "api", "apps").then((ch) => { open.push(ch); return "opened"; }, (e) => e.code);
+    early.code = await next;
+    await closed;
+    const first = open.shift();
+    await first.end();
+    await first.result(w.MAX_CALL_RESULT);
+    const late = { count: link.channelCount(), code: "opened" };
+    try {
+      open.push(await link.openRaw("cd.desktop", "api", "apps"));
+    } catch (e) {
+      late.code = e.code;
+    }
+    for (const c of open) c.close("ok");
+    link.close();
+    return { early, late };
+  });
+  // 64 counted, the closing one among them, and the shell itself said no.
+  expect(out.early).toEqual({ count: 64, code: "E_LIMIT" });
+  // The answer to the CLOSE and the finished call gave two numbers back.
+  expect(out.late).toEqual({ count: 62, code: "opened" });
+});
+
 test("a result over MaxCallResult closes the channel with E_TOOLARGE", async ({ shell }) => {
   const out = await shell.evaluate(async () => {
     const { connectForTest } = await import("/assets/js/net/testlink.js");

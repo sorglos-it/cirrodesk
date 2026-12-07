@@ -162,12 +162,20 @@ printf '# nothing
 printf 'classes/serve
 ' >"$work/must-broken.txt"
 
-# dup: the same test name in several packages. Packages are listed in path
-# order and go test prints them in that order, so p1 (passes, and says
-# something) comes before p2 (skips with a reason of its own) before p3 (fails
-# with a message of its own). Under a key made of the NAME alone the skip of p2
-# would print the line of p1, and the failure of p3 the line of p1 and the
-# reason of p2.
+# dup: the same test name in several packages: p1 passes and says something,
+# p2 skips with a reason of its own, p3 fails with a message of its own. The
+# ORDER in which their events come in the stream is NOT fixed: go test runs the
+# packages in parallel and the events of the three are interleaved (measured
+# 7.12.2026, 60 runs of this fixture: p3 fail, p2 skip, p1 pass in the first
+# run and p2 skip, p1 run, p3 fail, p1 pass in the second). So no claim here may
+# lean on p1 coming first. Under a key made of the NAME alone, the text of a
+# case is whatever ANY package said before that case's own end event (the
+# text is copied at that event and never cleared). Every output line of a
+# package comes before that package's end event. So of the two end events, p2
+# skip and p3 fail, the later one sees ALL the lines of the earlier one: if p3
+# prints after p2 ended, p3's text holds the reason of p2 (the failure part is
+# red), if p2 ends after p3, p2's text holds the failure of p3 (the skip part is
+# red). Where p1 comes in does not matter. claim_dup_output asks for both.
 d=$(fixture dup)
 mkdir -p "$d/classes/p1" "$d/classes/p2" "$d/classes/p3"
 cat >"$d/classes/p1/a_test.go" <<'GOEOF'
@@ -343,9 +351,13 @@ claim_dup_output() { # two packages with one test name: each reason is printed u
 	local sk fl
 	sk=$(sed -n '/^SKIPPED -/,$p' "$work/out")
 	fl=$(sed -n '/^FAILED -/,/^SKIPPED -/p' "$work/out")
-	# The skip says its own reason and nothing of the passing neighbour.
+	# The skip says its own reason and nothing of the other two. Asking for both
+	# markers makes the claim independent of the order the packages ran in: with
+	# p3 ending before p2, a mutant that keeps the text by name alone shows the
+	# failure of p3 here, and with p2 ending first it shows the reason of p2 below.
 	grep -q 'the reason of p2' <<<"$sk" || return 1
 	if grep -q 'the line of p1' <<<"$sk"; then return 1; fi
+	if grep -q 'the failure of p3' <<<"$sk"; then return 1; fi
 	# The failure says its own message and neither the line of p1 nor the skip of p2.
 	grep -q 'the failure of p3' <<<"$fl" || return 1
 	if grep -q 'the line of p1' <<<"$fl"; then return 1; fi

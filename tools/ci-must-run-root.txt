@@ -36,3 +36,7 @@ classes/runtime TestDropUserOnRealPodman
 # same bytes run as /cd/cd-hold. Needs root, useradd and rootless podman for a
 # system user.
 classes/runtime TestAttackAppRunsAProgramOutOfData
+
+# A22: the files of an app from a backup of another machine get the owners of
+# this one (Mapper). Needs root for chown; nothing else.
+classes/backup TestUnpackOwnsWithOtherNumbers
