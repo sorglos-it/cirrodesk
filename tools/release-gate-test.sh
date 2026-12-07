@@ -1,4 +1,7 @@
 #!/usr/bin/env bash
+# The scripts written for the step 4 trees are single-quoted on purpose: their $ is for
+# the shell that runs them, not for this one.
+# shellcheck disable=SC2016
 # Proves that steps 5 and 6 of tools/release-gate.sh are ARMED: they pass on the
 # signed test vector (shared/testdata/release) and go red when it is damaged.
 #
@@ -11,7 +14,7 @@
 # made in a temp directory: a copy of release-gate.sh, scripts of its own and
 # the real verify.sh. Its cases are the green tree, one script at each of three
 # levels (SC2086 and SC2015 are only INFO, SC2034 a warning), and a PATH without
-# shellcheck - which has to be red, because a gate that calls a missing tool a
+# the tool - which has to be red, because a gate that calls a missing tool a
 # pass has switched itself off. Then the gate itself is mutated (on copies, in
 # this temp directory, never in the tree) and every one of those cases has to
 # notice.
