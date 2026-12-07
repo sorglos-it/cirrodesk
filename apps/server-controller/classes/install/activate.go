@@ -54,9 +54,11 @@ var (
 	// action this CirroDesk does not know. None of it can be brought about by a
 	// peer, and a caller maps it to wire.CodeInternal (E_INTERNAL).
 	ErrInternal = errors.New("install: the installer is not wired up")
-	// ErrBusy says a restore holds the data of this app (Deps.Guard). A caller
-	// maps it to wire.CodeBusy (E_BUSY): it is over when the restore is (U48).
-	ErrBusy = errors.New("install: a restore holds the data of this app")
+	// ErrBusy says another step holds this app (Deps.Guard, the one lock per
+	// app): an activation, update or removal of it, the start of its container,
+	// a licence step or a restore. A caller maps it to wire.CodeBusy (E_BUSY):
+	// it is over when that step is (U48).
+	ErrBusy = errors.New("install: another step holds this app")
 )
 
 // Apps is the part of this controller's local store an activation touches
