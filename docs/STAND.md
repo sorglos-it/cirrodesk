@@ -37,7 +37,7 @@ ist es noch nicht** — was fehlt, steht in [`was-fehlt.md`](was-fehlt.md).
 | `main` | `fa2579e1`, 2124 Commits | `git rev-list --count origin/main` |
 | Offene Pull Requests | außer dem, der diese Fassung bringt, **acht:** #348 (A22 (3) und (4), U31 (2)), #354 (U24, U25, S12, KW2), #355 (U27), #356 (U36), #357 (U38), #358 (U42), #359 (U39) und #360 (A31, Schritt 2b) | `gh pr list -R sorglos-it/cirrodesk` |
 | Zuletzt zusammengeführt | am 07.12. Zug 40 (#350, #349, #352), Zug 41 (#337, #353) und #351; davor am 07.12. #308, #336, #339, #338, #341, #345, #344, #314, Zug 38 (#340, #342, #343, #347) und Zug 39 (#346); davor #330 und #335 in der Nacht zum 07.12., #264–#334 am 06.12. (#322 über #329), #263 am 02.12., #243–#262 am 19. und 20.11. | `gh pr list --state merged` |
-| Prüfung auf GitHub | Der Lauf auf `fbbb6280` (47754495036), dem Ende von Zug 41, wurde durch den Merge von #351 abgebrochen. Bis dahin waren alle elf Jobs ohne Browser grün, auch alle vier Fuzz-Teile und `release-gate.sh` mit den Schritten 0, 3, 4, 5 und 6. Go: 4296 Fälle, 35 übersprungen; mit `-race` 4152, 36 übersprungen; als root 1460, 8 übersprungen, die vier Pflichtfälle liefen („must run: 4 listed, 0 did not pass“); MariaDB 21. Die drei Browser laufen in 47755308343 auf `fa2579e1`; **ihr Ergebnis steht noch aus** | `gh run view 47754495036`, Job-Logs |
+| Prüfung auf GitHub | Der Lauf auf `main` `fa2579e1` (47755308343) war **in allen 14 Jobs grün**, auch in allen vier Fuzz-Teilen und in `release-gate.sh` mit den Schritten 0, 3, 4, 5 und 6. Go: 4296 Fälle, 35 übersprungen; mit `-race` 4152, 36 übersprungen; als root 1460, 8 übersprungen, die vier Pflichtfälle liefen („must run: 4 listed, 0 did not pass“); MariaDB 21. Web: chromium 717, firefox 712, webkit 707 bestanden, je 0 rot, kein Flattern. Der Lauf davor auf `fbbb6280` (47754495036, Ende von Zug 41) wurde durch den Merge von #351 abgebrochen; bis dahin waren dort alle elf Jobs ohne Browser grün | `gh run view 47755308343`, Job-Logs |
 | Veröffentlicht | 0.2.0 (19.10.), 0.2.1 und **0.2.2** (beide 23.10.) | `gh release list` |
 | Entscheidungsbuch | bis **Punkt 102** | [`vertraege-v1.2.md`](vertraege-v1.2.md) |
 | Playwright (Web-Prüfsatz) | **1.65.0** seit #192 (09.11.2026). Der Sprung von 1.55.1 machte aus rund 290 übersprungenen Fällen je Engine gemessene. Für Firefox belegt, warum: Firefox 141 (zu 1.55.1) warf bei `exportKey("jwk")` eines Ed25519-Schlüssels `OperationError`, Firefox 159 (zu 1.65.0) nicht | `apps/web/tests/package-lock.json`; Nachricht von `681d4880` (#192) |
@@ -120,7 +120,7 @@ das Blatt gibt den Stand vom 24.10. wieder und nennt dort noch `Updater: nil`.
    47732072200 auf `01a43354` war mit allen vier Fuzz-Teilen grün.
 4. **In Prüfung:** A22 (3) und (4) als #348, U24, U25 und S12 als #354, U27 als #355 (frei, Zug 42),
    U38 als #357, U42 als #358, U39 als #359 und A31 Schritt 2b (Web-Fälle auf dem echten Anmeldeweg
-   statt der Attrappe) als #360. U36 (#356) wird neu geplant. Mit freigegebenem Plan: U32 und das
+   statt der Attrappe) als #360. U36 (#356) wird nach dem neuen Plan gebaut (Protokoll, 07.12.). Mit freigegebenem Plan: U32 und das
    HTML-Verbot; nach U38 kommen U40 und U44. Seit der Fassung davor in `main`: A32 in der API (#350), U37 (#349), U20 (#352), P9 (U7,
    #337) und U3 Schritt 4 (#353).
 5. **Ohne Thomas baubar:** die Liste am Ende von [`was-fehlt.md`](was-fehlt.md), Abschnitt „Stand am
