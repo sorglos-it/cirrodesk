@@ -140,6 +140,13 @@ class TOTP {
     try {
       await this.send(core.ACT_TOTP_CONFIRM, { code });
     } catch (e) {
+      // E_FORBIDDEN is also the answer when another session switched the
+      // factor on in between (reason.FactorOn): only a fresh "on" says so.
+      if (e?.code === CODES.FORBIDDEN && await this.factorNow() === true) {
+        this.say("info", t("totp.movedon"));
+        this.showOn();
+        return;
+      }
       this.say("error", this.why(e, core.ACT_TOTP_CONFIRM));
       // The API spends the begun secret on every confirm, right or wrong: a
       // second try needs a new key, so the old one leaves the screen.
@@ -170,7 +177,7 @@ class TOTP {
       await this.send(core.ACT_TOTP_OFF, { code });
     } catch (e) {
       input.value = "";
-      if (e?.code === CODES.FORBIDDEN && await this.goneOff()) {
+      if (e?.code === CODES.FORBIDDEN && await this.factorNow() === false) {
         this.say("info", t("totp.moved"));
         this.showOff();
         return;
@@ -183,15 +190,18 @@ class TOTP {
     this.showOff();
   }
 
-  // goneOff asks me again after a refused off: E_FORBIDDEN is also the answer
-  // when another session switched the factor off in between (reason.FactorMoved),
-  // and that sentence never reaches the shell. Only a fresh "off" from the API
-  // says so; anything else stays a wrong code.
-  async goneOff() {
+  // factorNow asks me again after a refused confirm or off: E_FORBIDDEN is
+  // also the answer when another session switched the factor on or off in
+  // between (reason.FactorOn, reason.FactorMoved), and that sentence never
+  // reaches the shell. It answers true or false only from a fresh answer of
+  // the API, and null when there is none; a caller that gets null keeps the
+  // refusal a wrong code.
+  async factorNow() {
     try {
-      return (await this.send(core.ACT_ME, null, false)).totp === false;
+      const on = (await this.send(core.ACT_ME, null, false)).totp;
+      return typeof on === "boolean" ? on : null;
     } catch {
-      return false;
+      return null;
     }
   }
 
@@ -265,6 +275,8 @@ class TOTP {
     if (e instanceof Stop) return t(e.key);
     if (e?.code === CODES.FORBIDDEN) return t(name === core.ACT_TOTP_BEGIN ? "totp.already" : "totp.wrong");
     if (e?.code === CODES.NOTFOUND && name === core.ACT_TOTP_CONFIRM) return t("totp.expired");
+    // reason.FactorBusy: the API holds a bounded number of begun setups.
+    if (e?.code === CODES.LIMIT && name === core.ACT_TOTP_BEGIN) return t("totp.busy");
     if (e?.name === "ChannelError") return e.message;
     return String(e?.message ?? "").startsWith("core: ") ? t("totp.unreadable") : t("totp.failed");
   }
