@@ -20,6 +20,29 @@ $root = dirname(__DIR__, 4);
 $failed = 0;
 $passed = 0;
 
+// Every PHP warning, notice or deprecation is a failure of this test, whatever
+// the php.ini says about showing or logging them: a warning in the log is a
+// line nobody reads until it hides the one that matters. The handler goes to
+// STDERR on purpose, because a line on stdout would be output.
+// An error silenced with @ stays silent (error_reporting() has no bit for it).
+error_reporting(E_ALL);
+set_error_handler(static function (int $no, string $msg, string $file, int $line): bool {
+    global $failed;
+    if ((error_reporting() & $no) === 0) {
+        return false;
+    }
+    $failed++;
+    fwrite(STDERR, sprintf("FAIL  php: %s (%s:%d)\n", $msg, basename($file), $line));
+    return true;
+});
+
+// Nothing leaves this script before it ends. Page::fail sends headers, and in
+// the CLI the headers count as sent with the first byte of output (implicit_flush
+// is on in the distributions' php.ini), so a case that calls it after a printf
+// raised a warning for every header() it makes. The buffer is flushed at the end
+// of the script, and also when it dies.
+ob_start();
+
 // $got is null where the code under test threw something it must not throw.
 // That is a failure whichever way the case was expected to go: counting it as
 // "refused" would let an unexpected exception pass every case that expects a
