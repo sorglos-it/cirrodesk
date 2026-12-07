@@ -100,10 +100,11 @@ func (h *Handler) sessionRow(ctx context.Context, r *http.Request, now int64) ([
 	token := session.TokenHash(raw)
 	row, err := h.S.DB.SessionGet(ctx, token)
 	if err != nil {
-		// The error goes up beside the code and is not dropped here: busy and
-		// away are one code (E_UNREACHABLE, no word of its own -- P9), and
-		// only the error tells them apart. This is the read of the
-		// installation that every session path makes.
+		// The error goes up beside the code and is not dropped here:
+		// sessionFault writes E_UNREACHABLE for both busy and away, and only
+		// the error tells them apart (httpapi.FailCoded answers busy E_BUSY,
+		// P9). This is the read of the installation that every session path
+		// makes.
 		return nil, dbapi.Session{}, sessionFault(err), err, false
 	}
 	// The three ends of a session: the time the certificate itself names, the
@@ -123,14 +124,12 @@ func (h *Handler) sessionRow(ctx context.Context, r *http.Request, now int64) ([
 // store where one of the store's own failures stood behind it.
 //
 // The error is there because the code alone cannot be told apart: a database
-// another program holds and one that is gone are both E_UNREACHABLE, since a
-// word of its own for "busy" lies in frozen shared/wire (P9 of
-// docs/vertraege-v1-3-vorschlag.md). Until this it was dropped here, so both
-// callers answered httpapi.Fail and neither could set a Retry-After -- the
-// open post of point 52. It is nil wherever no store failure stood behind the
-// code, and it is never the thing that picks the code: the callers hand both
-// to httpapi.FailCoded, which answers the code and reads the error for the
-// header and the log line only. Nothing of it goes to the caller of the route;
+// another program holds and one that is gone both come out of sessionFault as
+// E_UNREACHABLE. Until this it was dropped here, so both callers answered
+// httpapi.Fail and neither could set a Retry-After -- the open post of point
+// 52. It is nil wherever no store failure stood behind the code. The callers
+// hand both to httpapi.FailCoded, which answers a busy error E_BUSY with the
+// Retry-After (P9, v1.3) and reads the error for the log line. Nothing of it goes to the caller of the route;
 // an error on this path can carry a path or a configuration.
 //
 // It ends a session that is too old, has been idle too long or whose user the

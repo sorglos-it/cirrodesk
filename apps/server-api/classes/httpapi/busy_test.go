@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -43,26 +44,28 @@ func TestFailFaultTellsBusyFromAway(t *testing.T) {
 	for _, c := range []struct {
 		name  string
 		err   error
+		code  wire.Code
 		retry string
 		word  string
 		not   string
 	}{
-		{"busy", dbwait.ErrBusy, "5", "did not come free", "could not be reached"},
-		{"away", errAway, "", "could not be reached", "did not come free"},
+		{"busy", dbwait.ErrBusy, wire.CodeBusy, "5", "did not come free", "could not be reached"},
+		{"away", errAway, wire.CodeUnreachable, "", "could not be reached", "did not come free"},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			reset(t)
 			buf := logging(t)
 			w := httptest.NewRecorder()
 			code := FailFault(w, c.err, FromRows)
-			// The intermediate check: both really walk to the last arm of
-			// Fault. A case that came back E_INTERNAL or E_NOTFOUND would be
-			// measuring an earlier wall, and the header below would be
-			// missing for a reason that has nothing to do with busy.
-			if code != wire.CodeUnreachable {
+			// The intermediate check: busy is E_BUSY since P9, away is still
+			// the last arm of Fault. A case that came back E_INTERNAL or
+			// E_NOTFOUND would be measuring an earlier wall, and the header
+			// below would be missing for a reason that has nothing to do with
+			// busy.
+			if code != c.code {
 				t.Fatalf("this error does not reach the arm under test, code = %q", code)
 			}
-			if got := w.Code; got != session.HTTPStatus(wire.CodeUnreachable) {
+			if got := w.Code; got != session.HTTPStatus(c.code) {
 				t.Fatalf("status = %d", got)
 			}
 			if got := w.Header().Get("Retry-After"); got != c.retry {
@@ -223,5 +226,83 @@ func TestANotSetUpInstallationDoesNotBlameTheDatabase(t *testing.T) {
 	}
 	if Unreachable() != 0 {
 		t.Fatalf("counted as an unreachable database: %d", Unreachable())
+	}
+}
+
+// TestRetryAfterBelongsToEBusyAlone is condition 1 of P9: no answer with
+// E_UNREACHABLE carries a Retry-After any more, whatever error comes with it,
+// and every answer with E_BUSY does. A handler that wrote E_UNREACHABLE down
+// for a store error that was busy is answered E_BUSY, because the error says
+// what the handler could not see.
+func TestRetryAfterBelongsToEBusyAlone(t *testing.T) {
+	locked := errors.New("database is locked")
+	for _, c := range []struct {
+		name string
+		code wire.Code
+		err  error
+		want wire.Code
+	}{
+		{"away", wire.CodeUnreachable, errAway, wire.CodeUnreachable},
+		{"away without an error", wire.CodeUnreachable, nil, wire.CodeUnreachable},
+		{"not set up", wire.CodeUnreachable, state.ErrNoTrust, wire.CodeUnreachable},
+		{"deadline of dbwait", wire.CodeUnreachable, dbwait.ErrBusy, wire.CodeBusy},
+		{"store past its retries", wire.CodeUnreachable, fmt.Errorf("%w: %w", dbapi.ErrBusy, locked), wire.CodeBusy},
+		{"another API at the step", wire.CodeUnreachable, state.ErrBusy, wire.CodeBusy},
+		{"busy written down", wire.CodeBusy, nil, wire.CodeBusy},
+		{"another code with a busy error", wire.CodeVerify, dbwait.ErrBusy, wire.CodeVerify},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			reset(t)
+			logging(t)
+			w := httptest.NewRecorder()
+			got := FailCoded(w, c.code, c.err)
+			body, err := wire.ParseClose(w.Body.Bytes())
+			if got != c.want || err != nil || body.Code != c.want || w.Code != session.HTTPStatus(c.want) {
+				t.Fatalf("answered %q, body %s (%v), status %d; want %q", got, w.Body, err, w.Code, c.want)
+			}
+			if retry := w.Header().Get("Retry-After"); (retry != "") != (c.want == wire.CodeBusy) {
+				t.Fatalf("%s with Retry-After %q", c.want, retry)
+			}
+		})
+	}
+	if !IsBusy(fmt.Errorf("put: %w", fmt.Errorf("%w: %w", dbapi.ErrBusy, locked))) || IsBusy(locked) || IsBusy(nil) {
+		t.Fatal("IsBusy reads the chain wrong")
+	}
+}
+
+// TestTheBusyLineQuotesNothingOfTheDriver is condition 5 of P9: the line
+// db-busy carries the reason and the number, and nothing of the statement or
+// its parameters. A driver's error may quote them -- a nonce, a user ID -- and
+// it travels in the chain behind dbapi.ErrBusy right up to this function.
+func TestTheBusyLineQuotesNothingOfTheDriver(t *testing.T) {
+	const nonce, user = "nonce-7f3a9c41e2d8", "user-4711"
+	driver := fmt.Errorf("%w: %w", dbapi.ErrBusy, fmt.Errorf(
+		"Error 1213 (40001): Deadlock found when trying to get lock; statement INSERT INTO cd_once VALUES ('%s', '%s')",
+		nonce, user))
+	for _, c := range []struct {
+		name string
+		fail func(http.ResponseWriter) wire.Code
+	}{
+		{"FailFault", func(w http.ResponseWriter) wire.Code { return FailFault(w, driver, FromRows) }},
+		{"FailCoded", func(w http.ResponseWriter) wire.Code { return FailCoded(w, wire.CodeUnreachable, driver) }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			reset(t)
+			buf := logging(t)
+			if code := c.fail(httptest.NewRecorder()); code != wire.CodeBusy {
+				t.Fatalf("code = %q, the busy arm was not reached", code)
+			}
+			got := buf.String()
+			// The intermediate check: the line was written at all, or its
+			// silence would pass below for a line that keeps its mouth shut.
+			if !strings.Contains(got, "reason=db-busy") {
+				t.Fatalf("no db-busy line: %q", got)
+			}
+			for _, leak := range []string{nonce, user, "INSERT", "Deadlock", "1213"} {
+				if strings.Contains(got, leak) {
+					t.Fatalf("the line quotes %q of the driver: %q", leak, got)
+				}
+			}
+		})
 	}
 }

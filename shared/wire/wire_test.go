@@ -433,10 +433,12 @@ func closeCases() []closeCase {
 		// points refuses the first, and one without marks the second.
 		{"message with a character outside the BMP (U+1F600)", message("Fertig \xf0\x9f\x98\x80"), true},
 		{"message with a combining mark (U+0308)", message("Ka\xcc\x88se"), true},
+		// An idle end (P8) and a busy step (P9): their own codes since v1.3,
+		// with their messages.
+		{"idle", []byte(`{"status":"error","code":"E_IDLE","message":"Nach langer Untätigkeit beendet."}`), true},
+		{"busy", []byte(`{"status":"error","code":"E_BUSY","message":"Gerade belegt. Bitte in einem Moment erneut versuchen."}`), true},
 		// A code this build does not know comes from a newer peer: it is
 		// taken, and only its form is checked (P10; until v1.3 refused).
-		// An idle end (P8): its own code since v1.3, with its message.
-		{"idle", []byte(`{"status":"error","code":"E_IDLE","message":"Nach langer Untätigkeit beendet."}`), true},
 		{"unknown code", code("E_WHAT"), true},
 		{"unknown code with a message", []byte(`{"status":"error","code":"E_WHAT","message":"Etwas Neues."}`), true},
 		{"unknown code with digits and groups", code("E_TLS_13"), true},
@@ -849,6 +851,40 @@ type vectors struct {
 	Closes    []closeVector    `json:"closes"`
 	E2E       []e2eVector      `json:"e2e"`
 	Controls  []controlVector  `json:"controls"`
+	Messages  []messageVector  `json:"messages"`
+}
+
+// messageVector is the German text of one code, as a user reads it. The texts
+// are part of the contract (shared/README.md): Go and the shell must say the
+// same words for the same code.
+type messageVector struct {
+	Code    Code   `json:"code"`
+	Message string `json:"message"`
+}
+
+// messageCases writes every text down a second time, by hand and not out of
+// the map in wire.go: a text changed there must turn the vector red, not move
+// it along.
+func messageCases() []messageVector {
+	return []messageVector{
+		{CodeForbidden, "Keine Berechtigung."},
+		{CodeUnreachable, "Dienst nicht erreichbar."},
+		{CodeExit, "Dienst mit Fehler beendet."},
+		{CodeTimeout, "Zeitlimit überschritten."},
+		{CodeLimit, "Zu viele offene Verbindungen."},
+		{CodeProtocol, "Ungültige Nachricht."},
+		{CodeConfirm, "Bitte erneut bestätigen."},
+		{CodeLicense, "Keine gültige Lizenz."},
+		{CodeNotFound, "Nicht gefunden."},
+		{CodeVerify, "Unterschrift ungültig."},
+		{CodeInternal, "Interner Fehler."},
+		{CodeTooLarge, "Zu viele Daten."},
+		{CodeLogin, "Anmeldung fehlgeschlagen."},
+		{CodeLocked, "Zu viele Fehlversuche. Bitte später erneut versuchen."},
+		{CodeNotSetUp, "CirroDesk ist noch nicht eingerichtet."},
+		{CodeIdle, "Nach langer Untätigkeit beendet."},
+		{CodeBusy, "Gerade belegt. Bitte in einem Moment erneut versuchen."},
+	}
 }
 
 // raw builds a frame without Encode's checks.
@@ -916,6 +952,7 @@ func TestVectors(t *testing.T) {
 	for _, c := range controlCases() {
 		v.Controls = append(v.Controls, controlVector{Link: c.link, FromAPI: c.fromAPI, T: c.t, Allowed: c.allowed})
 	}
+	v.Messages = messageCases()
 	checkVectors(t, v)
 	golden.Check(t, *update, "wire.json", v)
 }
@@ -972,6 +1009,19 @@ func checkVectors(t *testing.T, v vectors) {
 		if ControlAllowed(c.Link, c.FromAPI, c.T) != c.Allowed {
 			t.Errorf("control %s, from API %v, %s: want allowed %v", c.Link, c.FromAPI, c.T, c.Allowed)
 		}
+	}
+	// Every code this build knows has its text in the vector, once, and says
+	// exactly that text: a new code without a line here is as red as a word
+	// changed in one place only.
+	seen := map[Code]bool{}
+	for _, m := range v.Messages {
+		if seen[m.Code] || m.Code.Message() != m.Message {
+			t.Errorf("message %s: build says %q, vector %q (or twice)", m.Code, m.Code.Message(), m.Message)
+		}
+		seen[m.Code] = true
+	}
+	if len(seen) != len(messages) {
+		t.Errorf("the vector has texts for %d codes, this build knows %d", len(seen), len(messages))
 	}
 }
 

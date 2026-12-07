@@ -37,7 +37,7 @@ func TestTheLineHasABrakeAndTheCountHasNone(t *testing.T) {
 	const n = 500
 	for i := 0; i < n; i++ {
 		w := httptest.NewRecorder()
-		if code := FailCoded(w, wire.CodeUnreachable, dbwait.ErrBusy); code != wire.CodeUnreachable {
+		if code := FailCoded(w, wire.CodeUnreachable, dbwait.ErrBusy); code != wire.CodeBusy {
 			// The intermediate check: every call really walks to the busy arm.
 			// A call that came back another code would be measuring an earlier
 			// wall and would write no line at all.

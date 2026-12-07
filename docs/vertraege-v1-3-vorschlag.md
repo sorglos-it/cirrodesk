@@ -847,6 +847,32 @@ und in `messages`:
 derselben Liste, aber ohne Nachzug in Datenbank und Oberfläche — wer beide will, macht P8
 als Probe und P9 hinterher).
 
+### Gebaut (06.12.2026, Zweig `vertrag-p9-busy`) — Weg 3 des Koordinators
+
+Oben fehlte der dritte Weg zu „besetzt“: `sqlstore` gab nach `maxTries` den rohen Treiberfehler
+zurück, und der fiel in der API auf `E_UNREACHABLE`. Entschieden ist Weg 3 (Koordinator,
+06.12.2026): alle drei Wege werden `E_BUSY`.
+
+- **`E_BUSY`** mit „Gerade belegt. Bitte in einem Moment erneut versuchen.“, 503 vor dem
+  WebSocket, in der Shell in fünf Sprachen. Das Protokoll der API (`audit`) kennt ihn als Ergebnis.
+- **`dbapi.ErrBusy`**: `sqlstore` macht nach `maxTries` genau die Fehler dazu, die `Retry`
+  wiederholt (SQLite BUSY und LOCKED, MariaDB 1205, 1213, 1047), mit
+  `fmt.Errorf("%w: %w", dbapi.ErrBusy, err)`; der Treiberfehler bleibt in der Kette. Nicht dazu
+  wird, was nur `Gone` wiederholt (die Verbindung blieb weg): das ist die Datenbank weg, nicht
+  belegt. `dbtest` hält, dass eine fehlende Zeile und ein falscher Wert nie `ErrBusy` sind.
+- **API:** `httpapi.IsBusy` fasst `dbwait.ErrBusy`, `dbapi.ErrBusy` und `state.ErrBusy` (vorher
+  `E_INTERNAL`) zusammen; `httpapi.Fault` antwortet darauf `E_BUSY`, `httpapi.FailCoded` hebt ein
+  `E_UNREACHABLE` mit belegtem Fehler auf `E_BUSY` und setzt `Retry-After` (5) nur noch dort,
+  dazu Log-Grund `db-busy` ohne Anfrage und ohne SQL. Ein `E_UNREACHABLE` trägt nie mehr ein
+  `Retry-After`. Die Runden nennen `dbapi.ErrBusy` ebenfalls `db-busy`.
+- **Shell:** Sie liest am Code, ob belegt ist, und am Header nur die Wartezeit, wenn er da ist
+  (Anmeldung: „… in 5 Sekunden …“, ohne Header der Satz des Vertrags). Ein `E_UNREACHABLE` mit
+  `Retry-After` (eine API vor P9) heißt „nicht erreichbar“; geraten wird nichts mehr.
+- **Nicht geändert:** `login/start` liest beim Merken der Nonce weiter nur `dbwait.Busy`. Dort
+  darf kein Fehler gelesen werden, der von der Zeile abhängen könnte, und ob ein MariaDB-Konflikt
+  das kann, ist nicht gemessen. Kanäle (`coreapp`, `failWhy(E_UNREACHABLE, reason.DB)`) schließen
+  bei einem belegten Speicher weiter mit `E_UNREACHABLE`.
+
 ---
 
 ## P11 — `store.ValidPath` sagt nichts über die Schreibweise (neu, aus Punkt 23)

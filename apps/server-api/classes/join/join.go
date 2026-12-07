@@ -149,8 +149,19 @@ func (j *Join) Accept(w http.ResponseWriter, r *http.Request) {
 		// answer about any row, so it runs out alike for a hash that exists
 		// and one that never did. TestAcceptSaysNothingAboutWhetherACodeExists
 		// holds that with the store calls, the headers and the body.
-		if dbwait.Busy(err) {
-			httpapi.FailCoded(w, wire.CodeUnreachable, err)
+		//
+		// Since P9 a store that spent its retries (dbapi.ErrBusy) is busy
+		// here too, and that is no oracle either, for the reason login/start
+		// gives at its nonce: busy is a state of the installation, not of the
+		// row. OncePeek is a bare read -- a SELECT without FOR UPDATE, no row
+		// lock taken -- so what holds it is a lock on the file (SQLite) or a
+		// node that is not ready (MariaDB), alike for a hash that names a code
+		// and one that does not. And no MAC is checked yet: whoever asks
+		// learns nothing of a secret. The answer counts no miss either --
+		// once.Miss stands behind the MAC, and this arm returns before it.
+		// TestAcceptAnswersABusyPeekBusyAndCountsNoMiss holds both.
+		if httpapi.IsBusy(err) {
+			httpapi.FailCoded(w, wire.CodeBusy, err)
 			return
 		}
 		httpapi.Fail(w, wire.CodeVerify)
@@ -200,8 +211,8 @@ func (j *Join) Accept(w http.ResponseWriter, r *http.Request) {
 		// is joining correctly. Only a request that holds the secret gets here
 		// -- the MAC is checked above -- so the answer tells nobody anything
 		// about a code he does not already hold.
-		if dbwait.Busy(err) {
-			httpapi.FailCoded(w, wire.CodeUnreachable, err)
+		if httpapi.IsBusy(err) {
+			httpapi.FailCoded(w, wire.CodeBusy, err)
 			return
 		}
 		// Another request with the same secret spent it between the peek and
@@ -214,12 +225,8 @@ func (j *Join) Accept(w http.ResponseWriter, r *http.Request) {
 		// The code is gone and nothing was kept: the admin waits for a
 		// request that will never show up in cd.users/pending-api.
 		j.note(ctx, wire.CodeUnreachable, reason.DB)
-		// The code is the same E_UNREACHABLE as before -- a word of its own
-		// for a busy database is a new wire.Code, and that list is in frozen
-		// shared/wire (BLOCKED, P9 of the v1.3 row). What the error adds is
-		// the Retry-After and the reason in the log, which is the whole of
-		// what tells busy from away for a client that reads headers and for a
-		// human who reads the log.
+		// FailCoded answers E_BUSY with Retry-After when the error says the
+		// database was busy (P9), and E_UNREACHABLE when it was away.
 		httpapi.FailCoded(w, wire.CodeUnreachable, err)
 		return
 	}

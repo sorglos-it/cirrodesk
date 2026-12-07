@@ -951,26 +951,20 @@ export async function startMockAPI({ world, port, phpPort }) {
   // the lock above is and for the same reason.
   //
   // IT MIRRORS apps/server-api/classes/httpapi/busy.go (FailCoded) AND NOT A
-  // GUESS, because what the shell is measured against here is one header:
-  //   busy -> 503 E_UNREACHABLE WITH Retry-After: 5 (httpapi.RetryBusy), and
-  //           a log line reason=db-busy
+  // GUESS. Since P9 (v1.3) the code tells the two apart:
+  //   busy -> 503 E_BUSY WITH Retry-After: 5 (httpapi.RetryBusy), and a log
+  //           line reason=db-busy
   //   away -> 503 E_UNREACHABLE WITHOUT any Retry-After
-  // The CODE IS THE SAME in both, which is the whole point of point 49: a
-  // word of its own (E_BUSY) is in frozen shared/wire/wire.go:450-462 and
-  // BLOCKED, so the header is the only thing that tells them apart.
+  // Two more that no API of this version sends, so the shell is held to
+  // reading the code and not the header: "busybare" is E_BUSY whose header a
+  // proxy dropped, "oldbusy" is how an API before P9 answered busy, 503
+  // E_UNREACHABLE WITH Retry-After.
   //
-  // The setup path is the one exception and it is the server's, not this
-  // file's: apps/server-api/classes/setup/setup.go:94-99 (fault) turns EVERY
-  // E_UNREACHABLE into E_INTERNAL, and its own comment says so - "nothing on
-  // this path can say 503 any more". COUNTED, because the first version of
-  // this comment said "fifteen places" and both halves of that were wrong:
-  // `grep -c 'httpapi\.Fail[A-Za-z]*(' setup.go` answers 14, and ONE of them
-  // is httpapi.FailRetry at setup.go:324, which DOES set a Retry-After - for
-  // E_LOCKED, the failed-code bucket, and never for a busy database. The 13
-  // plain httpapi.Fail calls set none. So a busy database during the first
-  // run reaches the browser as 500 E_INTERNAL with no header, and that is
-  // what sendFault below hands back; E_LOCKED is the setup mask's own branch
-  // (auth/setup.js, sentenceForOffer) and not this one.
+  // The setup path keeps one conversion of the server's own:
+  // apps/server-api/classes/setup/setup.go (fault) turns an E_UNREACHABLE
+  // into E_INTERNAL, 500 with no header. E_BUSY passes it unchanged, with its
+  // Retry-After, since httpapi.Fault answers busy before setup's fault reads
+  // the code.
   const RETRY_BUSY = 5;
   let faultNext = "";
   function takeFault() {
@@ -1138,6 +1132,11 @@ export async function startMockAPI({ world, port, phpPort }) {
   // sendFault answers one of the two the way busy.go does. onSetupPath takes
   // the server's own conversion with it.
   function sendFault(res, kind, onSetupPath) {
+    if (kind === "busy" || kind === "busybare") {
+      if (kind === "busy") res.setHeader("Retry-After", String(RETRY_BUSY));
+      sendError(res, wire.CODES.BUSY);
+      return;
+    }
     if (onSetupPath) {
       sendError(res, wire.CODES.INTERNAL);
       return;
@@ -1146,7 +1145,7 @@ export async function startMockAPI({ world, port, phpPort }) {
       sendError(res, wire.CODES.NOT_SET_UP);
       return;
     }
-    if (kind === "busy") res.setHeader("Retry-After", String(RETRY_BUSY));
+    if (kind === "oldbusy") res.setHeader("Retry-After", String(RETRY_BUSY));
     sendError(res, wire.CODES.UNREACHABLE);
   }
 
@@ -1396,7 +1395,7 @@ export async function startMockAPI({ world, port, phpPort }) {
         // not of a caller, which is exactly why point 52 could answer it for
         // every name alike.
         const fault = url.searchParams.get("fault");
-        if (fault !== null) faultNext = ["busy", "away", "notsetup"].includes(fault) ? fault : "";
+        if (fault !== null) faultNext = ["busy", "busybare", "oldbusy", "away", "notsetup"].includes(fault) ? fault : "";
         // Which step of the NEXT login answers wrongly. It needs no session
         // for the same reason the lock does not: there is none before a login.
         // Anything that is not one of the three clears it, so `break=` with
