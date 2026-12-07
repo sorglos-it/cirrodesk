@@ -1,4 +1,4 @@
-import { test, expect, signIn, expectDesktop, skipWithoutLogin, enterDesktop, sendNotice }
+import { test, expect, expectDesktop, skipWithoutLogin, enterDesktop, sendNotice }
   from "../fixtures/page.js";
 
 // The desktop: windows, taskbar, start menu, light and dark.
@@ -90,7 +90,7 @@ test("a chosen design overrules the machine and is kept", async ({ shell }) => {
   await shell.getByRole("button", { name: "Design wechseln" }).click();
   await expect(shell.locator("html")).toHaveAttribute("data-theme", "dark");
   await shell.reload();
-  await signIn(shell);
+  await enterDesktop(shell, STAND_IN);
   await expect(shell.locator("html")).toHaveAttribute("data-theme", "dark");
   // On a light machine, and it stays dark: that is what "overrules" means.
   expect(await shell.evaluate(() => matchMedia("(prefers-color-scheme: light)").matches)).toBe(true);
@@ -106,7 +106,7 @@ test("the choice can be handed back to the machine", async ({ shell }) => {
   // Kept as a choice of its own: a reload comes back following the machine
   // and not back on the dark that was stored before it.
   await shell.reload();
-  await signIn(shell);
+  await enterDesktop(shell, STAND_IN);
   await expect(shell.locator("html")).not.toHaveAttribute("data-theme", /.*/);
 });
 
@@ -161,7 +161,7 @@ test("tighter and airier change the font and the padding, and are kept", async (
 
   // Kept over a reload, like the design and the colour.
   await shell.reload();
-  await signIn(shell);
+  await enterDesktop(shell, STAND_IN);
   await expectDesktop(shell);
   await expect(shell.locator("html")).toHaveAttribute("data-density", "luftig");
   expect(await shell.evaluate(() => getComputedStyle(document.body).fontSize)).toBe("15.5px");
@@ -172,7 +172,7 @@ test("tighter and airier change the font and the padding, and are kept", async (
   await shell.getByRole("button", { name: "Wie heute", exact: true }).click();
   await expect(shell.locator("html")).not.toHaveAttribute("data-density", /.*/);
   await shell.reload();
-  await signIn(shell);
+  await enterDesktop(shell, STAND_IN);
   await expectDesktop(shell);
   await expect(shell.locator("html")).not.toHaveAttribute("data-density", /.*/);
   expect(await shell.evaluate(() => getComputedStyle(document.body).fontSize)).toBe("14px");
