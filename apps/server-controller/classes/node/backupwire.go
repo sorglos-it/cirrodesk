@@ -71,7 +71,11 @@ func wireBackup(s *sbackup.Store, version string, cfg *config.Controller, st *st
 			}
 			return engine.Stop(ctx, name)
 		},
-		Start:    start,
+		Start: start,
+		// The key a boot gives an active app (RestoreConfig, rc.Unlock).
+		Unlock: func(ctx context.Context, app string) error {
+			return ctrlrt.UnlockData(ctx, app, cfg.DBKey.Bytes())
+		},
 		Chown:    goruntime.GOOS == "linux" && os.Geteuid() == 0,
 		Locks:    &cbackup.Locks{},
 		Tmp:      cbackup.Tmp,

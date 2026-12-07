@@ -426,8 +426,12 @@ Einmal-Code eintippen, `Weiter`.
 - Name und Passwort eintragen, `Einrichten`. Das Passwort braucht **mindestens 12 Zeichen** und
   darf nicht der Name sein: Jeder, der sich anmelden kann, kann es offline raten (U19,
   `docs/superpowers/specs/2026-12-06-u19-pruefwerte.md`). **Admin-Konten bekommen deshalb einen
-  Passkey oder TOTP**, sobald es geht. TOTP schaltet jeder Benutzer selbst ein, im Startmenü unter
-  `Zweiter Faktor (TOTP)`; den Passkey richtet `Benutzer & Rechte` ein.
+  Passkey**, sobald es geht. TOTP allein schützt nur die Anmeldung, nicht gegen eine übernommene
+  API (Entwurf 4.5). TOTP schaltet jeder Benutzer selbst ein, im Startmenü unter
+  `Zweiter Faktor (TOTP)`; den Passkey richtet `Benutzer & Rechte` ein. Ein TOTP-Code gilt nur
+  **einmal**: Wer TOTP eben mit einem Code eingeschaltet hat, nimmt zur nächsten Anmeldung den
+  folgenden Code (spätestens nach 30 Sekunden). Derselbe Code noch einmal wird abgewiesen und zählt
+  als Fehlversuch.
 - **Geht:** der **Schreibtisch**. Startleiste mit `Start`, Uhr, die Kacheln **App-Store** und
   **Benutzer & Rechte**, Hinweis „Umstellen auf Passkeys empfohlen" und darunter „Anmeldung in
   zwei Schritten (TOTP) empfohlen", solange das Konto kein TOTP hat. Die Sitzung liegt in

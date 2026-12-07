@@ -1,13 +1,20 @@
 # Stand: CirroDesk
 
-**Zuletzt aktualisiert:** 19.11.2026 · gemessen an `origin/main` **`b2262020`** (Merge von PR #242,
-1612 Commits)
+**Zuletzt aktualisiert:** 06.12.2026 · gemessen am 07.12.2026 an `origin/main` **`c5b39efb`** (Merge
+von PR #335, 2035 Commits)
 
-> **Die Fassung davor beschrieb den 10.10.2026.** Sie nannte die Pull Requests #26–#30 als offen und
-> api-Aufgabe 24 („`main.go` verdrahten") als nächstes Ziel. Beides ist erledigt: #26–#30 sind
-> zwischen dem 12. und 18.10.2026 zusammengeführt, `apps/server-api/main.go` gibt es (316 Zeilen),
-> und drei Fassungen sind veröffentlicht. Ein Versuch vom 10.11.2026, diese Datei nachzuziehen
-> (Zweig `stand-aktuell`), wurde nie zusammengeführt; was davon noch gilt, steht jetzt hier.
+> **Die Fassung davor beschrieb den 19.11.2026** (`b2262020`, PR #242). Seitdem kamen 91 Pull
+> Requests nach `main`, #243 bis #335 außer den beiden offenen #308 und #314. Was sie geschlossen
+> haben und was offen bleibt, steht in [`was-fehlt.md`](was-fehlt.md), Abschnitt „Stand am
+> 06.12.2026".
+>
+> **Die Fassung vor dem 19.11.2026 beschrieb den 10.10.2026.** Sie nannte die Pull Requests #26–#30
+> als offen und api-Aufgabe 24 („`main.go` verdrahten") als nächstes Ziel. Beides ist erledigt:
+> #26–#30 sind zwischen dem 12. und 18.10.2026 zusammengeführt, `apps/server-api/main.go` gibt es
+> (316 Zeilen am 19.11.2026), und drei Fassungen sind veröffentlicht. Ein Versuch vom 10.11.2026,
+> diese Datei nachzuziehen (Zweig `stand-aktuell`), wurde nie zusammengeführt; was davon noch gilt,
+> steht jetzt hier.
+>
 > **Bei jeder Zahl steht, woran sie gemessen ist.**
 
 ## Wo wir stehen
@@ -16,12 +23,12 @@ CirroDesk ist ein Arbeitsplatz im Browser mit App-Store. Bis zum 15.11.2026 hie�
 (NextGenCloud). Der Code ist öffentlich, drei Fassungen sind veröffentlicht. **Für Fremde benutzbar
 ist es noch nicht** — was fehlt, steht in [`was-fehlt.md`](was-fehlt.md).
 
-| Was | Stand am 19.11.2026 | Gemessen mit |
+| Was | Stand am 06.12.2026 | Gemessen mit |
 |---|---|---|
-| `main` | `b2262020`, 1612 Commits | `git rev-list --count origin/main` |
-| Offene Pull Requests | außer #244, der diese Fassung bringt, **einer:** #243 `labor-cd` (Labornamen auf `cd`, Reste der ulh-Umbenennung) | `gh pr list -R sorglos-it/cirrodesk` |
-| Zuletzt zusammengeführt | #242 am 19.11., davor #203–#241 am 14.–16.11. | `gh pr list --state merged` |
-| Prüfung auf GitHub | `b2262020` grün. Go: 3765 Fälle bestanden, 0 rot, 27 übersprungen. Web: chromium 612, firefox 609, webkit 604 bestanden, je 0 rot, 0 flatternd | `gh run view 44573010049 --log` |
+| `main` | `c5b39efb`, 2035 Commits | `git rev-list --count origin/main` |
+| Offene Pull Requests | außer dem, der diese Fassung bringt, **zwei:** #308 `db-lint-add` (Migrationen: `ADD COLUMN` ablehnen) und #314 `api-lizenz-knoten` (Lizenzen beim `hello` nur für den ankommenden Knoten) | `gh pr list -R sorglos-it/cirrodesk` |
+| Zuletzt zusammengeführt | #330 und #335 in der Nacht zum 07.12., #264–#334 am 06.12. (ohne #308 und #314; #322 über #329), #263 am 02.12., #243–#262 am 19. und 20.11. | `gh pr list --state merged` |
+| Prüfung auf GitHub | `c5b39efb` **rot in einem von 14 Jobs:** `FuzzUnpack` im Fuzz-Teil 1/4, die Eingabe ist verloren (A33 in [`was-fehlt.md`](was-fehlt.md)). Alles andere grün. Go: 4189 Fälle bestanden, 0 rot, 35 übersprungen; mit `-race` 4046; als root 1416, 0 rot, 8 übersprungen, die vier Pflichtfälle liefen; MariaDB 19. Web: chromium 708, firefox 703, webkit 698 bestanden, je 0 rot, 0 flatternd. Ganz grün zuletzt `992265c8` (Lauf 47713109842). **Nachtrag 07.12.:** `01a43354` (mit #339) ganz grün, alle vier Fuzz-Teile (Lauf 47732072200) | `gh run view 47719700785 --log` |
 | Veröffentlicht | 0.2.0 (19.10.), 0.2.1 und **0.2.2** (beide 23.10.) | `gh release list` |
 | Entscheidungsbuch | bis **Punkt 102** | [`vertraege-v1.2.md`](vertraege-v1.2.md) |
 | Playwright (Web-Prüfsatz) | **1.65.0** seit #192 (09.11.2026). Der Sprung von 1.55.1 machte aus rund 290 übersprungenen Fällen je Engine gemessene. Für Firefox belegt, warum: Firefox 141 (zu 1.55.1) warf bei `exportKey("jwk")` eines Ed25519-Schlüssels `OperationError`, Firefox 159 (zu 1.65.0) nicht | `apps/web/tests/package-lock.json`; Nachricht von `681d4880` (#192) |
@@ -42,7 +49,7 @@ Fassung aus `VERSION`, bei den Store-Apps aus `manifest.json`. **Der Recovery-Mo
 auf `main`:** `apps/cli-recovery/`, `apps/cli-stick/`, `apps/server-recovery/` und `lib/rust/` aus
 [`recovery-modus.md`](recovery-modus.md) gibt es dort nicht.
 
-**Der Updater ist verdrahtet:** `apps/server-controller/classes/node/run.go:718`
+**Der Updater ist verdrahtet:** `apps/server-controller/classes/node/run.go:738`
 (`Updater: updater{…}`), seit `5ff4bc89` vom 24.10.2026 („controller: wire the updater, and serve
 the stage channel"). Frage 1 aus [`thomas-entscheidet.md`](thomas-entscheidet.md) ist damit gebaut;
 das Blatt gibt den Stand vom 24.10. wieder und nennt dort noch `Updater: nil`.
@@ -64,15 +71,18 @@ das Blatt gibt den Stand vom 24.10. wieder und nennt dort noch `Updater: nil`.
   nur lokal** in `Z:\GitHub\unknown-helper`, nicht auf GitHub. **Nachtrag 20.11.2026:** jetzt 9 Commits
   auf ulh-`main` `2181c9b`, dazugekommen `6747f07` (`RuntimeDirectoryPreserve=yes` auch für die API),
   `32ef215` (viertes Stück, siehe „Auslieferungskette") und `7c1e554` (Unit-Kommentar nennt nur
-  `join-secret`); weiter nur lokal.
+  `join-secret`); weiter nur lokal. **Nachtrag 06.12.2026:** `cd-umbenennung` steht auf `0af9c33`,
+  15 Commits vor ulh-`main` und 3 dahinter; ulh-`main` ist jetzt `b6bbd5b`, seine drei PRs seit dem
+  20.11. ändern nichts unter `apps/cli-ulh/`. Weiter nur lokal. Was die sechs Commits vom 06.12.
+  bringen, steht in [`was-fehlt.md`](was-fehlt.md), „Stand am 06.12.2026", Abschnitt „ulh".
 - **Labor, laufende Arbeit (Entscheidung Thomas, 19.11.2026):** Auch die Laborbezeichnungen werden
   umbenannt. Die Proxmox-VMs 300–309 heißen seit dem 19.11.2026 `cd-vorlage`, `cd-web-api-1`,
   `cd-api-2`, `cd-db-1` bis `cd-db-3`, `cd-svc-1`, `cd-svc-2`, `cd-store` und `cd-ein` (Angabe des
-  Koordinators). PR #243 (`labor-cd`, offen) stellt `tools/` und die lebenden Dokumente auf
-  `cd.mein.lan` und `cd-*` um. **In den laufenden Gästen gelten Hostnamen, Zertifikate und
-  `/etc/hosts` noch für `ngc.mein.lan`** (dort läuft NGC 0.2.x), bis die Anlage mit dem ersten
-  `cd`-Release neu aufgesetzt wird. Historische Angaben (etwa `ssh ngc`, 10.2.3.208, datierte
-  Berichte) bleiben unverändert.
+  Koordinators). PR #243 (`labor-cd`, zusammengeführt am 19.11.2026) hat `tools/` und die
+  lebenden Dokumente auf `cd.mein.lan` und `cd-*` umgestellt. **In den laufenden Gästen gelten
+  Hostnamen, Zertifikate und `/etc/hosts` noch für `ngc.mein.lan`** (dort läuft NGC 0.2.x), bis die
+  Anlage mit dem ersten `cd`-Release neu aufgesetzt wird. Historische Angaben (etwa `ssh ngc`,
+  10.2.3.208, datierte Berichte) bleiben unverändert.
   **Nachtrag 20.11.2026:** api-2 ist am 24.10.2026 beigetreten
   ([`proxmox-sechs.md`](proxmox-sechs.md)), also mit dem alten `-join` von vor PR #247, der ein
   eigenes Schlüsselpaar meldete statt der Schlüssel aus `api.json`. api-2 steht darum vermutlich
@@ -85,31 +95,36 @@ das Blatt gibt den Stand vom 24.10. wieder und nennt dort noch `Updater: nil`.
 
 ## Nächster Schritt
 
-1. **Umbenennung abschließen:** Der ulh-Zweig `cd-umbenennung` ist fertig und liegt nur lokal; er und
-   das erste `cd`-Release gehen zusammen raus — **beides macht Thomas**. Dazu die Labornamen (PR #243);
-   die Anlage selbst wird mit dem ersten `cd`-Release neu aufgesetzt.
-2. **Die Sperren aus [`was-fehlt.md`](was-fehlt.md)**, Abschnitt „Stand am 15.11.2026". Danach
-   zusammengeführt, laut PR-Titel: A24 (#224), A2 (#225), A25 (#227), A3 (#234) und S12, die
-   Oberfläche in fünf Sprachen (#230, #233, #238–#241). **Erst nachsehen, dann anfangen** — eine
-   Sperre kann längst zu sein.
-3. **Was nur Thomas kann**, steht in [`was-fehlt.md`](was-fehlt.md), „Stand am 20.11.2026",
-   Abschnitt „Was nur Thomas kann": Release-Schlüssel (S3), Laden (S1), das erste cd-Release mit dem
-   Push nach ulh-`main`, die Anlage neu aufsetzen, ein öffentlicher Name für S10. **Alles andere
-   entscheidet der Koordinator** nach Thomas' Vorgabe vom 24.10.2026 (Stabilität vor Sicherheit vor
-   Leistung); seit dem 20.11.2026 gilt sie ausdrücklich auch für neue Fragen. Jede Entscheidung steht
-   im Protokoll des Entwurfs, Abschnitt 6.
-4. ~~**Die 31 Zweige ohne Pull Request**: je Zweig entscheiden — Pull Request oder löschen.~~
-   **Gesichtet am 20.11.2026** (nächster Abschnitt): 30 können weg, einer bleibt bis zu seinem Bau.
-   Die drei Fragen an Thomas sind am selben Tag entschieden (Protokoll).
+1. **Erstes cd-Release und Push von `cd-umbenennung`**, nur zusammen — **beides macht Thomas**.
+   Was der Code dafür braucht, ist in `main` (#280, #283). Das Release entsteht in einem frischen
+   Ordner (`docs/release-weg.md:394-401`), und der Zweig holt vor dem Push ulh-`main` herein.
+   Danach wird die Anlage mit diesem Release neu aufgesetzt; Testanlagen brauchen das seit #302
+   ohnehin.
+2. **Was nur Thomas kann**, steht in [`was-fehlt.md`](was-fehlt.md), „Stand am 06.12.2026",
+   Abschnitt „Was nur Thomas kann": dazu Release-Schlüssel (S3, S4), Laden (S1), ein öffentlicher
+   Name für S10 und drei Entscheidungen. **Alles andere entscheidet der Koordinator** nach Thomas'
+   Vorgabe vom 24.10.2026 (Stabilität vor Sicherheit vor Leistung); seit dem 20.11.2026 gilt sie
+   ausdrücklich auch für neue Fragen. Jede Entscheidung steht im Protokoll des Entwurfs,
+   Abschnitt 6; die vom 06.12.2026 kamen mit #311 und #335.
+3. **`FuzzUnpack` auf `main` (A33): erledigt.** Es war nur das Aufräumen des Falls, kein Ausbruch.
+   Den Fall berichtigt #339, Meldung und Eingabe zeigt `tools/ci-fuzz.sh` seit #338; der Lauf
+   47732072200 auf `01a43354` war mit allen vier Fuzz-Teilen grün.
+4. **In Arbeit:** A31, Schritt 2b (Web-Fälle auf dem echten Anmeldeweg statt der Attrappe). In
+   Prüfung: P9 (U7) als #337, A32 im Controller als #340, U21 als #342 und die Lizenzen beim
+   `hello` als #314. Mit freigegebenem Plan: A22 (2)–(4), A32 in der API, U3 Schritt 4, U32.
 5. **Ohne Thomas baubar:** die Liste am Ende von [`was-fehlt.md`](was-fehlt.md), Abschnitt „Stand am
-   20.11.2026" (PR #254), nach Teilen geordnet.
+   06.12.2026", nach Teilen geordnet. **Erst nachsehen, dann anfangen** — eine Zeile kann längst zu
+   sein.
 
 ## Zweige: was wirklich offen ist (gemessen am 19.11.2026)
 
 **Gesichtet am 20.11.2026** von vier Partner-Threads, je Zweig am Code und gegen `main`; die Belege
 stehen in ihren Notizen unter `D:\claude\side-session-notes\local_09105105-84d8-4761-814a-f7842c285333\`
 (`zweige-web.md`, `zweige-api.md`, `zweige-sichten-2026-11-20.md`, `zweige-doku-2026-11-20.md`).
-Gelöscht ist noch nichts; das entscheidet Thomas.
+Gelöscht ist noch nichts; das entscheidet Thomas. **Nachtrag 06.12.2026:** Alle 31 liegen noch auf
+GitHub (`git ls-remote --heads origin`), dazu kann `ctl-entfernen` weg, das ganz in `main` ist
+([`was-fehlt.md`](was-fehlt.md), „Was nur Thomas kann"). Auf GitHub liegen jetzt 246 Zweige außer
+`main`; die Zählung unten ist nicht erneuert.
 
 | Ergebnis | Zweige |
 |---|---|
@@ -226,11 +241,20 @@ Gemessen am 19.11.2026 an ulh-`main` (`2181c9bb`):
 - **Berichtigt gegenüber `stand-aktuell`:** Dass `Delegate=yes` in ulh-`main` fehlt, ist **kein
   Loch, sondern entschieden** — Punkt 101, Abschnitt „Warum nicht `Delegate=yes`": der Controller
   legt die cgroup selbst an.
-- **Nachtrag 20.11.2026, Beitritt:** Seit PR #247 schreibt `cd-api -join` weder `join-noise` noch
-  `join-sign`, und ulh hat beide nie gelesen — `join_installation` liest nur `join-secret` und behält
-  `noiseKey`/`signKey` aus `api.json`. Die Unit-Kommentare, die die zwei Dateien nannten, sind auf
-  `cd-umbenennung` berichtigt: `7c1e554` vom Koordinator (`cd-api.sh`, `cd-controller.sh`, `cd-all.sh`
-  und die Bytevergleiche der drei `*.test.sh`; ulh-Tests 864 bestanden, 0 rot, laut Koordinator).
+- **Nachtrag 20.11.2026, Beitritt:** Seit PR #247 schreibt der Beitritt (`cd-api join`, bis PR #286
+  der Schalter `-join`) weder `join-noise` noch `join-sign`, und ulh hat beide nie gelesen —
+  `join_installation` liest nur `join-secret` und behält `noiseKey`/`signKey` aus `api.json`. Die
+  Unit-Kommentare, die die zwei Dateien nannten, sind auf `cd-umbenennung` berichtigt: `7c1e554` vom
+  Koordinator (`cd-api.sh`, `cd-controller.sh`, `cd-all.sh` und die Bytevergleiche der drei
+  `*.test.sh`; ulh-Tests 864 bestanden, 0 rot, laut Koordinator).
+- **Nachtrag 06.12.2026:** ulh-`main` ist `b6bbd5b` (Merge von ulh-PR #3); die drei ulh-PRs seit
+  dem 20.11. betreffen nur uwh, unter `apps/cli-ulh/` hat sich nichts geändert. Kein offener Pull
+  Request. Neben `main` liegen 18 Zweige unter `archiv/ulh/`, `ulh-s3a-kommentar` und `uwh-doku`.
+  In ulh-`main` fehlt `RuntimeDirectoryPreserve=yes` bei der API weiter (nur `ngc-all.sh:1536`,
+  `ngc-controller.sh:1256`). Seit PR #286 liest `cd-api join` den Beitrittscode von der
+  Standardeingabe und lehnt `-join` ab (`apps/server-api/main.go:66-69,123-124`); `cd-umbenennung`
+  ruft es so auf (`1dad27e`, `cd-api.sh:1058`), ulh-`main` noch als `ngc-api -join` mit dem Code
+  auf der Kommandozeile (`ngc-api.sh:986`).
 
 ## Schon entschieden — nicht neu aufmachen
 
@@ -431,6 +455,14 @@ verengte Planer.
 - **Dokumente wandern mit dem Zweig.** Ein Strangzweig kann Dutzende Commits hinter `main` liegen;
   ein Verweis auf „Punkt 20" ist dort etwas anderes. **Die Überschrift zitieren, nicht die Nummer**,
   und vor einer Prüfung, die Dokumente heranzieht, `origin/main` in den Zweig ziehen.
+- **Zusammengeführt wird in Zügen** (seit 06.12.2026, Entwurf, Abschnitt 6, Zeile vom 06.12.2026
+  „Zusammenführen in Zügen"): Freigegebene PRs kommen gemeinsam auf einen Prüfzweig `zug-<k>` aus
+  `origin/main`; erst wenn dessen CI grün ist, werden sie der Reihe nach mit `gh pr merge --merge`
+  zusammengeführt. Vor dem Push laufen `go build ./...` und `go vet ./...` mit `CGO_ENABLED=0
+  GOOS=linux GOARCH=amd64`. Grund: `main` ist nicht geschützt, und einzeln grüne PRs können
+  zusammen rot sein. Enthält ein PR-Kopf schon das aktuelle `main` und bewegt sich `main` bis zum
+  Merge nicht, ersetzt der grüne Lauf des PR den Zug, weil er denselben Baum prüft (so #330;
+  Entwurf, Abschnitt 6, Zeile vom 07.12.2026 „Ein grüner PR-Lauf ersetzt den Zug").
 
 ## Vor dem Bauen zu prüfen
 
@@ -471,9 +503,19 @@ der Umbenennung des GitHub-Repos weiter (gemessen: ulhs `curl --location` kommt 
 `templates/apache-vhost.conf` und `templates/apache-apis.conf.example`). Die ulh-Namen unten (`cd-web-kopfzeilen`, `cd-web`, `cd-web.sh`) hat die Umbenennung vom
 15.11.2026 mitgeändert; damals hießen sie `ngc-…`, und das Skript heißt in ulh-`main` noch heute
 `ngc-web.sh` (erst auf `cd-umbenennung` `cd-web.sh`). `75c63f4` liegt nur noch auf
-`archiv/ulh/ngc-web-pruefung`. Der Kommentar aus dem
+`archiv/ulh/ngc-web-pruefung`. ~~Der Kommentar aus dem
 Nachtrag vom 10.10.2026 (unten) steht
-**noch unberichtigt** in `extra-web.txt` (Zeilen 27 und 33: „cd-web.sh does NOT read it").
+**noch unberichtigt** in `extra-web.txt` (Zeilen 27 und 33: „cd-web.sh does NOT read it").~~
+**Berichtigt mit PR #245 (19.11.2026):** `tools/release/extra-web.txt:27-29` sagt jetzt, dass
+`cd-web.sh` die Vorlage liest.
+
+**Nachtrag 06.12.2026, erstes cd-Release:** Was der Code dafür braucht, ist in `main`:
+`cd-api migrate -node` (#280) und die Auspackstufe des Controllers (#283, #289), die das
+Release-Archiv auspackt, statt es als Programm abzulegen. ulh prüft keine Mindestfassung von
+`cd-api`; darum kommt das Release erst nach diesen beiden (Entwurf, Abschnitt 6, Zeile vom
+06.12.2026 „U4 in ulh"). Das cd-api-Archiv trägt seit #273 drei Programme, `cd-api`, `cd-store` und
+`cd-db` (`tools/build-release.sh:205`). Das Release entsteht in einem frischen Ordner: Ein altes
+`release.json` ohne `programs` lässt `cd-store release` abbrechen (`docs/release-weg.md:394-401`).
 
 Vier Stücke hängen aneinander, und **in der falschen Reihenfolge macht jedes
 einzelne die Installation kaputt**. Gemessen, nicht geschätzt:
@@ -552,6 +594,11 @@ weil `jq` auf diesem Rechner fehlt.
   Liste, die dort gemeint ist. **Berichtigt 19.11.2026:** die Datei reicht
   inzwischen bis Punkt 102; ein Vorschlag für den Schnitt 1.3 liegt in
   [`vertraege-v1-3-vorschlag.md`](vertraege-v1-3-vorschlag.md).
+  **Nachtrag 06.12.2026:** Aus dem Vorschlag 1.3 sind gebaut: P10 (#275), P8
+  (#294, #309), P7 (a) (#280, #306) und P5 (#299, #326); P11, P12 und P14
+  stehen als Sätze im Vertrag (#267), Frage 31 Stufe 1 ist gebaut (#287). P9
+  ist nicht in `main`, P15 kommt nach dem Schnitt ([`was-fehlt.md`](was-fehlt.md),
+  U7, U9, U10).
   - Seit dem 18.10.2026 hat sie **ein Inhaltsverzeichnis mit Stand je Punkt**
     (gilt · überholt durch Punkt N · berichtigt Punkt N · offen) und **die
     offenen Entscheidungen gesammelt am Ende**. Wer eine Entscheidung sucht,

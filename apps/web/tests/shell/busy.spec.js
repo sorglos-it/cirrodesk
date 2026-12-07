@@ -193,18 +193,28 @@ test("every one of the five languages answers, and none of them twice", async ({
 test("the five files hold the same keys, and a key nobody has is empty", async ({ shell }) => {
   const got = await shell.evaluate(async () => {
     const lang = await import("/assets/js/shell/lang.js");
+    // Every part of every language (lang.js PARTS), not only the base files:
+    // a key missing in it-users4 alone is a mask with an empty line in it, and
+    // only in Italian. A part a language lacks counts as no keys.
     const keys = {};
     for (const name of lang.LANGS) {
-      const res = await fetch("/assets/lang/" + name + ".json", { cache: "no-store" });
-      keys[name] = Object.keys(await res.json()).sort();
+      keys[name] = {};
+      for (const part of lang.PARTS) {
+        const res = await fetch("/assets/lang/" + name + (part ? "-" + part : "") + ".json", { cache: "no-store" });
+        keys[name][part || "base"] = res.ok ? Object.keys(await res.json()).sort() : null;
+      }
     }
     await lang.load(["it"]);
     return { keys, missing: lang.t("no.such.key"), notAString: lang.t(null) };
   });
   const german = got.keys.de;
-  expect(german.length, "there are keys at all").toBeGreaterThan(10);
-  for (const [name, keys] of Object.entries(got.keys)) {
-    expect(keys, name + " holds the same keys as de").toEqual(german);
+  expect(Object.keys(german).length, "there are parts at all").toBeGreaterThan(10);
+  expect(german.base.length, "there are keys at all").toBeGreaterThan(10);
+  for (const [name, parts] of Object.entries(got.keys)) {
+    expect(Object.keys(parts), name + " has the same parts as de").toEqual(Object.keys(german));
+    for (const [part, keys] of Object.entries(parts)) {
+      expect(keys, name + "-" + part + " holds the same keys as de-" + part).toEqual(german[part]);
+    }
   }
   expect(got.missing, "a key nobody has is empty, not the key itself").toBe("");
   expect(got.notAString, "a key that is no string is empty too").toBe("");

@@ -12,14 +12,14 @@ package migrate
 // replayed CREATE is NOT MEASURABLE here; only its numbers are, in
 // sqlstore's TestDeciders.
 //
-// The same holds for the replayed ADD COLUMN below: MariaDB is documented to
+// The same holds for the replayed ADD below: MariaDB is documented to
 // answer 1060, which mariaDialect.Exists already reads, but NOTHING HERE HAS
 // MEASURED IT. Whoever has a server runs this and reports the number:
 //
 //	mysql -e 'CREATE DATABASE cd_probe;
 //	  CREATE TABLE cd_probe.cd_blob (kind VARBINARY(255) NOT NULL);
-//	  ALTER TABLE cd_probe.cd_blob ADD COLUMN seq BIGINT;
-//	  ALTER TABLE cd_probe.cd_blob ADD COLUMN seq BIGINT;'
+//	  ALTER TABLE cd_probe.cd_blob ADD seq BIGINT;
+//	  ALTER TABLE cd_probe.cd_blob ADD seq BIGINT;'
 //
 // The last statement has to report ERROR 1060, not 1050 or 1061 - any other
 // number is a finding, because the runner would then stop on the second run
@@ -146,7 +146,7 @@ func columnMigration(t *testing.T) File {
 	var stmts []string
 	for _, s := range []string{
 		"CREATE TABLE cd_blob ( kind {{key}} NOT NULL , PRIMARY KEY ( kind ) ) {{opts}}",
-		"ALTER TABLE cd_blob ADD COLUMN seq {{int}}",
+		"ALTER TABLE cd_blob ADD seq {{int}}",
 	} {
 		form, err := checkStatement(s, fromMigration)
 		if err != nil {
@@ -159,7 +159,7 @@ func columnMigration(t *testing.T) File {
 
 // TestAColumnMigrationSurvivesASecondRun is design 4.8 for the form the
 // replay above does not reach. The case next to it plays CREATE statements
-// again; this one plays an ADD COLUMN again, which is what every migration
+// again; this one plays an ADD again, which is what every migration
 // after 0001 is going to be, and SQLite answers it with words of its own.
 //
 // The record is removed between the two runs, the way an update meets a
@@ -192,7 +192,7 @@ func TestAColumnMigrationSurvivesASecondRun(t *testing.T) {
 	// Nothing in that branch ever writes step - the whole file is one
 	// transaction, and a run that died rolled it back - so a row like this
 	// only ever comes from somewhere else, and the branch replays from the
-	// first statement. That has to end well, and with the ADD COLUMN covered
+	// first statement. That has to end well, and with the ADD covered
 	// it does.
 	if _, err := db.ExecContext(ctx, "UPDATE cd_schema SET step = ?, done = ? WHERE version = ?",
 		int64(1), int64(0), f.Version); err != nil {

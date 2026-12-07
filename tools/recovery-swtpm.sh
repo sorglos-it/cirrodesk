@@ -179,7 +179,7 @@ start() {
 		# The policy instance has to answer straight away. The qemu instance
 		# gets no such flags: QEMU initialises that TPM itself over the
 		# control channel, so it must not be started up in advance.
-		flags=(--flags not-need-init,startup-clear)
+		flags=(--flags 'not-need-init,startup-clear')
 	fi
 	if ! swtpm socket --tpm2 --tpmstate "dir=$dir" "${channel[@]}" "${protokoll[@]}" \
 		--ctrl "type=unixio,path=$sock.ctrl" "${flags[@]}" --daemon --pid "file=$pidfile"; then
@@ -259,6 +259,8 @@ resume() {
 		printf '1. Die virtuelle Maschine läuft noch und hält den Kanal.\n' >&2
 		printf '   Nachsehen: pgrep -f qemu-system-x86_64, beenden: tools/recovery-qemu.sh stop\n' >&2
 		printf '2. Die Maschine ist weg, der Simulator antwortet trotzdem nicht.\n' >&2
+		# The $ in the single quotes is meant for the program that receives the text, not for this shell.
+		# shellcheck disable=SC2016
 		printf '   Nachsehen: ps -o stat= -p "$(cat %s)" - ein T heißt angehalten.\n' "$pidfile" >&2
 		exit 1
 	fi
@@ -287,6 +289,8 @@ resume() {
 		printf 'der Steuerkanal antwortet nach 10 s nicht. Zwei Ursachen kommen in Frage.\n' >&2
 		printf '1. Es hält noch jemand anders den Kanal dieses eben gestarteten Simulators.\n' >&2
 		printf '2. Der Simulator selbst antwortet nicht.\n' >&2
+		# The $ in the single quotes is meant for the program that receives the text, not for this shell.
+		# shellcheck disable=SC2016
 		printf '   Nachsehen: ps -o stat= -p "$(cat %s)" - ein T heißt angehalten.\n' "$pidfile" >&2
 		exit 1
 	fi

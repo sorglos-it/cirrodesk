@@ -310,8 +310,8 @@ sagt, welche Form gewonnen hat.
 > Eingesetzt werden `cd-api` und `cd-store` bzw. `cd-controller`, jedes mit eigenem `.prev` und
 > eigenem Rename. Bei einem Fehlschlag werden alle zurückgenommen. `cd-db` fährt im cd-api-Archiv
 > mit (S9), wird vom Controller aber nicht eingesetzt: Die Datenbankknoten bekommen es über ulh.
-> Ein db-Controller packt nur für die Migrationen aus, über dieselbe Funktion `unpackPart`; die
-> Umstellung von `update/migrate.go` folgt in einem eigenen PR von cd-migrate. Die Lücke unten („entpackt nichts“, Code 126)
+> Ein db-Controller packt nur für die Migrationen aus, über dieselbe Funktion `unpackPart`
+> (`update/migrate.go:119`, seit #280). Die Lücke unten („entpackt nichts“, Code 126)
 > ist damit geschlossen; `TestATarIsNotAProgram` heißt jetzt
 > `TestWhatTheControllerStartsIsTheProgramInsideTheTar`. Der Text darunter ist der Befund davor.
 
