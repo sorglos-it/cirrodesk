@@ -281,6 +281,7 @@ Vorher prüft das Budget in einem Durchgang, der nichts aufbaut:
 | Steuernachricht `status` | `tunnel.ParseStatus` | `wire.MaxPayload` | `apps` 256 (`tunnel.MaxStatusApps`), `components` 3 (Map) |
 | Steuernachricht `notify` | `core.ParseNotice` | `core.MaxNotice` (1024) | keine |
 | Antwort von `cd.store/controller/license` (`core.LicenseResult`) | `core.ParseLicenseResult` | `core.MaxLicenseResult` (1024) | keine |
+| Antwort von `cd.store/controller/uninstall` (`core.UninstallResult`) | `core.ParseUninstallResult` | `core.MaxUninstallResult` (64) | keine |
 | Steuernachricht `update` | `store.ParseUpdateReport` | 4096 | keine |
 | OPEN im Tunnel | `tunnel.ParseOpen` | `wire.MaxOpenPayload` (40 KiB) | keine |
 | Kopplungs- und Beitrittscode | `tunnel.ParsePairCode`, `tunnel.ParseJoinCode` | `tunnel.MaxPairCode` (1024, der ganze Code) | keine |

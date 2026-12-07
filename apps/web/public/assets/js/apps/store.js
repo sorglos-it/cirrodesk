@@ -121,9 +121,11 @@ const MODES = [[catalog.MODE_AUTO, "store.mode.auto"], [catalog.MODE_SEMI, "stor
 const ROLE_SERVICES = "services";
 
 // sizeText says how much data an app left, or "" where nobody knows. keptData
-// is bytes, and no part of CirroDesk measures it yet (the API only carries a
-// value over), so 0 means "not measured" and never "empty": the sentences
-// that carry a size have a twin that carries none (.nosize).
+// is bytes: the controller measures the whole data directory (DataDirOf) when an
+// uninstall keeps the data, answers it in core.UninstallResult{keptData}, and the
+// API writes the number into the row. 0 (an answer of {}) means "not measured
+// or nothing kept" and is never shown as a size: the sentences that carry a
+// size have a twin that carries none (.nosize).
 function sizeText(n) {
   if (!(n > 0)) return "";
   const units = ["B", "KiB", "MiB", "GiB", "TiB"];

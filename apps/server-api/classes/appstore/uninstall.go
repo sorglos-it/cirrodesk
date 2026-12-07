@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"log/slog"
 
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/audit"
 	"github.com/sorglos-it/cirrodesk/shared/core"
@@ -88,8 +89,9 @@ func (st *Stores) Uninstall(ctx context.Context, rq UninstallRequest) (wire.Code
 	if err != nil {
 		return wire.CodeInternal, err
 	}
-	if _, code := st.Send.Call(ctx, rq.Node, core.ActUninstall, params,
-		rq.Task, rq.Client, rq.Proof, rq.Confirm); code != "" {
+	res, code := st.Send.Call(ctx, rq.Node, core.ActUninstall, params,
+		rq.Task, rq.Client, rq.Proof, rq.Confirm)
+	if code != "" {
 		return code, nil
 	}
 	if row.Version != "" {
@@ -103,12 +105,18 @@ func (st *Stores) Uninstall(ctx context.Context, rq UninstallRequest) (wire.Code
 	}
 	note := "deinstalliert"
 	if rq.Params.KeepData {
-		// KeptData is carried over and not measured here: an uninstall of a
-		// controller answers with nothing the contracts read a number out of
-		// (see the report of task 22, "Ungemessenes"), so what was on record
-		// stays on record.
+		// KeptData is what the controller measured just now
+		// (core.UninstallResult), never the number already in the row: that
+		// one counted the data of an earlier uninstall. An answer without it
+		// is 0, not measured, and so is one that does not read - the
+		// uninstall came off all the same, and the body stays out of the log.
+		kept, err := core.ParseUninstallResult(res)
+		if err != nil {
+			slog.Warn("the answer of an uninstall did not read, the kept data counts as not measured",
+				"app", row.ID, "node", rq.Node)
+		}
 		if err := st.S.DB.AppPut(ctx, dbapi.App{ID: row.ID, Store: row.Store, Node: row.Node,
-			KeptData: row.KeptData, Updated: st.S.Now()}); err != nil {
+			KeptData: kept.KeptData, Updated: st.S.Now()}); err != nil {
 			return wire.CodeInternal, err
 		}
 		note = "deinstalliert, Daten behalten"

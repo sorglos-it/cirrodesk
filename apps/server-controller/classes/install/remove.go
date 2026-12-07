@@ -18,6 +18,7 @@ package install
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/access"
@@ -131,9 +132,14 @@ func (m *Manager) Uninstall(ctx context.Context, d access.Decision) ([]byte, err
 	if !found {
 		return emptyResult, nil
 	}
-	size, err := m.d.Sys.DataSize(app)
+	// The size is a report on what stays, not a step of the removal: one
+	// that cannot be measured is said, and the uninstall stands with 0, not
+	// measured, in the row and in the answer (core.UninstallResult).
+	size, err := m.d.Sys.KeptSize(ctx, app)
 	if err != nil {
-		return nil, m.gone(app, core.ActUninstall, stepData, err)
+		m.log().Warn("the size of the data an uninstalled app keeps could not be measured",
+			"app", app, "reason", reasonFor(err))
+		size = 0
 	}
 	// Only what says where the data lies and whose it is; everything that
 	// described the version that is gone is cleared, as the API does with its
@@ -142,7 +148,17 @@ func (m *Manager) Uninstall(ctx context.Context, d access.Decision) ([]byte, err
 		KeptData: size, Updated: m.d.Now()}); err != nil {
 		return nil, m.gone(app, core.ActUninstall, stepRow, err)
 	}
-	return emptyResult, nil
+	return keptResult(size), nil
+}
+
+// keptResult is the answer of an uninstall that keeps the data: its size, or
+// {} where that is 0 (core.UninstallResult, omitzero).
+func keptResult(size int64) []byte {
+	b, err := json.Marshal(core.UninstallResult{KeptData: size})
+	if err != nil {
+		return emptyResult
+	}
+	return b
 }
 
 // dropImage takes the image the row names (dbapi.App.Image) out of the store
@@ -152,8 +168,9 @@ func (m *Manager) Uninstall(ctx context.Context, d access.Decision) ([]byte, err
 // podman refuses to remove an image a container still uses; before DropRun,
 // because podman finds the store of the user only through its runtime
 // directory (Podman.run, XDG_RUNTIME_DIR), which DropRun takes away. That it
-// also comes before DataSize follows from DropRun and changes nothing there:
-// DataSize counts only DataSub, never the store of podman beside it.
+// also comes before KeptSize follows from DropRun, and it is why an image
+// that went is not in the size: KeptSize counts the whole data directory,
+// podman's store in it too, so an image that stayed is counted.
 //
 // A failure does not fail the uninstall, as with dropOld in activate.go: what
 // is left lies in the data directory of the app, and DropData takes it now or

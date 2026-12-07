@@ -372,6 +372,57 @@ func TestParseLicenseResult(t *testing.T) {
 	}
 }
 
+func TestParseUninstallResult(t *testing.T) {
+	for _, c := range []struct {
+		body string
+		want int64
+	}{
+		{`{}`, 0}, // a controller that measured nothing, or one from before the member
+		{`{"keptData":5}`, 5},
+		{`{"keptData":0}`, 0},
+		{`{"keptData":9007199254740991}`, enc.MaxSafeInteger},
+		{` { "keptData" : 7 } `, 7},
+	} {
+		if got, err := ParseUninstallResult([]byte(c.body)); err != nil || got.KeptData != c.want {
+			t.Errorf("%s: got %+v, %v", c.body, got, err)
+		}
+	}
+	// Round trip: what Go writes is what it reads back, and 0 is written as {}.
+	for _, want := range []UninstallResult{{}, {KeptData: 3 << 20}} {
+		b, err := json.Marshal(want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := ParseUninstallResult(b); err != nil || got != want {
+			t.Errorf("%s: got %+v, %v", b, got, err)
+		}
+	}
+	if b, _ := json.Marshal(UninstallResult{}); string(b) != `{}` {
+		t.Errorf("nothing measured is %s, want {}", b)
+	}
+	bad := []struct{ name, body string }{
+		{"negative", `{"keptData":-1}`},
+		{"fraction", `{"keptData":1.5}`},
+		{"exponent", `{"keptData":1e3}`},
+		{"string", `{"keptData":"5"}`},
+		{"over enc.MaxSafeInteger", `{"keptData":9007199254740992}`},
+		{"largest int64", `{"keptData":9223372036854775807}`},
+		{"null", `{"keptData":null}`},
+		{"unknown member", `{"keptData":5,"x":1}`},
+		{"member in other case", `{"KeptData":5}`},
+		{"duplicate member", `{"keptData":5,"keptData":6}`},
+		{"not an object", `[5]`},
+		{"trailing data", `{} {}`},
+		{"empty", ``},
+		{"over MaxUninstallResult", `{"keptData":5}` + strings.Repeat(" ", MaxUninstallResult)},
+	}
+	for _, c := range bad {
+		if _, err := ParseUninstallResult([]byte(c.body)); err != ErrUninstallResult {
+			t.Errorf("%s: got %v, want %v", c.name, err, ErrUninstallResult)
+		}
+	}
+}
+
 func TestLicenseOf(t *testing.T) {
 	const issued = 1790000000
 	l := &store.License{Issued: issued, Expires: issued + 86400, Grace: 3600}
@@ -398,7 +449,7 @@ func TestLicenseOf(t *testing.T) {
 func TestResultsWithoutNull(t *testing.T) {
 	budget := enc.Budget{Size: 1 << 20, Items: map[string]int{"roles": trust.MaxRoles, "actions": 64, "rights": maxRights}}
 	for _, v := range []any{&Me{}, &DesktopApp{}, &UserInfo{}, &RoleRights{}, &LogEntry{}, &Pending{}, &SourceInfo{},
-		&CatalogResult{}, &InstalledApp{}, &UploadResult{}, &LicenseResult{}, &InstallKey{}, &UpdateInfo{},
+		&CatalogResult{}, &InstalledApp{}, &UploadResult{}, &LicenseResult{}, &UninstallResult{}, &InstallKey{}, &UpdateInfo{},
 		&UpdateInfo{Target: trust.AutoAPI, Node: "db-1", Mode: store.ModeSemi, Migrate: true}, &TrustResult{},
 		&PairCodeResult{}, &TOTPBegin{}, &Notice{}, &Transfer{}, &UIProof{}, &PendingAPI{}, &NodeInfo{}} {
 		b, err := json.Marshal(v)
@@ -1585,6 +1636,27 @@ func FuzzParseLicenseResult(f *testing.F) {
 		}
 		back, err := ParseLicenseResult(out)
 		if err != nil || back != r {
+			t.Fatalf("%q -> %s: %+v, %v", b, out, back, err)
+		}
+	})
+}
+
+func FuzzParseUninstallResult(f *testing.F) {
+	f.Add([]byte(`{}`))
+	f.Add([]byte(`{"keptData":5}`))
+	f.Add([]byte(`{"keptData":9007199254740991}`))
+	f.Fuzz(func(t *testing.T, b []byte) {
+		r, err := ParseUninstallResult(b)
+		if err != nil {
+			return
+		}
+		// What passes encodes to a result that passes again, unchanged.
+		out, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		back, err := ParseUninstallResult(out)
+		if err != nil || back != r || r.KeptData < 0 {
 			t.Fatalf("%q -> %s: %+v, %v", b, out, back, err)
 		}
 	})

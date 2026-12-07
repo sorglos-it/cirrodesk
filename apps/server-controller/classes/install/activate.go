@@ -12,8 +12,9 @@
 // undo itself, and a failure after it runs the undos in reverse - with one
 // exception that is named at the place it happens: the container of the version
 // that was installed before is gone once it was removed, and no undo here can
-// bring it back. The row of that version stays, so nothing says the new version
-// runs when it does not.
+// bring it back. The row of that version stays, or is put back when a step
+// after the row failed (rowUndo), so nothing says the new version runs when it
+// does not.
 package install
 
 import (
@@ -26,6 +27,7 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 	"slices"
+	"time"
 
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/access"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/runtime"
@@ -82,10 +84,10 @@ type System interface {
 	DropData(ctx context.Context, app string) error
 	EnsureRun(ctx context.Context, u runtime.User) (string, error)
 	DropRun(name string) error
-	// DataSize and EndCgroup are a removal's (remove.go): what an uninstall
-	// that keeps the data writes into the row, and the end of everything of
-	// an app that still runs in its cgroup.
-	DataSize(app string) (int64, error)
+	// KeptSize and EndCgroup are a removal's (remove.go): what an uninstall
+	// that keeps the data writes into the row and answers, and the end of
+	// everything of an app that still runs in its cgroup.
+	KeptSize(ctx context.Context, app string) (int64, error)
 	EndCgroup(name string) error
 }
 
@@ -105,8 +107,10 @@ func (h Host) DropData(ctx context.Context, app string) error { return runtime.D
 func (h Host) EnsureRun(ctx context.Context, u runtime.User) (string, error) {
 	return runtime.EnsureRun(ctx, u)
 }
-func (h Host) DropRun(name string) error          { return runtime.DropRun(name) }
-func (h Host) DataSize(app string) (int64, error) { return runtime.DataSize(app) }
+func (h Host) DropRun(name string) error { return runtime.DropRun(name) }
+func (h Host) KeptSize(ctx context.Context, app string) (int64, error) {
+	return runtime.KeptSize(ctx, app)
+}
 
 // EndCgroup kills what is left in the cgroup of the app and takes the cgroup
 // away. KillCgroup writes into cgroup.kill, which a cgroup that is not there -
@@ -370,10 +374,32 @@ type appSetup struct {
 	seq uint64
 }
 
-// undo is one step of the setup taken back.
+// undo is one step of the setup taken back. run gets a context of its own
+// (undoWait) and not the one of the call.
 type undo struct {
 	what string
-	run  func()
+	run  func(ctx context.Context)
+}
+
+// undoWait bounds each undo on its own, on a context the caller can no longer
+// end: a channel that broke off - the browser of the admin went away - is the
+// likeliest reason a step failed at all, and with that context the undos
+// would fail as well and leave the half setup standing. What is begun is
+// finished (U42 on the API's side says the same of a sealed frame).
+//
+// The number is not measured. It is there only so that a podman that hangs
+// cannot keep the undos after it from running - the row goes first, as the
+// last step taken, and the data and the user go last - and it is long so that
+// it never cuts a slow machine short: stability before speed. The one bound of an undo this tree knows is
+// the stop of the container, runtime.StopGrace (10 s) and a kill after it;
+// rm and rmi have none of their own (runtime.Podman.run). One per undo and not
+// one for all of them, so one that hangs costs only its own.
+const undoWait = 2 * time.Minute
+
+// undoContext is the context of one undo: undoWait long, with the values of
+// ctx, and not ended when ctx ends.
+func undoContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), undoWait)
 }
 
 // setUp changes this machine, and takes every step back that it took if a
@@ -396,7 +422,9 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 		// In reverse: the runtime directory before the data directory before
 		// the user, because the later ones were made on top of the earlier.
 		for i := len(undos) - 1; i >= 0; i-- {
-			undos[i].run()
+			uctx, cancel := undoContext(ctx)
+			undos[i].run(uctx)
+			cancel()
 		}
 	}()
 
@@ -411,7 +439,7 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 		// belongs to the user, and a directory whose owner is gone belongs to
 		// a number that the next user to get it would inherit
 		// (runtime.DropUser).
-		undos = append(undos, undo{"user", func() {
+		undos = append(undos, undo{"user", func(ctx context.Context) {
 			// The one take-back that is said when it fails: a user left behind
 			// holds a uid and a range of sub ids, and nothing else would ever
 			// name it (runtime.DropUser, ErrUserBusy).
@@ -430,7 +458,7 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 		// dropped here: an update keeps the data (core.ActivateParams), and data
 		// the admin kept on removal (dbapi.App.KeptData) is what a later
 		// activation was meant to find again.
-		undos = append(undos, undo{"data", func() { _ = m.d.Sys.DropData(ctx, p.app) }})
+		undos = append(undos, undo{"data", func(ctx context.Context) { _ = m.d.Sys.DropData(ctx, p.app) }})
 	}
 	// A restore of the data that stopped with this controller left the folder
 	// half swapped (classes/backup.Recover). The boot finishes it for an app
@@ -469,6 +497,7 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 		if err := m.putRow(ctx, p, mf, old, ""); err != nil {
 			return m.why(p.app, stepRow, err)
 		}
+		undos = append(undos, m.rowUndo(p.app, old, existed))
 		if err := m.keepLicence(ctx, p.app, env, lic); err != nil {
 			return m.why(p.app, stepLicence, err)
 		}
@@ -486,7 +515,7 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 	// (runtime.EnsureRun), so taking it back costs nothing and leaves nothing
 	// of a failed activation behind - also for an app that was installed,
 	// whose container is gone by then anyway.
-	undos = append(undos, undo{"run", func() { _ = m.d.Sys.DropRun(u.Name) }})
+	undos = append(undos, undo{"run", func(context.Context) { _ = m.d.Sys.DropRun(u.Name) }})
 
 	// The image of this architecture, out of the files store.Walk let through.
 	// The name is built here and not taken from an output of the engine, and
@@ -511,11 +540,14 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 	if loaded != ref {
 		// The engine answers with the reference it read out of the tar itself,
 		// so the two can only differ if the engine read another tar than this
-		// call named. Nothing is believed about it: the image goes out again.
-		_ = m.d.Engine.RemoveImage(ctx, u.Name, loaded)
+		// call named. Nothing is believed about it: the image goes out again,
+		// and that is an undo like the others (undoContext).
+		rctx, cancel := undoContext(ctx)
+		_ = m.d.Engine.RemoveImage(rctx, u.Name, loaded)
+		cancel()
 		return m.why(p.app, stepImage, ErrVerify)
 	}
-	undos = append(undos, undo{"image", func() { _ = m.d.Engine.RemoveImage(ctx, u.Name, ref) }})
+	undos = append(undos, undo{"image", func(ctx context.Context) { _ = m.d.Engine.RemoveImage(ctx, u.Name, ref) }})
 
 	// The old container has to go before the new one can have its name, and
 	// its name is the name of the user, which does not change. Whether it is
@@ -544,7 +576,7 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 	if err := m.d.Engine.Create(ctx, c); err != nil {
 		return m.why(p.app, stepContainer, err)
 	}
-	undos = append(undos, undo{"container", func() {
+	undos = append(undos, undo{"container", func(ctx context.Context) {
 		_ = m.d.Engine.Stop(ctx, u.Name)
 		_ = m.d.Engine.Remove(ctx, u.Name)
 		// The processes under the sub ids end with the cgroup, as in halt. A
@@ -564,6 +596,7 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 	if err := m.putRow(ctx, p, mf, old, ref); err != nil {
 		return m.why(p.app, stepRow, err)
 	}
+	undos = append(undos, m.rowUndo(p.app, old, existed))
 	if err := m.keepLicence(ctx, p.app, env, lic); err != nil {
 		return m.why(p.app, stepLicence, err)
 	}
@@ -611,6 +644,29 @@ func (m *Manager) keepSeq(ctx context.Context, p appSetup) error {
 		return nil
 	}
 	return m.d.KeepSeq(ctx, p.store, p.seq)
+}
+
+// rowUndo takes the row putRow wrote back, for a step after it that failed
+// (keepLicence, keepSeq): without it the row would name the new version, active
+// and with an image the other undos just removed. Where there was a row, it is
+// put back exactly as Activate read it - the one that keeps data
+// (dbapi.App.KeptData) or the version that was installed - and where there was
+// none, there is none again. It is said when it fails, like the user: a row
+// left standing says an app runs that does not, and nothing else would correct
+// it.
+func (m *Manager) rowUndo(app string, old dbapi.App, existed bool) undo {
+	return undo{"row", func(ctx context.Context) {
+		var err error
+		if existed {
+			err = m.d.State.PutApp(ctx, old)
+		} else {
+			err = m.d.State.DeleteApp(ctx, app)
+		}
+		if err != nil {
+			m.log().Warn("the row of an app whose activation failed still names the new version",
+				"app", app, "reason", reasonFor(err))
+		}
+	}}
 }
 
 // putRow writes the row of the app. The manifest goes in as JSON and not as it
@@ -688,11 +744,15 @@ func (m *Manager) licence(d access.Decision, p *core.ActivateParams, pkg Package
 	return l, nil
 }
 
-// keepLicence writes the checked licence, as the last step of an activation
-// that worked. Last, because it is the one write of this call that no rollback
-// undoes: there is no way to take a licence back out of the local store
-// (state.Store has no delete for one), so it happens where nothing can fail
-// after it.
+// keepLicence writes the checked licence, near the end of an activation that
+// worked. It is the one write of this call that no rollback undoes: there is
+// no way to take a licence back out of the local store (state.Store has no
+// delete for one). keepSeq can still fail after it, and then the licence
+// stays while everything else is taken back. That is borne and not turned
+// round: it is a licence this controller checked, the newest of its app, and
+// the next activation would keep the same one; the other order would raise
+// the floor of a store for an activation that failed, which is what keepSeq
+// runs last to rule out.
 //
 // Only the newest licence is kept (CLAUDE.md), and which one that is, the
 // caller decides - which is here.

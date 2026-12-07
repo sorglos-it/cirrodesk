@@ -269,6 +269,34 @@ func ParseLicenseResult(b []byte) (LicenseResult, error) {
 	return LicenseResult{}, ErrLicenseResult
 }
 
+// UninstallResult answers cd.store/controller/uninstall. KeptData is how
+// many bytes stay on the node with keepData: the whole data directory of the
+// app, what delete-data frees. 0, and so no member at all, means not measured
+// or nothing kept; a controller answers {} without keepData and where the
+// measuring failed. Only the API reads it, into InstalledApp.KeptData.
+type UninstallResult struct {
+	KeptData int64 `json:"keptData,omitzero"`
+}
+
+// MaxUninstallResult bounds an UninstallResult while it is decoded: the
+// largest number (enc.MaxSafeInteger) and its member name take 29 bytes.
+const MaxUninstallResult = 64
+
+// ErrUninstallResult reports a malformed UninstallResult.
+var ErrUninstallResult = errors.New("core: malformed uninstall result")
+
+// ParseUninstallResult checks the answer of cd.store/controller/uninstall: at
+// most MaxUninstallResult bytes of strict JSON (enc.Budget, so KeptData is at
+// most enc.MaxSafeInteger) and KeptData not negative. Every failure is
+// ErrUninstallResult.
+func ParseUninstallResult(b []byte) (UninstallResult, error) {
+	var r UninstallResult
+	if (enc.Budget{Size: MaxUninstallResult}).Decode(b, &r) != nil || r.KeptData < 0 {
+		return UninstallResult{}, ErrUninstallResult
+	}
+	return r, nil
+}
+
 // InstallKey answers cd.store/install-key; the admin gives it to the shop when buying.
 type InstallKey struct {
 	Installation string    `json:"installation"`
