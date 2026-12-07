@@ -165,27 +165,29 @@ func Restore(ctx context.Context, c RestoreConfig) error {
 	return nil
 }
 
-// one brings a single app back up. It gives nothing back: every way it ends is
-// a line in the log of this server, because there is nobody else to tell.
-func (c RestoreConfig) one(ctx context.Context, log *slog.Logger, a dbapi.App) {
+// one brings a single app back up. Every way it ends is a line in the log of
+// this server, because there is nobody else to tell. It answers whether the
+// container runs at the end - a start action that failed still counts as
+// running - so a caller that can try again knows it has to (Licenses).
+func (c RestoreConfig) one(ctx context.Context, log *slog.Logger, a dbapi.App) bool {
 	ok, err := c.Licensed(ctx, a)
 	if err != nil {
 		log.Warn("the licence of an app could not be read, it stays off", "app", a.ID, "err", err)
-		return
+		return false
 	}
 	if !ok {
 		log.Warn("the licence of an app has run out, it stays off", "app", a.ID)
-		return
+		return false
 	}
 	if err := c.Unlock(ctx, a.ID); err != nil {
 		log.Warn("the data of an app stayed locked, it stays off", "app", a.ID, "err", err)
-		return
+		return false
 	}
 	if c.Recover != nil {
 		if err := c.Recover(ctx, a.ID); err != nil {
 			log.Warn("a restore of the data of an app could not be finished or taken back, it stays off",
 				"app", a.ID, "err", err)
-			return
+			return false
 		}
 	}
 	name := runtime.UserName(a.ID)
@@ -228,12 +230,12 @@ func (c RestoreConfig) one(ctx context.Context, log *slog.Logger, a dbapi.App) {
 	if err := c.ensureRun(ctx, a.ID); err != nil {
 		log.Warn("the runtime directory of an app could not be made, it stays off",
 			"app", a.ID, "err", err)
-		return
+		return false
 	}
 	up, err := c.Engine.Running(ctx, name)
 	if err != nil {
 		log.Warn("the engine does not say whether an app runs, it stays off", "app", a.ID, "err", err)
-		return
+		return false
 	}
 	// A container that is up but in no cgroup of this program was started by a
 	// controller from before the limits were real: podman accepted
@@ -250,7 +252,7 @@ func (c RestoreConfig) one(ctx context.Context, log *slog.Logger, a dbapi.App) {
 		if err := c.Engine.Stop(ctx, name); err != nil {
 			log.Warn("the container of an app could not be stopped, it keeps running unlimited",
 				"app", a.ID, "err", err)
-			return
+			return false
 		}
 		up = false
 	}
@@ -271,11 +273,14 @@ func (c RestoreConfig) one(ctx context.Context, log *slog.Logger, a dbapi.App) {
 	// the deadline of a stop is no state of operation: an ordinary stop is
 	// over by then and the cgroup empty, an orphan stands for hours.
 	//
-	// And it is only looked at HERE, while the node comes up, never again
-	// while it runs: a recurring check would sooner or later look exactly into
-	// the stop of a neighbour, and the wait that makes this safe would make a
-	// watchdog useless. A watchdog is a new decision and needs its own
-	// measurement.
+	// And it is only looked at where an app is brought up: at the start of
+	// this controller, and while it runs when a restore of the app's data or
+	// a renewed licence starts the app again (classes/backup, Licenses) -
+	// both under the guard of that very app, so no stop of its own runs in
+	// between. It is never a recurring check over every app: that would
+	// sooner or later look exactly into the stop of a neighbour, and the wait
+	// that makes this safe would make a watchdog useless. A watchdog is a new
+	// decision and needs its own measurement.
 	// A container the engine KNOWS, with tasks of earlier lives hanging beside
 	// it in the same cgroup. That is the other half of point 102, and it needs
 	// the other tool: here cgroup.kill would take the healthy container with
@@ -306,17 +311,18 @@ func (c RestoreConfig) one(ctx context.Context, log *slog.Logger, a dbapi.App) {
 				// is worse than an app that is off and logged.
 				log.Warn("the surplus tasks of an app could not be ended, it stays off rather than running twice on its data",
 					"app", a.ID, "err", err)
-				return
+				return false
 			}
 		}
 	}
 	if !up {
 		if err := c.Engine.Start(ctx, name, limitsOf(a)); err != nil {
 			log.Warn("the container of an app did not start", "app", a.ID, "err", err)
-			return
+			return false
 		}
 	}
 	c.start(ctx, log, a, name)
+	return true
 }
 
 // hasCgroup answers through the field if one was wired and through
