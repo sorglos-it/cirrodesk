@@ -13,7 +13,9 @@ import { test, expect } from "@playwright/test";
 //   /nobody  announces 500 bytes, sends none, then FIN
 //   /reset   sends the head and a few bytes, then RST
 //   /ok      a whole answer
-//   /never   takes the request and never answers
+//   /never?… and /assets/css/shell.css?never
+//            take the request and never answer (the second is a real file,
+//            so the mock passes it on instead of answering 404 itself)
 //
 // MEASURED before the fix: /short and /nobody left the browser's answer open
 // for good (pipe() never ends it once Node has dropped the cut answer without
@@ -37,7 +39,7 @@ function standIn() {
     s.on("error", () => {});
     s.once("data", (chunk) => {
       const path = chunk.toString("latin1").split(" ")[1];
-      if (path.startsWith("/never?")) { arrived(); return; }
+      if (path.startsWith("/never?") || path === "/assets/css/shell.css?never") { arrived(); return; }
       if (path === "/ok") { s.end(HEAD + "Content-Length: 2\r\n\r\nok"); return; }
       s.write(HEAD + "Content-Length: 500\r\n\r\n" + (path === "/nobody" ? "" : "<!doctype html>"));
       setTimeout(() => (path === "/reset" ? s.resetAndDestroy() : s.end()), 50);
@@ -110,28 +112,40 @@ test("a reset after the head leaves the mock standing for the next request", asy
   expect(await get(mock.port, "/ok")).toBe("200 ok");
 });
 
-// U28: an answer to the browser that closes without "finish" leaves one line
-// in stderr, which is the job log. The clean request goes first, so a line it
-// wrote would stand in the pipe BEFORE the one for /never: once that one is
-// here, every line written before it is here too - shown by order, not by
-// waiting for a silence.
-test("an answer the client gave up on leaves exactly one line, a whole one none", async () => {
-  const from = stderr.length;
-  expect(await get(mock.port, "/ok")).toBe("200 ok");
+// giveUp sends a request, waits until the stand-in for PHP holds it, and hangs
+// up while PHP is still silent.
+async function giveUp(path) {
   const there = new Promise((ok) => { arrived = ok; });
-  const r = request({ host: "127.0.0.1", port: mock.port, path: "/never?secret=1" });
+  const r = request({ host: "127.0.0.1", port: mock.port, path });
   r.on("error", () => {});
   r.end();
   await there;
+  r.destroy();
+}
+
+// U28: an answer to the browser that closes without "finish" leaves one line
+// in stderr, which is the job log - but only for what index.php answers, not
+// for a file below /assets/ (a green run had 17 of those and nothing else).
+// The file given up on and the clean request go first, so a line either wrote
+// would stand in the pipe BEFORE the one for /never: once that one is here,
+// every line written before it is here too - shown by order, not by waiting
+// for a silence. The /ok round trip in between is what puts the file's close
+// in front: the mock has handled the hang-up before it answers the next
+// request.
+test("an answer the client gave up on leaves exactly one line, a whole one none", async () => {
+  const from = stderr.length;
+  await giveUp("/assets/css/shell.css?never");
+  expect(await get(mock.port, "/ok")).toBe("200 ok");
   const line = new Promise((ok) => {
     const look = () => { if (stderr.includes(" GET /never ")) { mock.child.stderr.off("data", look); ok(); } };
     mock.child.stderr.on("data", look);
     look();
   });
-  r.destroy();
+  await giveUp("/never?secret=1");
   await line;
   const lines = stderr.split("\n");
   expect(lines.filter((l) => l.includes(" GET /ok ")), "a whole answer writes nothing").toEqual([]);
+  expect(lines.filter((l) => l.includes("/assets/")), "a file below /assets/ writes nothing").toEqual([]);
   const never = stderr.slice(from).split("\n").filter((l) => l.includes("/never"));
   expect(never).toHaveLength(1);
   expect(never[0]).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z proxy: closed without finish GET \/never req \d\d:\d\d:\d\d\.\d{3} php-head - php-end - php-error - bytesWritten \d+$/);

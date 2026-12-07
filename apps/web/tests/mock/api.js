@@ -264,7 +264,10 @@ function proxyTrack(req, res) {
   const track = { req: stamp(), phpHead: "-", phpEnd: "-", phpError: null };
   const socket = req.socket;
   res.on("close", () => {
-    if (res.writableFinished) return;
+    // Only what index.php answers: the hang was a router request every time,
+    // while a green run (CI 47760947781) left 17 lines that were all files
+    // below /assets/ a page let go of when it moved on - 12 of them the font.
+    if (res.writableFinished || String(req.url).startsWith("/assets/")) return;
     process.stderr.write(`${new Date().toISOString()} proxy: closed without finish`
       + ` ${req.method} ${String(req.url).split("?")[0]} req ${track.req}`
       + ` php-head ${track.phpHead} php-end ${track.phpEnd}`
