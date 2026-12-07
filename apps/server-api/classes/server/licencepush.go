@@ -2,11 +2,13 @@ package server
 
 import (
 	"context"
+	"errors"
 	"log/slog"
 	"sync"
 
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/guard"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/relay"
+	"github.com/sorglos-it/cirrodesk/shared/dbapi"
 )
 
 // licenceRoundWait bounds one round of pushing a node's licences after one was
@@ -97,6 +99,11 @@ func (p *licencePush) run(node string, round func(ctx context.Context, node stri
 // row is read here; the push itself never runs in the admin's call.
 func (s *Server) licenceTaken(ctx context.Context, app string) {
 	a, err := s.st.S.DB.AppGet(ctx, app)
+	if errors.Is(err, dbapi.ErrNotFound) {
+		// A licence may come before its app is installed: that app runs
+		// nowhere yet, as a row without a node does, and is no warning.
+		return
+	}
 	if err != nil {
 		slog.Warn("the node of a taken licence could not be read", "app", app, "error", err)
 		return
