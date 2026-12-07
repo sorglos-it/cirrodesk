@@ -62,7 +62,15 @@ func TestAWriteWhoseCallerGaveUpKeepsTheLink(t *testing.T) {
 	}
 	// The close the library armed on the ended context runs in a goroutine of
 	// its own and may come after both frames; measured, 5 of 200 runs got that
-	// far before U42. A frame there and one back is a round trip after it.
+	// far before U42.
+	standsAfterARoundTrip(t, l, tr, conn)
+}
+
+// standsAfterARoundTrip is a frame from the peer and one back: a close the
+// library armed in a goroutine of its own during an earlier write has run by
+// then, so a link still standing here was not closed behind the caller's back.
+func standsAfterARoundTrip(t *testing.T, l *Link, tr *noisep.Transport, conn *websocket.Conn) {
+	t.Helper()
 	back, err := wire.Frame{Type: wire.TypeEOF, Channel: 3}.Encode()
 	if err != nil {
 		t.Fatalf("encode: %v", err)
@@ -77,8 +85,18 @@ func TestAWriteWhoseCallerGaveUpKeepsTheLink(t *testing.T) {
 	if f, err := l.Read(ctx); err != nil || f.Channel != 3 {
 		t.Fatalf("the link did not stand: %+v, %v", f, err)
 	}
-	if err := l.Write(ctx, second); err != nil {
-		t.Fatalf("the link did not stand for a third frame: %v", err)
+	next := wire.Frame{Type: wire.TypeData, Channel: 2, Payload: []byte("next")}
+	if err := l.Write(ctx, next); err != nil {
+		t.Fatalf("the link did not stand for one more frame: %v", err)
+	}
+	rctx, rcancel := context.WithTimeout(ctx, 5*time.Second)
+	defer rcancel()
+	_, msg, err := conn.Read(rctx)
+	if err != nil {
+		t.Fatalf("the peer got no more frames: %v", err)
+	}
+	if f := readFrame(t, tr, msg); f.Channel != 2 {
+		t.Fatalf("frame %+v", f)
 	}
 }
 
@@ -134,4 +152,34 @@ func TestAWriteThatCannotFinishEndsTheLinkInBoundedTime(t *testing.T) {
 	if _, err := drainToEOF(t, raw, 5*time.Second); err == nil {
 		t.Fatal("the peer's socket still stands")
 	}
+}
+
+// TestAWaitForTheLockCostsNoWriteWait holds the promise of Write that
+// WriteWait runs from the moment the lock is ours (R2 in the review of U42,
+// by cd-zaehler): a writer behind a slow but live holder must not spend its
+// WriteWait in the queue, fail on a spent deadline after sealing and so end
+// the whole link. The sleep is the quantity measured, not a wait for an
+// event: twice WriteWait in the queue.
+func TestAWaitForTheLockCostsNoWriteWait(t *testing.T) {
+	const wait = 200 * time.Millisecond
+	l, tr, conn, done := dialOptions(t, Options{Origins: []string{"https://cd.example"}, WriteWait: wait})
+	defer done()
+	l.wmu.Lock()
+	res := make(chan error, 1)
+	go func() { res <- l.Write(ctx, wire.Frame{Type: wire.TypeData, Channel: 1, Payload: []byte("x")}) }()
+	time.Sleep(2 * wait)
+	l.wmu.Unlock()
+	if err := <-res; err != nil {
+		t.Fatalf("a write that waited for the lock failed: %v", err)
+	}
+	_, msg, err := conn.Read(ctx)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	if f := readFrame(t, tr, msg); f.Channel != 1 {
+		t.Fatalf("frame %+v", f)
+	}
+	// A write on a spent deadline that wins the library's lock still arms a
+	// close on that deadline; measured, about 1 in 4 runs of R2 got this far.
+	standsAfterARoundTrip(t, l, tr, conn)
 }
