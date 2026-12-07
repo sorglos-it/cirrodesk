@@ -28,7 +28,7 @@ ist es noch nicht** — was fehlt, steht in [`was-fehlt.md`](was-fehlt.md).
 | `main` | `c5b39efb`, 2035 Commits | `git rev-list --count origin/main` |
 | Offene Pull Requests | außer dem, der diese Fassung bringt, **zwei:** #308 `db-lint-add` (Migrationen: `ADD COLUMN` ablehnen) und #314 `api-lizenz-knoten` (Lizenzen beim `hello` nur für den ankommenden Knoten) | `gh pr list -R sorglos-it/cirrodesk` |
 | Zuletzt zusammengeführt | #330 und #335 in der Nacht zum 07.12., #264–#334 am 06.12. (ohne #308 und #314; #322 über #329), #263 am 02.12., #243–#262 am 19. und 20.11. | `gh pr list --state merged` |
-| Prüfung auf GitHub | `c5b39efb` **rot in einem von 14 Jobs:** `FuzzUnpack` im Fuzz-Teil 1/4, die Eingabe ist verloren (A33 in [`was-fehlt.md`](was-fehlt.md)). Alles andere grün. Go: 4189 Fälle bestanden, 0 rot, 35 übersprungen; mit `-race` 4046; als root 1416, 0 rot, 8 übersprungen, die vier Pflichtfälle liefen; MariaDB 19. Web: chromium 708, firefox 703, webkit 698 bestanden, je 0 rot, 0 flatternd. Ganz grün zuletzt `992265c8` (Lauf 47713109842) | `gh run view 47719700785 --log` |
+| Prüfung auf GitHub | `c5b39efb` **rot in einem von 14 Jobs:** `FuzzUnpack` im Fuzz-Teil 1/4, die Eingabe ist verloren (A33 in [`was-fehlt.md`](was-fehlt.md)). Alles andere grün. Go: 4189 Fälle bestanden, 0 rot, 35 übersprungen; mit `-race` 4046; als root 1416, 0 rot, 8 übersprungen, die vier Pflichtfälle liefen; MariaDB 19. Web: chromium 708, firefox 703, webkit 698 bestanden, je 0 rot, 0 flatternd. Ganz grün zuletzt `992265c8` (Lauf 47713109842). **Nachtrag 07.12.:** `01a43354` (mit #339) ganz grün, alle vier Fuzz-Teile (Lauf 47732072200) | `gh run view 47719700785 --log` |
 | Veröffentlicht | 0.2.0 (19.10.), 0.2.1 und **0.2.2** (beide 23.10.) | `gh release list` |
 | Entscheidungsbuch | bis **Punkt 102** | [`vertraege-v1.2.md`](vertraege-v1.2.md) |
 | Playwright (Web-Prüfsatz) | **1.65.0** seit #192 (09.11.2026). Der Sprung von 1.55.1 machte aus rund 290 übersprungenen Fällen je Engine gemessene. Für Firefox belegt, warum: Firefox 141 (zu 1.55.1) warf bei `exportKey("jwk")` eines Ed25519-Schlüssels `OperationError`, Firefox 159 (zu 1.65.0) nicht | `apps/web/tests/package-lock.json`; Nachricht von `681d4880` (#192) |
@@ -106,10 +106,12 @@ das Blatt gibt den Stand vom 24.10. wieder und nennt dort noch `Updater: nil`.
    Vorgabe vom 24.10.2026 (Stabilität vor Sicherheit vor Leistung); seit dem 20.11.2026 gilt sie
    ausdrücklich auch für neue Fragen. Jede Entscheidung steht im Protokoll des Entwurfs,
    Abschnitt 6; die vom 06.12.2026 kamen mit #311 und #335.
-3. **`FuzzUnpack` auf `main` (A33):** Ursache gefunden, nur das Aufräumen des Falls, kein Ausbruch.
-   Den Fall berichtigt #339; Meldung und Eingabe zeigt `tools/ci-fuzz.sh` mit #338.
-4. **In Arbeit:** A31, Schritt 2b (Web-Fälle auf dem echten Anmeldeweg statt der Attrappe), und
-   P9 (U7) als #337, in Prüfung.
+3. **`FuzzUnpack` auf `main` (A33): erledigt.** Es war nur das Aufräumen des Falls, kein Ausbruch.
+   Den Fall berichtigt #339, Meldung und Eingabe zeigt `tools/ci-fuzz.sh` seit #338; der Lauf
+   47732072200 auf `01a43354` war mit allen vier Fuzz-Teilen grün.
+4. **In Arbeit:** A31, Schritt 2b (Web-Fälle auf dem echten Anmeldeweg statt der Attrappe). In
+   Prüfung: P9 (U7) als #337, A32 im Controller als #340, U21 als #342 und die Lizenzen beim
+   `hello` als #314. Mit freigegebenem Plan: A22 (2)–(4), A32 in der API, U3 Schritt 4, U32.
 5. **Ohne Thomas baubar:** die Liste am Ende von [`was-fehlt.md`](was-fehlt.md), Abschnitt „Stand am
    06.12.2026", nach Teilen geordnet. **Erst nachsehen, dann anfangen** — eine Zeile kann längst zu
    sein.
