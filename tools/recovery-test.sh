@@ -1180,6 +1180,8 @@ dict_param() {           # $1 = Name der Eigenschaft
 	printf '%s' "${z##*: }"
 }
 for paar in "TPM2_PT_MAX_AUTH_FAIL 0x3" "TPM2_PT_LOCKOUT_INTERVAL 0x15180" "TPM2_PT_LOCKOUT_RECOVERY 0x15180"; do
+	# $paar is a pair and is split on purpose.
+	# shellcheck disable=SC2086
 	set -- $paar
 	ist="$(dict_param "$1")"
 	[ "$ist" = "$2" ] || fail "$1 steht auf $ist statt $2 - der Wörterbuchschutz ist nicht auf 3 Versuche und 24 Stunden eingestellt."
@@ -1270,6 +1272,9 @@ ok "die Stick-Zweige bleiben im Produktiv-Zustand zu"
 # the OR in A-recovery, the seventh is the whole policy of A-auto. One missing
 # and the policy is smaller than the acceptance asks for, while every case above
 # would still pass - the branch nobody asks for is the branch nobody misses.
+# Counts (or lists) the entries of a directory this script filled itself; the names have no newline,
+# so ls and find would give the same answer.
+# shellcheck disable=SC2012
 anzahl="$(ls dist/recovery/work/branch-*.digest 2>/dev/null | wc -l)"
 [ "$anzahl" -eq 7 ] || fail "Es liegen $anzahl Zweig-Digests statt sieben - policy_digest hat einen Zweig übersprungen."
 ok "SIEBEN ZWEIGE IN EINER POLICY — Abnahmekriterium von Paket 0 (1 + 6 über zwei Objekte)"
@@ -1458,9 +1463,14 @@ werkzeuge="$(sed -n '/^need="/,/"$/p' tools/recovery-env.sh | sed -e 's/^need="/
 [ -n "$werkzeuge" ] || fail "Die Werkzeugliste aus recovery-env.sh ließ sich nicht lesen - die Aufzeichnung hätte nichts umfasst."
 for werkzeug in $werkzeuge; do
 	echt="$(command -v "$werkzeug")" || fail "$werkzeug ist nicht da, obwohl recovery-env.sh es verlangt."
+	# The $ in the single quotes is meant for the program that receives the text, not for this shell.
+	# shellcheck disable=SC2016
 	printf '#!/bin/sh\nprintf "%%s\n" "$0 $*" >> %s\nexec %s "$@"\n' "$argv_log" "$echt" > "$spiegel/$werkzeug"
 	chmod +x "$spiegel/$werkzeug"
 done
+# Counts (or lists) the entries of a directory this script filled itself; the names have no newline,
+# so ls and find would give the same answer.
+# shellcheck disable=SC2012
 anzahl_spiegel="$(ls "$spiegel" | wc -l)"
 [ "$anzahl_spiegel" -ge 40 ] || fail "Nur $anzahl_spiegel Spiegel angelegt - die Aufzeichnung wäre lückenhaft."
 

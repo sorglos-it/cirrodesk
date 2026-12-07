@@ -60,7 +60,7 @@ apis() {
 # Zehn Anfragen hintereinander durch den Lastverteiler: faellt jede zweite?
 reihe() {
   local n=0 ok=0 schlecht=0 out=""
-  for i in $(seq 1 10); do
+  for _ in $(seq 1 10); do
     c=$(curl.exe -sk -o /dev/null -w "%{http_code}" --max-time 20 \
       --resolve "cd.mein.lan:443:$API1" https://cd.mein.lan/ 2>/dev/null)
     out="$out $c"; n=$((n+1))
@@ -94,7 +94,7 @@ VOR=$(date -u '+%Y-%m-%d %H:%M:%S')
 echo
 echo ">>> qm stop $VMID"
 qmc "stop $VMID"
-for i in $(seq 1 20); do
+for _ in $(seq 1 20); do
   s=$(status); lebt && p=antwortet || p=stumm
   [ "$s" = "stopped" ] && [ "$p" = stumm ] && break
   sleep 2
@@ -117,11 +117,13 @@ echo
 echo ">>> qm start $VMID   (faengt sich die Anlage von selbst?)"
 AUS=$(date -u '+%Y-%m-%d %H:%M:%S')
 qmc "start $VMID"
-for i in $(seq 1 45); do lebt && break; sleep 2; done
+for _ in $(seq 1 45); do lebt && break; sleep 2; done
 lebt && echo "    $ADDR antwortet nach dem Hochfahren" || echo "    $ADDR antwortet NICHT (90 s lang nicht)"
 sleep 20
 runde "NACHHER, von selbst"
 echo "    Laufende Dienste auf $NAME:"
+# The $ in the single quotes is meant for the program that receives the text, not for this shell.
+# shellcheck disable=SC2016
 $SSH "root@$ADDR" 'systemctl list-units --type=service --state=running --no-legend --plain 2>/dev/null | grep -E "cd-|nginx|mariadb" | awk "{print \"      \"\$1, \$3, \$4}"; true' 2>&1
 echo "    Journal auf $NAME seit dem Hochfahren:"; journal "$ADDR" "$AUS"
 echo "=========== Ende Fall $NAME ==========="
