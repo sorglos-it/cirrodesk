@@ -505,3 +505,11 @@ func TestAnIdleEndIsAResult(t *testing.T) {
 		t.Errorf("%s is not a result the log keeps", wire.CodeIdle)
 	}
 }
+
+// TestABusyAnswerIsAResult holds P9: a step answered E_BUSY is logged as
+// E_BUSY and not as Dropped.
+func TestABusyAnswerIsAResult(t *testing.T) {
+	if !slicesContains(results, string(wire.CodeBusy)) {
+		t.Errorf("%s is not a result the log keeps", wire.CodeBusy)
+	}
+}

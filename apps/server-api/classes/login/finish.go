@@ -109,10 +109,9 @@ func (h *Handler) Finish(w http.ResponseWriter, r *http.Request) {
 	}
 	if err != nil {
 		// FailCoded and not Fail at all five of this path's E_UNREACHABLE:
-		// the code is the one written here and is not recomputed, and the
-		// error only decides whether the answer carries the Retry-After and
-		// the log reason of a database another program holds (httpapi/busy.go,
-		// P9). None of the five reads a login name before it, and the three
+		// the error decides whether the answer is E_BUSY with the Retry-After
+		// and the log reason of a database another program holds
+		// (httpapi/busy.go, P9). None of the five reads a login name before it, and the three
 		// below sit past session.VerifyClient, so none of them can fall
 		// differently for a name that exists and one that does not.
 		httpapi.FailCoded(w, wire.CodeUnreachable, err)

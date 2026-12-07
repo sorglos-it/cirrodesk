@@ -124,10 +124,12 @@ func (srv *Server) Socket(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		// FailCoded and not Fail: the upgrade is refused before a link
 		// exists, so what goes out here is an ordinary HTTP answer, and a
-		// database another program holds gets the Retry-After and the log
-		// reason that tell it from one that is away (httpapi/busy.go). The
-		// code is Live's own and is not recomputed from the error, so a
-		// request without a session stays E_LOGIN.
+		// database another program holds is answered E_BUSY with
+		// Retry-After, apart from one that is away (httpapi/busy.go). The
+		// code is Live's own, and the error is read for one thing only: an
+		// E_UNREACHABLE whose error is busy goes out as E_BUSY (P9). Every
+		// other code stays as Live gave it, so a request without a session
+		// stays E_LOGIN.
 		httpapi.FailCoded(w, code, err)
 		return
 	}

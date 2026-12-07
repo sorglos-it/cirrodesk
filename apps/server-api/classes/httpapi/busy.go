@@ -9,6 +9,7 @@ import (
 
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/dbwait"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/state"
+	"github.com/sorglos-it/cirrodesk/shared/dbapi"
 	"github.com/sorglos-it/cirrodesk/shared/wire"
 )
 
@@ -19,26 +20,15 @@ import (
 const RetryBusy = 5
 
 // FailFault answers an error of package state or of the store: the code
-// Fault picks, and -- this is the whole of what it adds -- a Retry-After
-// beside it when the error was the database being BUSY rather than away.
+// Fault picks, with a Retry-After beside it when that code is E_BUSY.
 //
-// The two were one answer until here, and that is measured, not supposed
+// Busy and away were one answer until P9, and that is measured, not supposed
 // (point 48 of docs/vertraege-v1.2.md): a second program holding the file
-// ends in the driver's "database is locked", which carries no name Fault
-// reads, so it leaves the last arm of Fault as E_UNREACHABLE -- the same 503
-// a database that is gone gets. A browser cannot tell "come back in a
-// moment" from "the database is away" in it, and neither can an admin
-// reading the log.
-//
-// The code stays E_UNREACHABLE, and that is a limit and not a choice: a word
-// of its own for this would be a new wire.Code, and that list is in frozen
-// shared/ (shared/wire/wire.go:450-469) -- BLOCKED, named in the report.
-// Fault's own comment asked for exactly that word ("on the day a second API
-// joins, ErrBusy belongs apart with its own answer"), and what can be built
-// without the list is what is built here: the HTTP header that says come back
-// (Retry-After, as E_LOCKED already uses it) and a line in the log that names
-// the reason, so the two cases are apart for a client that reads headers and
-// for a human who reads the log, if not yet for one that reads only the code.
+// ended in E_UNREACHABLE -- the same 503 a database that is gone gets. Point
+// 49 put a Retry-After beside it, which told a client that reads headers;
+// since P9 (v1.3) the code itself says it, E_BUSY, and the header comes with
+// E_BUSY alone. An E_UNREACHABLE carries none: it is the database away, and
+// asking again in five seconds brings the same answer.
 //
 // It logs the reason and nothing of the request. An error on this path can
 // carry a path, a name or a configuration, and a log line of a server goes
@@ -48,10 +38,19 @@ func FailFault(w http.ResponseWriter, err error, from Origin) wire.Code {
 	return FailCoded(w, Fault(err, from), err)
 }
 
+// IsBusy reports whether err is a held lock: dbwait's deadline ran out
+// (dbwait.ErrBusy), the store spent its retries on a conflict
+// (dbapi.ErrBusy), or another API holds the step (state.ErrBusy). All three
+// pass by themselves in a moment, and all three are E_BUSY (P9).
+func IsBusy(err error) bool {
+	return dbwait.Busy(err) || errors.Is(err, dbapi.ErrBusy) || errors.Is(err, state.ErrBusy)
+}
+
 // FailCoded is FailFault for a caller that already holds the code and carries
-// the error beside it. It exists because a code alone cannot be told apart
-// here: busy and away are the same E_UNREACHABLE, and only the error says
-// which (dbwait.Busy).
+// the error beside it. Its one reading of the error: an E_UNREACHABLE whose
+// error IsBusy is answered E_BUSY, because a handler that wrote
+// E_UNREACHABLE down for "the store failed" cannot see which of the two it
+// met, and the error can.
 //
 // Two kinds of caller need it rather than FailFault. One picks the code by a
 // reading of its own that Fault does not have -- login's sessionFault answers
@@ -60,22 +59,29 @@ func FailFault(w http.ResponseWriter, err error, from Origin) wire.Code {
 // hands a code it wrote down itself (login/finish). Recomputing the code from
 // the error would quietly undo the first and is why the code comes in.
 //
-// So the code decides what is answered and the error only decides the header
-// and the log line. An error of a code that is not E_UNREACHABLE is never
-// read, and a nil error is answered as a database that is away.
+// So the code decides what is answered, but for that one reading, and the
+// error decides the log line. An error of a code that is neither
+// E_UNREACHABLE nor E_BUSY is never read, and a nil error with E_UNREACHABLE
+// is answered as a database that is away. The returned code is the one
+// answered.
 func FailCoded(w http.ResponseWriter, code wire.Code, err error) wire.Code {
-	if code != wire.CodeUnreachable {
-		// Every other code is answered exactly as before and said nothing
-		// about in the log: this function adds one case and changes none.
-		Fail(w, code)
-		return code
+	if code == wire.CodeUnreachable && IsBusy(err) {
+		code = wire.CodeBusy
 	}
-	if dbwait.Busy(err) {
+	if code == wire.CodeBusy {
 		// Warn and not Error: nothing is broken, and an admin who sees this
-		// often has one program too many on one file (point 47).
+		// often has one program too many on one file (point 47). The line
+		// carries the reason and the number, nothing of the request or of the
+		// statement (P9, condition 5).
 		busy.hit("the database did not come free in time, the caller is told to come back",
 			"db-busy", slog.Int("retry-after", RetryBusy))
 		FailRetry(w, code, RetryBusy)
+		return code
+	}
+	if code != wire.CodeUnreachable {
+		// Every other code is answered exactly as before and said nothing
+		// about in the log.
+		Fail(w, code)
 		return code
 	}
 	if errors.Is(err, state.ErrNoTrust) {

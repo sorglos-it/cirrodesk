@@ -337,6 +337,17 @@ foreach ($langs as [$header, $want]) {
 }
 printf("%-9s %d cases\n", 'lang', count($langs));
 
+// fail() is public: a language that did not come out of pickLang must not reach
+// the attribute as it is, or the next caller with a value from outside has an
+// injection point.
+foreach (['"><x', "' onload='x", '<script>', "a\"b"] as $evil) {
+    ob_start();
+    Page::fail(500, 'x', $evil);
+    $out = (string)ob_get_clean();
+    check('lang', 'lang ' . json_encode($evil) . ' is masked in the attribute', true,
+        !str_contains($out, $evil) && str_contains($out, '<html lang="'));
+}
+
 // The sentence the shell shows for the same fault is the one the page shows.
 foreach (['de', 'en', 'es', 'fr', 'it'] as $l) {
     $file = json_decode((string)file_get_contents(__DIR__ . '/../../public/assets/lang/' . $l . '-shell.json'), true);

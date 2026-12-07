@@ -193,7 +193,10 @@ final class Page
     {
         http_response_code($status);
         self::headers('text/html; charset=utf-8');
-        echo "<!DOCTYPE html>\n<html lang=\"" . $lang . "\"><head><meta charset=\"utf-8\"><title>CirroDesk</title></head>"
+        // $lang is masked like $text: fail() is public, and nothing that was
+        // not checked goes into HTML, whoever calls it next.
+        $attr = htmlspecialchars($lang, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
+        echo "<!DOCTYPE html>\n<html lang=\"" . $attr . "\"><head><meta charset=\"utf-8\"><title>CirroDesk</title></head>"
             . '<body><p>' . htmlspecialchars($text, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8') . '</p></body></html>';
     }
 }

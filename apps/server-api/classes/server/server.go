@@ -168,6 +168,8 @@ type Server struct {
 	// licence, and nothing else would show it.
 	licences func(ctx context.Context, node string,
 		send func(node, app string, env sign.Envelope) error) error
+	// push runs the pushes a taken licence starts (licencepush.go).
+	push licencePush
 
 	// missing remembers which nodes of the trust list were away in the last
 	// rounds (missing.go). Written by the minute round, read by
@@ -313,6 +315,8 @@ func Build(ctx context.Context, cfg *config.API, version string) (*Server, error
 	// A controller that connects gets the newest trust list and the newest
 	// licence of every paid app it runs, right away.
 	ctl.OnHello = srv.hello
+	// And a licence an admin takes goes to its controller at once (A32).
+	d.LicenseTaken = srv.licenceTaken
 	// What a controller reports about an update it was told to install.
 	//
 	// It needs a wrapper after all. Task 23 noted this seam as "fits without
@@ -480,6 +484,7 @@ func (s *Server) serve(ctx context.Context, ln net.Listener) error {
 		Handler:           s.handler,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	s.push.start(ctx)
 	var rounds sync.WaitGroup
 	rounds.Add(2)
 	// The catch around the LOOP, next to the one around a single round in
@@ -521,6 +526,7 @@ func (s *Server) serve(ctx context.Context, ln net.Listener) error {
 	err := srv.Serve(ln)
 	<-stopped
 	rounds.Wait()
+	s.push.close()
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
@@ -757,7 +763,9 @@ func roundReason(ctx context.Context, err error) string {
 	switch {
 	case err == nil:
 		return "none"
-	case dbwait.Busy(err), dbwait.Busy(context.Cause(ctx)):
+	case httpapi.IsBusy(err), dbwait.Busy(context.Cause(ctx)):
+		// httpapi.IsBusy: the same three names of a held lock a request path
+		// answers E_BUSY for (P9), so a round and a request agree.
 		return "db-busy"
 	case errors.Is(err, context.Canceled):
 		// The server is stopping; nothing is wrong with the database.

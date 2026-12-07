@@ -117,11 +117,10 @@ const lockName = "setup/code"
 // TestTheSetupPathKeepsTheUserDeadline holds that half, so a later reading of
 // "the setup IS the start" cannot move it quietly.
 func fault(err error, from httpapi.Origin) wire.Code {
+	// httpapi.Fault answers a busy database E_BUSY itself (P9), so what
+	// comes back E_UNREACHABLE here is never busy.
 	if code := httpapi.Fault(err, from); code != wire.CodeUnreachable {
 		return code
-	}
-	if dbwait.Busy(err) {
-		return wire.CodeUnreachable
 	}
 	return wire.CodeInternal
 }
