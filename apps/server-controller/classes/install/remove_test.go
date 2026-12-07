@@ -108,8 +108,12 @@ func (b *box) EnsureRun(context.Context, runtime.User) (string, error) {
 	return "", b.did("EnsureRun")
 }
 func (b *box) DropRun(string) error { return b.did("DropRun") }
-func (b *box) KeptSize(context.Context, string) (int64, error) {
+func (b *box) KeptSize(ctx context.Context, _ string) (int64, error) {
 	if err := b.did("KeptSize"); err != nil {
+		return 0, err
+	}
+	// As runtime.KeptSize: a count whose channel has ended counts nothing.
+	if err := ctx.Err(); err != nil {
 		return 0, err
 	}
 	return b.size, nil
@@ -422,25 +426,48 @@ func TestUninstallOfNoRow(t *testing.T) {
 // A size that cannot be measured is no failure of the uninstall (U23): the
 // row keeps the data with 0, not measured, the answer is {}, and the journal
 // says it. Before, a failed count stopped the uninstall at the step data.
+// The count ends with the channel too: it is handed the uninstall's ctx, and a
+// channel that is over leaves a data directory that is not empty unmeasured.
 func TestAKeptSizeThatFailsIsSaidAndTheUninstallStands(t *testing.T) {
-	b := newBox()
-	b.rows[testApp], b.size, b.fail = installed(), 4096, "KeptSize"
-	var buf bytes.Buffer
-	d := b.deps()
-	d.Log = slog.New(slog.NewTextHandler(&buf, nil))
-	res, err := removeWith(t, d, core.ActUninstall, true)
-	if err != nil || string(res) != "{}" {
-		t.Fatalf("result %q, %v, want {}", res, err)
-	}
-	if got := b.rows[testApp]; got.KeptData != 0 || got.Version != "" {
-		t.Fatalf("row %+v", got)
-	}
-	if tr := b.after(); tr[len(tr)-1] != "PutApp" {
-		t.Fatalf("the row was not written after the failed count: %v", tr)
-	}
-	if got := buf.String(); !strings.Contains(got, "level=WARN") || !strings.Contains(got, "app="+testApp) ||
-		!strings.Contains(got, "could not be measured") {
-		t.Fatalf("journal %q", got)
+	ended, cancel := context.WithCancel(t.Context())
+	cancel()
+	for _, c := range []struct {
+		name     string
+		ctx      context.Context
+		failWith error
+		reason   string
+	}{
+		{"the count fails", t.Context(), errBox, ""},
+		{"its own deadline", t.Context(), context.DeadlineExceeded, reasonCancelled},
+		{"the channel ended", ended, nil, reasonCancelled},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			b := newBox()
+			b.rows[testApp], b.size = installed(), 4096
+			if c.failWith != nil {
+				b.fail, b.failWith = "KeptSize", c.failWith
+			}
+			var buf bytes.Buffer
+			d := b.deps()
+			d.Log = slog.New(slog.NewTextHandler(&buf, nil))
+			res, err := New(d).Uninstall(c.ctx,
+				removalOf(t, core.ActUninstall, core.UninstallParams{App: testApp, KeepData: true}))
+			if err != nil || string(res) != "{}" {
+				t.Fatalf("result %q, %v, want {}", res, err)
+			}
+			if got := b.rows[testApp]; got.KeptData != 0 || got.Version != "" {
+				t.Fatalf("row %+v", got)
+			}
+			if tr := b.after(); tr[len(tr)-1] != "PutApp" {
+				t.Fatalf("the row was not written after the failed count: %v", tr)
+			}
+			got := buf.String()
+			if !strings.Contains(got, "level=WARN") || !strings.Contains(got, "app="+testApp) ||
+				!strings.Contains(got, "could not be measured") ||
+				(c.reason != "" && !strings.Contains(got, "reason="+c.reason)) {
+				t.Fatalf("journal %q", got)
+			}
+		})
 	}
 }
 

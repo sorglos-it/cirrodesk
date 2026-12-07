@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	goruntime "runtime"
 	"testing"
+	"time"
 )
 
 // aKey is a key of the shape the controller has: config.Controller.DBKey is 64
@@ -311,6 +312,16 @@ func TestKeptSizeHasBounds(t *testing.T) {
 	if n, err := KeptSize(ctx, "org.example.a"); !errors.Is(err, context.Canceled) || n != 0 {
 		t.Fatalf("a cancelled count: %d, %v", n, err)
 	}
+	// Its own deadline, whatever the caller's ctx still allows. On Linux the
+	// clock moves by more than 1 ns between WithTimeout and its check, so the
+	// context is done before the first entry.
+	wasTimeout := keptTimeout
+	t.Cleanup(func() { keptTimeout = wasTimeout })
+	keptTimeout = time.Nanosecond
+	if n, err := KeptSize(t.Context(), "org.example.a"); !errors.Is(err, context.DeadlineExceeded) || n != 0 {
+		t.Fatalf("past its own deadline: %d, %v, want context.DeadlineExceeded", n, err)
+	}
+	keptTimeout = wasTimeout
 	// Sparse files of 8 TiB each, which ext4 still takes: 1025 of them pass
 	// enc.MaxSafeInteger (2^53 - 1) without taking a block.
 	big := filepath.Join(root, "org.example.big", DataSub)

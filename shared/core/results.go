@@ -279,7 +279,7 @@ type UninstallResult struct {
 }
 
 // MaxUninstallResult bounds an UninstallResult while it is decoded: the
-// largest number (enc.MaxSafeInteger) and its member name take 30 bytes.
+// largest number (enc.MaxSafeInteger) and its member name take 29 bytes.
 const MaxUninstallResult = 64
 
 // ErrUninstallResult reports a malformed UninstallResult.

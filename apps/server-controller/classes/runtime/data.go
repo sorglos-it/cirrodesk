@@ -316,11 +316,12 @@ func DropData(ctx context.Context, app string) error {
 
 // maxKeptEntries and keptTimeout bound one KeptSize: the data directory is
 // written by the app and by podman as the app's user, so how much it holds is
-// theirs to choose, and an uninstall waits for the count. A var and not a
-// const so a case can reach the bound without a million files.
-var maxKeptEntries = 1_000_000
-
-const keptTimeout = 15 * time.Second
+// theirs to choose, and an uninstall waits for the count. Vars and not
+// consts so a case can reach either bound without a million files or 15 s.
+var (
+	maxKeptEntries = 1_000_000
+	keptTimeout    = 15 * time.Second
+)
 
 // ErrKeptSize reports a data directory KeptSize did not count to the end: more
 // entries than maxKeptEntries, or more bytes than a number of the contracts
@@ -340,7 +341,9 @@ var ErrKeptSize = errors.New("runtime: the data directory of the app is too larg
 //
 // shortcut: a file with several hard links counts once for each of them, so
 // the size can come out too large but never too small; count by device and
-// inode (syscall.Stat_t) if a store full of hard links ever shows up.
+// inode (syscall.Stat_t) if a store full of hard links ever shows up. A
+// sparse file counts with its length, not its blocks, so the size can be more
+// than DropData frees - too large again, never too small.
 //
 // An app without a directory has no data, and that is 0 and not an error - it
 // is the answer before the first install.
