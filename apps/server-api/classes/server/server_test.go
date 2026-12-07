@@ -256,13 +256,19 @@ func TestRunStopsCleanly(t *testing.T) {
 	}
 }
 
-// waitUntilServing dials addr until the server answers.
+// waitUntilServing asks addr over HTTP until the server answers, whatever it
+// answers. A bare dial was not enough (U45): the listener is open before serve
+// runs, so a dial gets through the socket's queue while serve has not yet
+// reached s.push.start, and a licence taken then was dropped. http.Server.Serve
+// runs only after everything serve starts first, so any answer means serve is
+// past all of it.
 func waitUntilServing(t *testing.T, addr string) {
 	t.Helper()
+	c := &http.Client{Timeout: time.Second}
 	for i := 0; i < 500; i++ {
-		c, err := net.DialTimeout("tcp", addr, time.Second)
+		r, err := c.Get("http://" + addr + "/")
 		if err == nil {
-			_ = c.Close()
+			_ = r.Body.Close()
 			return
 		}
 		time.Sleep(5 * time.Millisecond)
