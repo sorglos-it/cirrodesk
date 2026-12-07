@@ -708,6 +708,36 @@ func TestANoticeOfAControllerLeavesALineWhereNoShellTakesIt(t *testing.T) {
 	}
 }
 
+// TestANoticeReadsNoDatabase holds that who sees a notice is decided without
+// the database. notice runs in the single reader of the controller's tunnel,
+// and a read there -- the rights of a user to the app the notice names are
+// rows (rights.Of) -- would let a busy database stop every channel of that
+// controller for as long as it waits (dbwait: 80,6 s without a deadline).
+// The store under the server is taken away for the two calls, so any read of
+// it panics, with an app in the notice and without one.
+func TestANoticeReadsNoDatabase(t *testing.T) {
+	db := &swapStore{Store: memstore.New()}
+	withStore(t, db)
+	withDirs(t)
+	srv, err := Build(ctx, newConfig(t), "9.9.9")
+	if err != nil {
+		t.Fatalf("Build: %v", err)
+	}
+	db.Store = nil
+	t.Cleanup(func() { db.Store = memstore.New() })
+	for _, n := range []core.Notice{
+		{Level: core.NoticeInfo, Text: "Das Entfernen ist fertig", App: "cd.test"},
+		{Level: core.NoticeInfo, Text: "Hallo"},
+	} {
+		srv.ctl.OnNotice(ctx, &controllers.Tunnel{Node: "ctl-1"}, n)
+	}
+}
+
+// swapStore is a store whose inner store a case can take away: a method of a
+// nil dbapi.Store panics, so a call the case says must not happen cannot pass
+// unseen.
+type swapStore struct{ dbapi.Store }
+
 // TestAStartThatCannotReadTheTrustListSaysSo holds the one line a running
 // installation prints when it will not start, and it holds it against the
 // wrong cause.

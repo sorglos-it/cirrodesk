@@ -3,10 +3,12 @@ package browser
 import (
 	"context"
 	"encoding/json"
+	"slices"
 	"sync"
 
 	"github.com/sorglos-it/cirrodesk/shared/core"
 	"github.com/sorglos-it/cirrodesk/shared/session"
+	"github.com/sorglos-it/cirrodesk/shared/trust"
 	"github.com/sorglos-it/cirrodesk/shared/wire"
 )
 
@@ -110,18 +112,42 @@ func (r *Registry) HintAll(ctx context.Context, seq uint64) {
 	r.Each(func(s *Session) { _ = s.Hint(ctx, seq) })
 }
 
-// NotifyAll sends one notice to every open shell and returns how many took
-// it. The number is the point of the signature and not a convenience: a
-// notice nobody could take has to leave a line behind, and the only honest way
-// to know that is to count what went out. A shell whose link fails is counted
-// as not reached, and the notice is not kept for it -- a notice is about now,
-// and a shell that comes back asks for the state it needs itself.
+// NotifyAll sends one notice to every open shell it is for and returns how
+// many took it. The number is the point of the signature and not a
+// convenience: a notice nobody could take has to leave a line behind, and the
+// only honest way to know that is to count what went out. A shell whose link
+// fails is counted as not reached, and the notice is not kept for it -- a
+// notice is about now, and a shell that comes back asks for the state it needs
+// itself.
+//
+// A notice that names an app goes to the shells of admins alone (admin). It
+// says that the app exists on a node, and a user without a right to it is not
+// told that anywhere else: reason.Screen keeps reason.AppUnknown off the
+// screen for exactly that reason. A notice without an app names nothing and goes to all.
 func (r *Registry) NotifyAll(ctx context.Context, n core.Notice) int {
 	sent := 0
 	r.Each(func(s *Session) {
+		if n.App != "" && !admin(s) {
+			return
+		}
 		if s.Notify(ctx, n) == nil {
 			sent++
 		}
 	})
 	return sent
+}
+
+// admin reports whether the user of s is an admin in the trust list the
+// session was decided on (login.Live.Trust). The role and not the right to the
+// one app, because NotifyAll runs in the single reader of a controller's tunnel
+// (server.Server.notice) and the rights of a user are rows of the database
+// (rights.Of): a read there would let a slow database stop the tunnel. The
+// list of the session is in memory, and it is the one every other decision of
+// this session was made on.
+func admin(s *Session) bool {
+	if s.Live == nil || s.Live.Trust.List == nil {
+		return false
+	}
+	u, ok := s.Live.Trust.List.User(s.Live.Verified.Cert().User)
+	return ok && slices.Contains(u.Roles, trust.RoleAdmin)
 }
