@@ -134,14 +134,22 @@ test("restore-app is critical: confirmed over the task, signed for its node", as
   await expect(restoreButton(pi)).toBeFocused();
 });
 
-test("a busy machine says so in the window's own words", async ({ page }) => {
-  await backup(page, { backupRefuse: "E_LIMIT", backupSaid: "ignoriert" });
-  await machine(page, "pi-1").getByRole("button", { name: "pi-1 jetzt sichern", exact: true }).click();
-  const n = notice(page, "läuft schon eine Sicherung oder Rücksicherung");
-  await expect(n).toBeVisible();
-  // E_LIMIT is no general code: the server's own sentence does not come through.
-  await expect(n).not.toContainText("ignoriert");
-});
+// Held and full are two codes since U48, and each has its own sentence: the
+// one passes by waiting, the other needs room made.
+for (const [code, said, other] of [
+  ["E_BUSY", "läuft schon eine Sicherung oder Rücksicherung", "nicht genug Platz"],
+  ["E_LIMIT", "nicht genug Platz", "läuft schon"],
+]) {
+  test(`a machine that answers ${code} says so in the window's own words`, async ({ page }) => {
+    await backup(page, { backupRefuse: code, backupSaid: "ignoriert" });
+    await machine(page, "pi-1").getByRole("button", { name: "pi-1 jetzt sichern", exact: true }).click();
+    const n = notice(page, said);
+    await expect(n).toBeVisible();
+    await expect(n).not.toContainText(other);
+    // No general code: the server's own sentence does not come through.
+    await expect(n).not.toContainText("ignoriert");
+  });
+}
 
 // The sentence of backup.MovedText comes as E_INTERNAL, the one code whose
 // sentence the shell shows - and it is shown as text, never as markup.

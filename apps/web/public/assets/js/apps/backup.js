@@ -166,7 +166,10 @@ class Backup {
   faultOf(e) {
     if (e instanceof NoTask) return e.key;
     if (e?.code === CODES.FORBIDDEN) return "backup.forbidden";
-    if (e?.code === CODES.LIMIT) return "backup.busy";
+    // Held and full are two codes since U48: the one passes by itself, the
+    // other needs room made.
+    if (e?.code === CODES.BUSY) return "backup.busy";
+    if (e?.code === CODES.LIMIT) return "backup.space";
     if (e?.code === CODES.NOTFOUND) return "backup.notfound";
     if (e?.code === CODES.CONFIRM) return "backup.confirm";
     if (typeof e?.code === "string") return "backup.failed";
