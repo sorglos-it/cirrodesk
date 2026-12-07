@@ -264,10 +264,11 @@ function proxyTrack(req, res) {
   const track = { req: stamp(), phpHead: "-", phpEnd: "-", phpError: null };
   const socket = req.socket;
   res.on("close", () => {
-    // Only what index.php answers: the hang was a router request every time,
-    // while a green run (CI 47760947781) left 17 lines that were all files
-    // below /assets/ a page let go of when it moved on - 12 of them the font.
-    if (res.writableFinished || String(req.url).startsWith("/assets/")) return;
+    // Not for the font: a browser drops a font load it no longer needs, and in
+    // a green run (CI 47760947781) that was 12 of the 17 lines, all firefox.
+    // Every other path stays in, the language files too, because which ones
+    // can end like the hang is exactly what nobody knows yet.
+    if (res.writableFinished || String(req.url).startsWith("/assets/vendor/inter/")) return;
     process.stderr.write(`${new Date().toISOString()} proxy: closed without finish`
       + ` ${req.method} ${String(req.url).split("?")[0]} req ${track.req}`
       + ` php-head ${track.phpHead} php-end ${track.phpEnd}`
