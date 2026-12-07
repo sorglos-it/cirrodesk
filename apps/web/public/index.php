@@ -32,7 +32,7 @@ if (PHP_SAPI === 'cli-server') {
 
 $path = parse_url($_SERVER['REQUEST_URI'] ?? '/', PHP_URL_PATH);
 if (!is_string($path)) {
-    Page::fail(400, 'Ungültige Anfrage.');
+    Page::failKey(400, 'badrequest');
     return true;
 }
 // The built-in PHP server calls this file for existing files below public/
@@ -46,7 +46,7 @@ if (PHP_SAPI === 'cli-server'
     return false;
 }
 if (($_SERVER['REQUEST_METHOD'] ?? 'GET') !== 'GET') {
-    Page::fail(405, 'Nur GET.');
+    Page::failKey(405, 'getonly');
     return true;
 }
 
@@ -59,7 +59,7 @@ try {
     return true;
 } catch (Throwable) {
     // Never show any other reason: it would name paths of the server.
-    Page::fail(500, 'CirroDesk ist nicht eingerichtet.');
+    Page::failKey(500, 'notsetup');
     return true;
 }
 
@@ -94,12 +94,12 @@ switch ($path) {
             $payload['apis'] = $config->apis;
             $body = json_encode($payload, JSON_THROW_ON_ERROR | JSON_UNESCAPED_SLASHES);
         } catch (Throwable) {
-            Page::fail(500, 'CirroDesk ist nicht eingerichtet.');
+            Page::failKey(500, 'notsetup');
             return true;
         }
         Page::send('application/json; charset=utf-8', $body);
         break;
     default:
-        Page::fail(404, 'Seite nicht gefunden.');
+        Page::failKey(404, 'notfound');
 }
 return true;

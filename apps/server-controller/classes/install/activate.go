@@ -189,6 +189,11 @@ type Deps struct {
 	// calls it after the row says the app is inactive (remove.go). nil:
 	// nothing is ended, which is for a case only.
 	Hangup func(app string)
+	// Recover finishes or takes back a restore of the app's data that stopped
+	// with this controller (classes/backup.Node.RecoverApp), before anything
+	// of the app runs on that data again. nil: nothing, for a case and for a
+	// controller that serves no cd.backup.
+	Recover func(ctx context.Context, app string) error
 }
 
 // Manager carries out the actions that install and remove apps.
@@ -426,6 +431,18 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 		// the admin kept on removal (dbapi.App.KeptData) is what a later
 		// activation was meant to find again.
 		undos = append(undos, undo{"data", func() { _ = m.d.Sys.DropData(ctx, p.app) }})
+	}
+	// A restore of the data that stopped with this controller left the folder
+	// half swapped (classes/backup.Recover). The boot finishes it for an app
+	// that is active, but a boot that stopped before it (licence, locked data)
+	// and a deactivation after that leave it to this activation, and the app
+	// would otherwise start on half of two contents. Here, and not later: the
+	// folder is unlocked by now (EnsureData), nothing of the app runs on it
+	// yet, with or without services, and Guard keeps a running restore away.
+	if m.d.Recover != nil {
+		if err := m.d.Recover(ctx, p.app); err != nil {
+			return m.why(p.app, stepData, err)
+		}
 	}
 	// An app without services has no container, and it cannot have one: a
 	// package carries an image exactly when its manifest names a service

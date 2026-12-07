@@ -232,7 +232,7 @@ func TestMapperWithOtherNumbers(t *testing.T) {
 // whose app user had other numbers; as root they get the numbers of this one.
 func TestUnpackOwnsWithOtherNumbers(t *testing.T) {
 	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
-		t.Skip("chown needs root on Linux; this runs on the servers (CLAUDE.md, Tests)")
+		t.Skip("chown needs root on Linux; the root job of CI must run it (tools/ci-must-run-root.txt)")
 	}
 	from := IDs{UID: 1001, GID: 1001, SubUID: 524288, SubGID: 524288}
 	to := IDs{UID: 2001, GID: 2001, SubUID: 655360, SubGID: 655360}
