@@ -5,7 +5,7 @@ import { test, expect } from "@playwright/test";
 // the placeholder q6urq6ur... (0xAB repeated) until this round, while commit
 // e3b4cffb had long since put the anchor derived from the seeds into
 // trust-anchor.json - the same drift PR #164 found in the PHP check
-// (apps/web/tests/php/config-test.php:297). This case has never run in CI, so
+// (apps/web/tests/php/config-test.php, check "anchor of the test files"). This case has never run in CI, so
 // nobody saw it.
 //
 // Reading the file is the right fix and not the lazy one: what this case is
