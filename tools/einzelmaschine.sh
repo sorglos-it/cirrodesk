@@ -19,7 +19,6 @@
 # reasoning: it reads the same defaults and may be overridden the same way.
 set -u -o pipefail
 
-ZONE=${CD_ZONE:-mein.lan}
 
 STORAGE=${CD_PVE_STORAGE:-ssd_2TB}
 BRIDGE=${CD_PVE_BRIDGE:-vmbr0}
@@ -307,6 +306,8 @@ anlegen() {
 		wer=$(auf_vm 'hostname')
 		if [ "$wer" = "cd-$NAME" ]; then
 			echo "einzelmaschine: ssh answers after ~$((i * 5))s"
+			# The $ in the single quotes is meant for the program that receives the text, not for this shell.
+			# shellcheck disable=SC2016
 			auf_vm '. /etc/os-release; echo "  $PRETTY_NAME, kernel $(uname -r), $(nproc) cores, $(free -m | awk "/^Mem:/{print \$2}") MiB"'
 			haertung_oeffnen
 			appplatte_richten

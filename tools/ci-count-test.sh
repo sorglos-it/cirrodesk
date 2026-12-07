@@ -52,6 +52,8 @@ fixture() {
 }
 
 mkstream() { # <module dir> <stream out>; the run's own exit code is not asserted here
+	# The || true is meant for the go test run. A cd that fails leaves an empty stream, and the next line refuses that.
+	# shellcheck disable=SC2015
 	( cd "$1" && go test -v ./... >"$work/raw.log" 2>&1 || true )
 	go tool test2json -t <"$work/raw.log" >"$2"
 	[ -s "$2" ] || { echo "fixture: the stream for $1 came out empty - the fixture is broken, not the code" >&2; exit 1; }
@@ -122,6 +124,8 @@ func TestPadTwo(t *testing.T)  {}
 GOEOF
 # go test -json itself and not test2json over -v: the stream has to carry the
 # Package field, because the list names a package.
+# The || true is meant for the go test run. A cd that fails leaves an empty stream, and the next line refuses that.
+# shellcheck disable=SC2015
 ( cd "$m" && go test -count=1 -json ./... >"$work/must.json" 2>&1 || true )
 [ -s "$work/must.json" ] || { echo "fixture: the stream for must came out empty" >&2; exit 1; }
 printf '# the case that has to run
@@ -173,6 +177,8 @@ import "testing"
 
 func TestSame(t *testing.T) { t.Fatal("the failure of p3") }
 GOEOF
+# The || true is meant for the go test run. A cd that fails leaves an empty stream, and the next line refuses that.
+# shellcheck disable=SC2015
 ( cd "$d" && go test -count=1 -json ./... >"$work/dup.json" 2>&1 || true )
 [ -s "$work/dup.json" ] || { echo "fixture: the stream for dup came out empty" >&2; exit 1; }
 
@@ -197,6 +203,8 @@ import "testing"
 func TestSame(t *testing.T) {}
 func TestPad(t *testing.T)  {}
 GOEOF
+# The || true is meant for the go test run. A cd that fails leaves an empty stream, and the next line refuses that.
+# shellcheck disable=SC2015
 ( cd "$e" && go test -count=1 -json ./... >"$work/dupmust.json" 2>&1 || true )
 [ -s "$work/dupmust.json" ] || { echo "fixture: the stream for dupmust came out empty" >&2; exit 1; }
 printf 'classes/q1 TestSame\n' >"$work/dup-q1.txt"
@@ -411,8 +419,12 @@ dies fail-reasonless claim_red 's|if (k in failtext \&\& failtext\[k\] != "") pr
 # that goes green on an empty stream is worse than the state it replaces.
 dies nothing-passes claim_nothing 's/if (ran + skip == 0)/if (0)/; s/else if (ran < floor)/if (0)/'
 # M5 - the bolt under an empty file.
+# The $ in the single quotes is meant for the program that receives the text, not for this shell.
+# shellcheck disable=SC2016
 dies empty-passes claim_empty 's|^\[ -s "\$log" \] .*|true|'
 # M6 - the bolt under a file that was never written at all.
+# The $ in the single quotes is meant for the program that receives the text, not for this shell.
+# shellcheck disable=SC2016
 dies missing-passes claim_missing 's/^if \[ ! -e "\$log" \]; then/if false; then/'
 # M7 - the number itself. A green run with a wrong count is the quietest
 # failure of all, so the number is asserted and not just the colour.
@@ -431,6 +443,8 @@ dies empty-list-passes claim_must_unusable 's/if (nmust == 0) {/if (0) {/'
 # M13 - a list that cannot be read is treated as no list. Both rules are taken
 # away at once: an unreadable file also reads as an empty one, so the empty-list
 # rule alone would still hold the colour (the same redundancy as M1).
+# The $ in the single quotes is meant for the program that receives the text, not for this shell.
+# shellcheck disable=SC2016
 dies unreadable-list-passes claim_must_unusable 's/if (nmust == 0) {/if (0) {/; s/^if \[ -n "\$must" \] \&\& \[ ! -r "\$must" \]; then/if false; then/'
 
 # M14 - the output of a case kept under its NAME alone: the skip of one package

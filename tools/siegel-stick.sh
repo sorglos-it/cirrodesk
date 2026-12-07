@@ -118,7 +118,7 @@ f; tpm2_policysigned -S sess.ctx -c stick1.ctx -g sha384 -t 0 -x -s stick1.sig -
 f; tpm2_load -C "$P" -u seal1.pub -r seal1.priv -c seal1.ctx >/dev/null
 f; out=$(tpm2_unseal -c seal1.ctx -p "session:sess.ctx")
 f; tpm2_flushcontext sess.ctx >/dev/null
-[ "$out" = "TEST-DEK" ] && echo "   GEOEFFNET: $out" || { echo "   FEHLER: $out"; exit 1; }
+if [ "$out" = "TEST-DEK" ]; then echo "   GEOEFFNET: $out"; else echo "   FEHLER: $out"; exit 1; fi
 
 echo "5 Replay mit der Stick-Signatur"
 f; tpm2_startauthsession --policy-session -g sha384 -S replay.ctx >/dev/null

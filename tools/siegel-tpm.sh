@@ -95,7 +95,7 @@ f; tpm2_policysigned -S sess.ctx -c stick.ctx -g sha384 -t 0 -x -s real.sig -f e
 f; tpm2_load -C "$P" -u seal.pub -r seal.priv -c seal.ctx >/dev/null
 f; out=$(tpm2_unseal -c seal.ctx -p "session:sess.ctx")
 f; tpm2_flushcontext sess.ctx >/dev/null
-[ "$out" = "TEST-DEK" ] && echo "   GEOEFFNET: $out" || { echo "   FEHLER: $out"; exit 1; }
+if [ "$out" = "TEST-DEK" ]; then echo "   GEOEFFNET: $out"; else echo "   FEHLER: $out"; exit 1; fi
 
 echo "5 Replay: dieselbe Signatur in einer neuen Sitzung"
 f; tpm2_startauthsession --policy-session -g sha384 -S replay.ctx >/dev/null

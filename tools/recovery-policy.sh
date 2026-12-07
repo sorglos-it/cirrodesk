@@ -85,6 +85,8 @@ export TPM2TOOLS_TCTI
 # behaviour - every failed run included, and that is the case the -s was added
 # for.
 uebergabe=""
+# tcti_main is set at the top of this file; the trap string is read when the shell exits, in this same shell.
+# shellcheck disable=SC2154
 trap 'if [ "${TPM2TOOLS_TCTI:-}" = "$tcti_main" ]; then
 	for h in -t -l; do tpm2_flushcontext "$h" >/dev/null 2>&1 || :; done
 	if [ -z "$uebergabe" ]; then tpm2_flushcontext -s >/dev/null 2>&1 || :; fi
@@ -506,6 +508,9 @@ policy_digest() {
 	# missing would make the policy smaller than the specification asks for, and
 	# every case that opens a branch it still has would stay green.
 	local n
+	# Counts (or lists) the entries of a directory this script filled itself; the names have no newline,
+	# so ls and find would give the same answer.
+	# shellcheck disable=SC2012
 	n="$(ls "$w"/branch-*.digest | wc -l)"
 	[ "$n" -eq 7 ] || { say "Es liegen $n Zweig-Digests statt sieben vor dem Versiegeln"; exit 1; }
 }
