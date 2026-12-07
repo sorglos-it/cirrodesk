@@ -852,7 +852,9 @@ func webCompare(w *apache.Writer, k *chain.Keeper) func(ctx context.Context) err
 
 // newBackupNode is backupNode, and a case swaps it: the folder of the backups
 // is a constant (classes/backup.Dir) that no test machine has, so without this
-// no case could see what wireUp does with a backup node that is there.
+// no case could see what wireUp does with a backup node that is there. Only
+// cases set it, always with t.Cleanup putting it back, and none of them runs
+// in parallel: it is a variable of the package.
 var newBackupNode = backupNode
 
 // appGuard is the one lock per app of this controller: the restore's where
