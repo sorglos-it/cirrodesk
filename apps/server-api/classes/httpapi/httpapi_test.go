@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/dbwait"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/state"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
 	"github.com/sorglos-it/cirrodesk/shared/enc"
@@ -201,7 +202,12 @@ func TestFaultOfTheState(t *testing.T) {
 		// number above the newest, which the contract answers 404.
 		{state.ErrOldVersion, wire.CodeVerify, wire.CodeNotFound},
 		{state.ErrNoTrust, wire.CodeNotFound, wire.CodeNotFound},
-		{state.ErrBusy, wire.CodeInternal, wire.CodeInternal},
+		// A held lock is E_BUSY whoever holds it (P9): another API at the
+		// step, the store past its retries with the driver's error kept, the
+		// deadline of package dbwait.
+		{state.ErrBusy, wire.CodeBusy, wire.CodeBusy},
+		{fmt.Errorf("%w: %w", dbapi.ErrBusy, errors.New("database is locked")), wire.CodeBusy, wire.CodeBusy},
+		{dbwait.ErrBusy, wire.CodeBusy, wire.CodeBusy},
 		// Package trust would not take the version handed in. It is the
 		// caller's and no waiting mends it, so whatever else it is, it is not
 		// the store.

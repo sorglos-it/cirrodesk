@@ -17,9 +17,8 @@ import (
 	"github.com/sorglos-it/cirrodesk/shared/wire"
 )
 
-// logging catches the log of the function under test: with E_BUSY still in
-// frozen shared/ (P9), the log line and the header are the only two places
-// busy and away are apart.
+// logging catches the log of the function under test: the log line names
+// the reason, beside the code (E_BUSY since P9) and the header.
 func logging(t *testing.T) *bytes.Buffer {
 	t.Helper()
 	var buf bytes.Buffer
@@ -70,7 +69,7 @@ func (busyRead) BlobGet(context.Context, string, string) (dbapi.Blob, error) {
 // file and touches no store; every store call of this package is inside Serve,
 // behind an HTTP request.
 func TestABusyDatabaseIsNotABrokenInstallation(t *testing.T) {
-	if got := fault(dbwait.ErrBusy, httpapi.FromRows); got != wire.CodeUnreachable {
+	if got := fault(dbwait.ErrBusy, httpapi.FromRows); got != wire.CodeBusy {
 		t.Fatalf("a busy database is answered %q, so an admin hears his installation is "+
 			"broken while a second program writes", got)
 	}
@@ -105,11 +104,11 @@ func TestTheSetupAnswersBusyWithRetryAfter(t *testing.T) {
 	w := httptest.NewRecorder()
 	h.Serve(w, httptest.NewRequest(http.MethodGet, session.PathSetup, nil))
 
-	if got := w.Code; got != session.HTTPStatus(wire.CodeUnreachable) {
-		t.Fatalf("status = %d, want %d", got, session.HTTPStatus(wire.CodeUnreachable))
+	if got := w.Code; got != session.HTTPStatus(wire.CodeBusy) {
+		t.Fatalf("status = %d, want %d", got, session.HTTPStatus(wire.CodeBusy))
 	}
 	c, err := wire.ParseClose(w.Body.Bytes())
-	if err != nil || c.Code != wire.CodeUnreachable {
+	if err != nil || c.Code != wire.CodeBusy {
 		t.Fatalf("body %s: %v", w.Body, err)
 	}
 	if got := w.Header().Get("Retry-After"); got != "5" {

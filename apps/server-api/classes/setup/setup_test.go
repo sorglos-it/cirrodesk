@@ -208,7 +208,9 @@ func TestDamagedRowsNeverAskForAnotherSignature(t *testing.T) {
 // TestAStepAnotherHoldsIsNoBadSignature proves that a step this API cannot
 // take right now is never answered as a fault of the caller: his version and
 // his signature are good, and E_VERIFY would send him off to sign them again.
-// It is no wrong attempt either, so it must not count against the wait.
+// It is no wrong attempt either, so it must not count against the wait. Since
+// P9 it is E_BUSY with Retry-After: the step passes by itself once the other
+// API lets go, and until then it was a 500 that told the caller not to retry.
 func TestAStepAnotherHoldsIsNoBadSignature(t *testing.T) {
 	h := newHandler(t)
 	codeBytes, _ := os.ReadFile(h.CodeFile)
@@ -228,11 +230,11 @@ func TestAStepAnotherHoldsIsNoBadSignature(t *testing.T) {
 	}
 	w = httptest.NewRecorder()
 	h.Serve(w, post(body))
-	if w.Code != 500 {
-		t.Fatalf("status %d body %s", w.Code, w.Body)
+	if w.Code != 503 || w.Header().Get("Retry-After") != "5" {
+		t.Fatalf("status %d Retry-After %q body %s", w.Code, w.Header().Get("Retry-After"), w.Body)
 	}
 	c, err := wire.ParseClose(w.Body.Bytes())
-	if err != nil || c.Code != wire.CodeInternal {
+	if err != nil || c.Code != wire.CodeBusy {
 		t.Fatalf("body %s: %v", w.Body, err)
 	}
 	// Once the step is free the same request goes through: nothing was

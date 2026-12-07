@@ -53,10 +53,8 @@ func strangerCookie(t *testing.T) string {
 // change), so GET session.PathTrust and the WebSocket both end in
 // httpapi.Fail and cannot set a Retry-After. The route answers 503 either
 // way, which is the one thing a client cannot read: "come back in a moment"
-// and "the service is away" are the same answer to it. That is the whole of
-// what is measured here -- the header, not the code. The code stays
-// E_UNREACHABLE because a word of its own lies in frozen
-// shared/wire/wire.go:450-462 (BLOCKED, P9).
+// and "the service is away" are the same answer to it. What is measured here
+// is the header; since P9 the code says it as well, E_BUSY.
 func TestTrustSaysComeBackWhenTheDatabaseIsBusy(t *testing.T) {
 	h, fx := newFixture(t)
 	cookie := loginOnce(t, h, fx)

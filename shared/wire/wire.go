@@ -486,6 +486,13 @@ const (
 	// idle end that read as E_EXIT made every count of crashes count idle
 	// tabs too (P8, v1.3). Send it only to peers that have P10.
 	CodeIdle Code = "E_IDLE"
+	// E_BUSY says the step met a held lock: the database kept it busy past
+	// its retries, or another API holds the step. Nothing is broken and the
+	// same request may work in a moment; the HTTP answer is 503 with
+	// Retry-After. Before P9 such a step read as E_UNREACHABLE or
+	// E_INTERNAL, so a busy database looked like a dead one (v1.3). Send it
+	// only to peers that have P10.
+	CodeBusy Code = "E_BUSY"
 )
 
 var messages = map[Code]string{
@@ -505,6 +512,7 @@ var messages = map[Code]string{
 	CodeLocked:      "Zu viele Fehlversuche. Bitte später erneut versuchen.",
 	CodeNotSetUp:    "CirroDesk ist noch nicht eingerichtet.",
 	CodeIdle:        "Nach langer Untätigkeit beendet.",
+	CodeBusy:        "Gerade belegt. Bitte in einem Moment erneut versuchen.",
 }
 
 // Message returns the German text shown to users, and "" for a code this
