@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/sorglos-it/cirrodesk/shared/backup"
@@ -199,15 +201,16 @@ func (n *Node) write(ctx context.Context, run string, apps []dbapi.App) (msg str
 	}
 	os.Remove(file)
 	parts := 1
-	var skipped string
+	var skipped []string
 	for _, a := range n.backedUp(apps) {
 		if !a.Active {
 			// A data folder that stays locked is not the run's fault: the
 			// others are still worth a backup, and the message names it.
+			// Its reason goes to the log only (skippedText).
 			if err := n.Unlock(ctx, a.ID); err != nil {
 				slog.Warn("an inactive app could not be unlocked and is not in this backup",
 					"app", a.ID, "run", run, "err", err)
-				skipped += fmt.Sprintf(", inaktive App %s nicht gesichert: %v", a.ID, err)
+				skipped = append(skipped, a.ID)
 				continue
 			}
 		}
@@ -253,12 +256,37 @@ func (n *Node) write(ctx context.Context, run string, apps []dbapi.App) (msg str
 		msg += fmt.Sprintf(", %d abgebrochene Sicherungen entfernt", len(aborted))
 	}
 	// The skipped apps belong to the list before; the warning is a sentence
-	// of its own and comes last.
-	msg += skipped
+	// of its own and comes last, so the room of the list leaves it its bytes.
+	warn := ""
 	if open, _ := n.Store.OpenToOthers(); open {
-		msg += ". " + backup.OpenText
+		warn = ". " + backup.OpenText
 	}
-	return msg, nil
+	return msg + skippedText(skipped, wire.MaxMessageText-len(msg)-len(warn)) + warn, nil
+}
+
+// skippedText names the inactive apps a run left out, as many as fit into
+// room bytes, and counts the rest. The reasons stay in the log: an error can
+// span lines (errors.Join), and the shell shows no message that is not
+// wire.ValidText of at most wire.MaxMessageText (core.js, softenBackupList).
+func skippedText(ids []string, room int) string {
+	if len(ids) == 0 {
+		return ""
+	}
+	slices.Sort(ids)
+	head := ", inaktive App nicht gesichert: "
+	if len(ids) > 1 {
+		head = ", inaktive Apps nicht gesichert: "
+	}
+	for k := len(ids); k > 0; k-- {
+		text := head + strings.Join(ids[:k], ", ")
+		if k < len(ids) {
+			text += fmt.Sprintf(" und %d weitere", len(ids)-k)
+		}
+		if len(text) <= room {
+			return text
+		}
+	}
+	return fmt.Sprintf(", %d inaktive Apps nicht gesichert", len(ids))
 }
 
 func copyOf(file string) func(io.Writer) error {
