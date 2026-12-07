@@ -71,8 +71,9 @@ func (s *Server) uninstall(ctx context.Context, list *trust.List, d access.Decis
 func removeCode(err error) *wire.Close {
 	switch {
 	case errors.Is(err, install.ErrBusy):
-		// Over when whoever holds the app is done: E_LIMIT, as for activate.
-		return refuse(wire.CodeLimit)
+		// Over when whoever holds the app is done: E_BUSY, as for activate
+		// (U48), and to every peer (P8, decision of 06.12.2026).
+		return refuse(wire.CodeBusy)
 	case errors.Is(err, install.ErrNotFound):
 		return refuse(wire.CodeNotFound)
 	case errors.Is(err, install.ErrForbidden):

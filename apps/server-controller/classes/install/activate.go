@@ -55,7 +55,7 @@ var (
 	// peer, and a caller maps it to wire.CodeInternal (E_INTERNAL).
 	ErrInternal = errors.New("install: the installer is not wired up")
 	// ErrBusy says a restore holds the data of this app (Deps.Guard). A caller
-	// maps it to wire.CodeLimit (E_LIMIT): it is over when the restore is.
+	// maps it to wire.CodeBusy (E_BUSY): it is over when the restore is (U48).
 	ErrBusy = errors.New("install: a restore holds the data of this app")
 )
 

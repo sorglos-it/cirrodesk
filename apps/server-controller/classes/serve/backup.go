@@ -68,9 +68,12 @@ func (s *Server) backupCode(err error) *wire.Close {
 	var cl wire.Close
 	switch {
 	case errors.Is(err, backup.ErrBusy):
-		cl = wire.Error(wire.CodeLimit)
+		// Held, not full: E_BUSY, so the window can say which (U48), and to
+		// every peer (P8, decision of 06.12.2026).
+		cl = wire.Error(wire.CodeBusy)
 		cl.Message = "Auf diesem Rechner läuft schon eine Sicherung oder Rücksicherung."
 	case errors.Is(err, backup.ErrSpace):
+		// Full stays E_LIMIT: waiting does not free the folder.
 		cl = wire.Error(wire.CodeLimit)
 		cl.Message = "Im Sicherungsordner ist nicht genug Platz frei."
 	case errors.Is(err, cbackup.ErrNewer):

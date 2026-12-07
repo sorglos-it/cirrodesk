@@ -479,7 +479,9 @@ noch auf. Abwägung: `docs/superpowers/specs/2026-12-06-u19-pruefwerte.md`.
 - **Belegt** (`E_BUSY`, „Gerade belegt. Bitte in einem Moment erneut versuchen.“): Ein Schritt
   traf auf eine gehaltene Sperre – die Frist der API lief ab (`dbwait.ErrBusy`), der Speicher hat
   seine Wiederholungen bei einem Konflikt verbraucht (`dbapi.ErrBusy`, der Treiberfehler bleibt in
-  der Kette) oder eine andere API hält den Schritt (`state.ErrBusy`). Nichts ist kaputt; dieselbe
+  der Kette), eine andere API hält den Schritt (`state.ErrBusy`) oder auf diesem Rechner hält ein
+  anderer Schritt die App oder die Sicherung (eine Rücksicherung, eine laufende Sicherung; als
+  CLOSE, ohne `Retry-After`, U48). Ein voller Sicherungsordner bleibt `E_LIMIT`. Nichts ist kaputt; dieselbe
   Anfrage gelingt meist einen Moment später. Vor dem WebSocket 503 mit `Retry-After` in Sekunden.
   `Retry-After` trägt nur `E_BUSY` (und `E_LOCKED`), nie `E_UNREACHABLE`; die Shell liest am Code,
   ob belegt ist, und am Header nur die Wartezeit, wenn er da ist. Gilt ab Vertragsfassung 1.3 (P9).
