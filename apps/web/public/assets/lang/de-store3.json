@@ -1,5 +1,6 @@
 {
   "store.upd.needsmigration": "Wartet auf den Datenbankserver",
   "store.upd.nomigrate": "Der Datenbankserver hat diese Fassung noch nicht bereit. Bitte es später noch einmal versuchen.",
-  "store.upd.migrated": "Die Datenbank ist auf dem neuen Stand."
+  "store.upd.migrated": "Die Datenbank ist auf dem neuen Stand.",
+  "store.upd.migratefailed": "Die Datenbank konnte nicht auf den neuen Stand gebracht werden. Die neue Fassung wurde nicht installiert. Bitte es noch einmal versuchen."
 }

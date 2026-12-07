@@ -694,8 +694,12 @@ test("a migration that did not run through installs no API", async ({ page }) =>
   await tab(page, "Updates").click();
   await page.locator(".store").getByRole("button", { name: "Jetzt aktualisieren" }).click();
   await expect.poll(() => names(page)).toContain("cd.store/migrate");
+  // Its own sentence: "Das hat der Rechner nicht angenommen" read like the
+  // update itself was refused, and the person could not tell that the API was
+  // never touched.
   await expect(page.getByRole("alert")).toHaveText(
-    "Das hat der Rechner nicht angenommen. Bitte es noch einmal versuchen.");
+    "Die Datenbank konnte nicht auf den neuen Stand gebracht werden. " +
+    "Die neue Fassung wurde nicht installiert. Bitte es noch einmal versuchen.");
   expect(await names(page)).not.toContain("cd.store/install");
 });
 

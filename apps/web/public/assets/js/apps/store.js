@@ -860,8 +860,11 @@ class Store {
       this.say("warn", t("store.upd.nomigrate"));
       return false;
     }
+    // A refusal here must not read like the update itself was refused: the
+    // person clicked "update", the database step failed, and nothing of the
+    // API has been touched yet.
     const ok = await this.rootTask(A.migrate, { target: m.target, version: m.available, sha256: m.sha256 },
-      m.node, t("store.upd.migrated"));
+      m.node, t("store.upd.migrated"), "store.upd.migratefailed");
     if (ok) this.migrated = u.available;
     return ok;
   }
@@ -1036,7 +1039,10 @@ class Store {
   // CONFIRMED AT ALL", and the upload went out unsigned; see signedTask.
   // cd.store/api/set-update still goes out without a task: it is not critical,
   // so only a role at level `hardcore` would be asked, and nothing asks yet.
-  async rootTask(action, params, node, done) {
+  // `refused` names the sentence for a refusal that has none of its own
+  // (E_FORBIDDEN keeps store.node.noroot): migrateFirst needs one that says the
+  // install did not start.
+  async rootTask(action, params, node, done, refused = "store.node.refused") {
     const signed = await this.signedTask(action, params, node);
     if (signed === null) return false;
     try {
@@ -1069,7 +1075,7 @@ class Store {
       // other end of the line, shown in the person's own window, and a
       // person has to be able to tell them from the shell's own. They are
       // put in as text and never as markup (desktop.notice over text()).
-      this.say("error", t("store.node.refused") +
+      this.say("error", t(refused) +
         (serverSays(e) === "" ? "" : " " + t("store.node.says", { text: serverSays(e) })));
       return false;
     }

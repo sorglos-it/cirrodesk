@@ -376,6 +376,11 @@ func (s *Server) Hooks() (trustChanged func(), relicensed func(app string)) {
 	return s.d.TrustChanged, s.d.Relicensed
 }
 
+// Installer is Deps.Installer as this server was built with it, for the same
+// reason as Hooks: what wireUp hands the activations is seen on the built
+// server and nowhere else.
+func (s *Server) Installer() Installer { return s.d.Installer }
+
 // maxApps is the bound of this server.
 func (s *Server) maxApps() int {
 	if s.d.MaxApps == 0 {

@@ -123,10 +123,7 @@ class Backup {
     const m = this.state.get(node);
     if (m === undefined || this.abort.signal.aborted) return;
     m.busy = true;
-    const waiting = this.polls.get(node);
-    clearTimeout(waiting);
-    this.timers.delete(waiting);
-    this.polls.delete(node);
+    this.disarm(node);
     try {
       m.list = node === "" ? await this.ask(A.apiList, null) : await this.askRoot(A.list, null, node);
       m.fault = "";
@@ -139,6 +136,12 @@ class Backup {
     if (this.abort.signal.aborted) return;
     this.render();
     if (m.list?.job?.state === core.JOB_RUNNING && (node === "" || !this.confirmsList(node))) {
+      // Two refreshes of one machine can be in flight at once (a restore
+      // answered during a running job asks again while the poll's own ask is
+      // still out): both come back here, and the clearing at the top of refresh
+      // saw no timer yet. Without this the first timer stays in this.timers,
+      // out of this.polls, and asks on for as long as the job runs.
+      this.disarm(node);
       const id = setTimeout(() => {
         this.timers.delete(id);
         this.polls.delete(node);
@@ -147,6 +150,14 @@ class Backup {
       this.timers.add(id);
       this.polls.set(node, id);
     }
+  }
+
+  // disarm takes back the timer of the next ask of one machine, if there is one.
+  disarm(node) {
+    const waiting = this.polls.get(node);
+    clearTimeout(waiting);
+    this.timers.delete(waiting);
+    this.polls.delete(node);
   }
 
   // faultOf is the window's own sentence for a refusal. The code decides,

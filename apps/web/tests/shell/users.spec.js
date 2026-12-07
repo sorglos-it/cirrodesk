@@ -1310,6 +1310,31 @@ test("the log shows the machine, the dropped values and an unknown code, and the
   await expect(rows.nth(3).locator(".user")).toHaveText("system");
 });
 
+// THE RULE "NOTHING FROM OUTSIDE BECOMES HTML" HOLDS FOR EVERY COLUMN of a row
+// of the log, not only for the detail. The other five columns are held by
+// their grammar before they are ever drawn (user, app, action, node, result
+// have no character that is markup), so a value with markup in any of them
+// makes the page a refused one: no row, no element out of the value, nothing
+// that runs. What the grammar lets through is plain text, so a column drawn
+// with innerHTML would show the same on every row it can get: the guard
+// against that is the grammar and this case, and the per-column mutants of
+// the report show the limit of what a test can say about the drawing.
+for (const field of ["user", "app", "action", "node", "result"]) {
+  test(`markup in the ${field} of a log row refuses the page and runs nothing`, async ({ page }) => {
+    const evil = "<img src=x onerror=\"window.__cdXss = true\">";
+    const good = { id: "1".padStart(32, "0"), time: 1790003599, user: "ISEhISEhISEhISEhISEhIQ", kind: "login",
+      app: "", action: "", node: "", result: "ok", detail: "" };
+    await mount(page, { answers: { "cd.users/log": [good, { ...good, id: "2".padStart(32, "0"), [field]: evil }] } });
+    await openTab(page, "Protokoll");
+    await expect(app(page).locator(".log .note")).not.toHaveText("");
+    await expect(app(page).locator(".log .note")).not.toHaveText("Das ist der Anfang des Protokolls.");
+    // The good row of the same page is not shown either: the page is taken whole or not at all.
+    await expect(app(page).locator(".log .row")).toHaveCount(0);
+    expect(await app(page).locator("img").count()).toBe(0);
+    expect(await page.evaluate(() => window.__cdXss === undefined)).toBe(true);
+  });
+}
+
 // ------------------------------------------------------------ users and tabs
 test("the users tab shows every user as text", async ({ page }) => {
   await mount(page);

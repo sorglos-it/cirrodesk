@@ -70,7 +70,9 @@ type RestoreConfig struct {
 	// Recover finishes or takes back a restore of the app's data that
 	// stopped with this controller (classes/backup.Node.RecoverApp). It runs
 	// right after Unlock, before the container: a container must never start
-	// on half swapped data. nil: nothing to recover.
+	// on half swapped data. An activation runs the same one
+	// (install.Deps.Recover), for an app this boot left off. nil: nothing to
+	// recover.
 	Recover func(ctx context.Context, app string) error
 	// Licensed says whether an app may run at all (license.Allowed). Its error
 	// is "nobody could say", which is not the same as "no": an app it cannot

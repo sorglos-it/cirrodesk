@@ -697,7 +697,7 @@ func wireUp(version string, cfg *config.Controller, key noise.DHKey, st *state.S
 			return ctrlrt.UnlockData(ctx, app, cfg.DBKey.Bytes())
 		},
 	}
-	bk := backupNode(version, cfg, st, engine, nodeID, func(ctx context.Context, a dbapi.App) {
+	bk := newBackupNode(version, cfg, st, engine, nodeID, func(ctx context.Context, a dbapi.App) {
 		rc.one(ctx, slog.Default(), a)
 	})
 	var backuper serve.Backuper
@@ -766,7 +766,7 @@ func wireUp(version string, cfg *config.Controller, key noise.DHKey, st *state.S
 		// version instead of on whatever the keeper holds in the instant the
 		// installer reaches for it.
 		Installer: installer{cfg: cfg, version: version, state: st, engine: engine,
-			node: nodeID, guard: guard},
+			node: nodeID, guard: guard, recover: rc.Recover},
 		// The same installer carries out the removals (install/remove.go),
 		// built per channel for the same reason.
 		Remover: installer{cfg: cfg, version: version, state: st, engine: engine,
@@ -850,6 +850,11 @@ func webCompare(w *apache.Writer, k *chain.Keeper) func(ctx context.Context) err
 	}
 }
 
+// newBackupNode is backupNode, and a case swaps it: the folder of the backups
+// is a constant (classes/backup.Dir) that no test machine has, so without this
+// no case could see what wireUp does with a backup node that is there.
+var newBackupNode = backupNode
+
 // appGuard is the one lock per app of this controller: the restore's where
 // cd.backup is served, and one of the same kind where it is not.
 // Activations, updates, removals and the start of a container by an app
@@ -875,6 +880,9 @@ type installer struct {
 	// guard is the lock a restore of an app's data holds (install.Deps.Guard);
 	// nil where this controller serves no cd.backup.
 	guard func(app string) (func(), bool)
+	// recover is RestoreConfig.Recover, the same one the boot runs
+	// (install.Deps.Recover); nil where this controller serves no cd.backup.
+	recover func(ctx context.Context, app string) error
 	// node is the ID of THIS server, asked afresh for every activation
 	// (wireUp.nodeID): out of the verified list by this server's own Noise
 	// key, and only then out of the configuration.
@@ -978,6 +986,7 @@ func (i installer) deps(ctx context.Context, list *trust.List) install.Deps {
 		KeepSeq: i.keepSeq,
 		Now:     func() int64 { return time.Now().Unix() },
 		Guard:   i.guard,
+		Recover: i.recover,
 	}
 }
 

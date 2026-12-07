@@ -307,6 +307,7 @@ export const BUILT_IN = Object.freeze({
   "store.upd.needsmigration": "Waiting for the database server",
   "store.upd.nomigrate": "The database server does not have this version ready yet. Please try again later.",
   "store.upd.migrated": "The database is up to date.",
+  "store.upd.migratefailed": "The database could not be brought up to date. The new version was not installed. Please try again.",
   "store.save.failed": "That could not be saved. Please try again.",
   "store.saved": "Saved.",
   "store.needlogin": "This needs a login. Please sign in again.",
