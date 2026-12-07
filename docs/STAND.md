@@ -1,12 +1,12 @@
 # Stand: CirroDesk
 
-**Zuletzt aktualisiert:** 07.12.2026 · gemessen am 07.12.2026 an `origin/main` **`3af9db58`** (Merge
-von PR #347, 2079 Commits)
+**Zuletzt aktualisiert:** 07.12.2026 · gemessen am 07.12.2026 an `origin/main` **`4a1fdfe4`** (Merge
+von PR #346, 2084 Commits)
 
-> **Die Fassung davor beschrieb `c5b39efb`** (06.12.2026, PR #335). Seitdem kamen am 07.12. zwölf
-> Pull Requests nach `main`: #308, #336, #339, #338, #341, #345, #344, #314 und im Zug 38 #340,
-> #342, #343 und #347. Was sie geschlossen haben, steht in [`was-fehlt.md`](was-fehlt.md) bei A32,
-> U3, U21, U31 und U33.
+> **Die Fassung davor beschrieb `c5b39efb`** (06.12.2026, PR #335). Seitdem kamen am 07.12. dreizehn
+> Pull Requests nach `main`: #308, #336, #339, #338, #341, #345, #344, #314, im Zug 38 #340,
+> #342, #343 und #347 und im Zug 39 #346. Was sie geschlossen haben, steht in
+> [`was-fehlt.md`](was-fehlt.md) bei A22, A32, U3, U21, U31 und U33.
 >
 > **Die Fassung vor dem 06.12.2026 beschrieb den 19.11.2026** (`b2262020`, PR #242). Seitdem kamen 91 Pull
 > Requests nach `main`, #243 bis #335 außer den beiden offenen #308 und #314. Was sie geschlossen
@@ -30,10 +30,10 @@ ist es noch nicht** — was fehlt, steht in [`was-fehlt.md`](was-fehlt.md).
 
 | Was | Stand am 06.12.2026 | Gemessen mit |
 |---|---|---|
-| `main` | `3af9db58`, 2079 Commits | `git rev-list --count origin/main` |
-| Offene Pull Requests | außer #351, der diese Fassung bringt, **sechs:** #337 (P9, `E_BUSY`), #346 (A22 (2), inaktive Apps mitsichern), #348 (A22 (3) und (4), U31 (2); Entwurf), #349 (U37), #350 (A32 in der API) und #352 (U20; Entwurf) | `gh pr list -R sorglos-it/cirrodesk` |
-| Zuletzt zusammengeführt | am 07.12. bis 04:54 #308, #336, #339, #338, #341, #345, #344, #314 und Zug 38 (#340, #342, #343, #347); davor #330 und #335 in der Nacht zum 07.12., #264–#334 am 06.12. (#322 über #329), #263 am 02.12., #243–#262 am 19. und 20.11. | `gh pr list --state merged` |
-| Prüfung auf GitHub | Zug 38 (Lauf 47743298121, Zweig `zug-38`, Kopf `4ed78517`) prüfte den Baum `ae1e9bcd`, den `3af9db58` hat: **alle zehn Jobs grün**, die Fuzz-Teile laufen dort nicht. Go: 4226 Fälle, 35 übersprungen; mit `-race` 4083; als root 1448, 8 übersprungen, die vier Pflichtfälle liefen; MariaDB 20. Web: chromium 711, firefox 706, webkit 701 bestanden, je 0 rot. Im Lauf auf `main` (47745576012) waren alle vier Fuzz-Teile grün; Firefox und WebKit liefen beim Messen noch | `gh run view 47743298121 --log` |
+| `main` | `4a1fdfe4`, 2084 Commits | `git rev-list --count origin/main` |
+| Offene Pull Requests | außer #351, der diese Fassung bringt, **sechs:** #337 (P9, `E_BUSY`), #348 (A22 (3) und (4), U31 (2); Entwurf), #349 (U37), #350 (A32 in der API), #352 (U20) und #353 (U3, Schritt 4 im Job) | `gh pr list -R sorglos-it/cirrodesk` |
+| Zuletzt zusammengeführt | am 07.12. #308, #336, #339, #338, #341, #345, #344, #314, Zug 38 (#340, #342, #343, #347) und Zug 39 (#346); davor #330 und #335 in der Nacht zum 07.12., #264–#334 am 06.12. (#322 über #329), #263 am 02.12., #243–#262 am 19. und 20.11. | `gh pr list --state merged` |
+| Prüfung auf GitHub | Zug 39 (Lauf 47746650207, Zweig `zug-39`, Kopf `3eebccc3`) prüfte den Baum `11d03947`, den `4a1fdfe4` hat: **alle zehn Jobs grün**, die Fuzz-Teile laufen dort nicht. Go: 4233 Fälle, 35 übersprungen; mit `-race` 4090; als root 1455, 8 übersprungen, die vier Pflichtfälle liefen; MariaDB 20. Web: chromium 711, firefox 706, webkit 701 bestanden, je 0 rot. Der Lauf auf `main` mit den Fuzz-Teilen lief beim Messen noch; auf `3af9db58` (Lauf 47745576012) waren alle vier Fuzz-Teile grün | `gh run view 47746650207 --log` |
 | Veröffentlicht | 0.2.0 (19.10.), 0.2.1 und **0.2.2** (beide 23.10.) | `gh release list` |
 | Entscheidungsbuch | bis **Punkt 102** | [`vertraege-v1.2.md`](vertraege-v1.2.md) |
 | Playwright (Web-Prüfsatz) | **1.65.0** seit #192 (09.11.2026). Der Sprung von 1.55.1 machte aus rund 290 übersprungenen Fällen je Engine gemessene. Für Firefox belegt, warum: Firefox 141 (zu 1.55.1) warf bei `exportKey("jwk")` eines Ed25519-Schlüssels `OperationError`, Firefox 159 (zu 1.65.0) nicht | `apps/web/tests/package-lock.json`; Nachricht von `681d4880` (#192) |
@@ -114,11 +114,11 @@ das Blatt gibt den Stand vom 24.10. wieder und nennt dort noch `Updater: nil`.
 3. **`FuzzUnpack` auf `main` (A33): erledigt.** Es war nur das Aufräumen des Falls, kein Ausbruch.
    Den Fall berichtigt #339, Meldung und Eingabe zeigt `tools/ci-fuzz.sh` seit #338; der Lauf
    47732072200 auf `01a43354` war mit allen vier Fuzz-Teilen grün.
-4. **In Arbeit:** A31, Schritt 2b (Web-Fälle auf dem echten Anmeldeweg statt der Attrappe) und U20
-   (#352, Entwurf). In Prüfung: P9 (U7) als #337, A22 (2) als #346, A22 (3) und (4) als #348
-   (Entwurf), U37 als #349, A32 in der API als #350. Mit freigegebenem Plan: U3 Schritt 4 (PR-2;
-   die Skripte sind seit #347 sauber), U32. Seit der Fassung davor in `main`: A32 im Controller
-   (#340), die Lizenzen beim `hello` (#314), U21 (#342), U33 (#343).
+4. **In Arbeit:** A31, Schritt 2b (Web-Fälle auf dem echten Anmeldeweg statt der Attrappe). In
+   Prüfung: P9 (U7) als #337, A22 (3) und (4) als #348 (Entwurf), U37 als #349, A32 in der API als
+   #350, U20 als #352 und U3 Schritt 4 als #353 (die Skripte sind seit #347 sauber). Mit
+   freigegebenem Plan: U32. Seit der Fassung davor in `main`: A32 im Controller (#340), die
+   Lizenzen beim `hello` (#314), U21 (#342), U33 (#343), A22 (2) (#346).
 5. **Ohne Thomas baubar:** die Liste am Ende von [`was-fehlt.md`](was-fehlt.md), Abschnitt „Stand am
    06.12.2026", nach Teilen geordnet. **Erst nachsehen, dann anfangen** — eine Zeile kann längst zu
    sein.
