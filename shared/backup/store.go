@@ -8,8 +8,13 @@ import (
 	"os"
 	"runtime"
 	"slices"
+	"strings"
 	"sync"
 	"time"
+	"unicode"
+	"unicode/utf8"
+
+	"github.com/sorglos-it/cirrodesk/shared/wire"
 )
 
 // The folder of the runs of one machine, shared by controller and API: where a
@@ -338,26 +343,48 @@ const AbortedAge = 24 * time.Hour
 
 // Prune removes the runs that may go: complete, older than KeepAge, and with at
 // least Keep complete runs newer than they are (gone), and the runs that were
-// begun and never finished (aborted).
-func (s *Store) Prune(now time.Time) (gone, aborted []string, err error) {
-	gone, err = s.pruneComplete(now)
-	if err != nil {
-		return gone, nil, err
-	}
-	entries, err := fs.ReadDir(s.root.FS(), ".")
-	if err != nil {
-		return gone, nil, err
+// begun and never finished (aborted). A run it cannot remove stops it not:
+// failed counts those runs, and err joins every reason with its run.
+func (s *Store) Prune(now time.Time) (gone, aborted []string, failed int, err error) {
+	gone, failed, err = s.pruneComplete(now)
+	entries, rerr := fs.ReadDir(s.root.FS(), ".")
+	if rerr != nil {
+		return gone, nil, failed, errors.Join(err, rerr)
 	}
 	for _, e := range entries {
 		if !s.aborted(e.Name(), now) {
 			continue
 		}
-		if err := s.root.RemoveAll(e.Name()); err != nil {
-			return gone, aborted, err
+		if rerr := s.root.RemoveAll(e.Name()); rerr != nil {
+			failed++
+			err = errors.Join(err, fmt.Errorf("%s: %w", e.Name(), rerr))
+			continue
 		}
 		aborted = append(aborted, e.Name())
 	}
-	return gone, aborted, nil
+	return gone, aborted, failed, err
+}
+
+// Tidy prunes once a run is complete and answers what the run's message says
+// of it, each part beginning with ", ". An older run that cannot go fails no
+// run, which is complete already: the message counts what stayed, and err
+// says why, for the log.
+func (s *Store) Tidy(now time.Time) (string, error) {
+	gone, aborted, failed, err := s.Prune(now)
+	var b strings.Builder
+	if len(gone) > 0 {
+		fmt.Fprintf(&b, ", %d ältere Sicherungen gelöscht", len(gone))
+	}
+	if len(aborted) > 0 {
+		fmt.Fprintf(&b, ", %d abgebrochene Sicherungen entfernt", len(aborted))
+	}
+	switch {
+	case failed > 0:
+		fmt.Fprintf(&b, ", %d ältere ließen sich nicht aufräumen", failed)
+	case err != nil: // the folder could not even be listed
+		b.WriteString(", ältere ließen sich nicht aufräumen")
+	}
+	return b.String(), err
 }
 
 // aborted reports whether name is a run that was begun and never finished:
@@ -412,13 +439,13 @@ func (s *Store) OpenToOthers() (bool, error) {
 	return st.Mode().Perm()&0o022 != 0, nil
 }
 
-// pruneComplete removes the complete runs Prune lets go.
-func (s *Store) pruneComplete(now time.Time) ([]string, error) {
+// pruneComplete removes the complete runs Prune lets go, and goes on past
+// one it cannot remove.
+func (s *Store) pruneComplete(now time.Time) (gone []string, failed int, err error) {
 	runs, err := s.Complete()
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
-	var gone []string
 	for i, idx := range runs {
 		t, _ := time.Parse(RunLayout, idx.Run)
 		if i < Keep || now.Sub(t) < KeepAge {
@@ -429,12 +456,14 @@ func (s *Store) pruneComplete(now time.Time) ([]string, error) {
 		if _, ok := s.complete(idx.Run); !ok {
 			continue
 		}
-		if err := s.root.RemoveAll(idx.Run); err != nil {
-			return gone, err
+		if rerr := s.root.RemoveAll(idx.Run); rerr != nil {
+			failed++
+			err = errors.Join(err, fmt.Errorf("%s: %w", idx.Run, rerr))
+			continue
 		}
 		gone = append(gone, idx.Run)
 	}
-	return gone, nil
+	return gone, failed, err
 }
 
 // OpenPart opens the file of part in a complete run and answers its entry of
@@ -495,13 +524,41 @@ func (s *Slot) Start(j Job, now func() time.Time, fn func() (string, error)) err
 		msg, err := fn()
 		s.mu.Lock()
 		defer s.mu.Unlock()
-		s.job.State, s.job.Message, s.job.Ended = JobOK, msg, now().Unix()
+		s.job.State, s.job.Message, s.job.Ended = JobOK, shown(msg), now().Unix()
 		if err != nil {
-			s.job.State, s.job.Message = JobError, err.Error()
+			s.job.State, s.job.Message = JobError, shown(err.Error())
 		}
 		s.busy = false
 	}()
 	return nil
+}
+
+// shown makes msg a message the shell shows: it blanks every message that is
+// not wire.ValidText of at most wire.MaxMessageText (core.js,
+// softenBackupList), and a reason of errors.Join spans lines, a file name may
+// hold anything. So every rune ValidText refuses, a byte of broken UTF-8 too,
+// becomes a space, and a message too long is cut at a rune and ends with "…".
+// A message that ends with OpenText keeps that sentence whole: it is cut
+// before it.
+func shown(msg string) string {
+	msg = strings.Map(func(r rune) rune {
+		if r == utf8.RuneError || !unicode.IsPrint(r) {
+			return ' '
+		}
+		return r
+	}, msg)
+	if len(msg) <= wire.MaxMessageText {
+		return msg
+	}
+	tail := ""
+	if open := ". " + OpenText; strings.HasSuffix(msg, open) {
+		tail, msg = open, strings.TrimSuffix(msg, open)
+	}
+	cut := wire.MaxMessageText - len(tail) - len("…")
+	for !utf8.RuneStart(msg[cut]) {
+		cut--
+	}
+	return msg[:cut] + "…" + tail
 }
 
 // Last answers the running or the last job.

@@ -5,11 +5,16 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
+	"math"
 	"os"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/sorglos-it/cirrodesk/shared/wire"
 )
 
 func newStore(t *testing.T, free int64) *Store {
@@ -94,11 +99,11 @@ func TestPruneKeepsSevenAndAWeek(t *testing.T) {
 		runs = append(runs, writeRun(t, s, start.Add(time.Duration(i)*24*time.Hour)))
 	}
 	// Ten runs, but the oldest is not a week old yet: none goes.
-	gone, _, err := s.Prune(start.Add(6 * 24 * time.Hour))
+	gone, _, _, err := s.Prune(start.Add(6 * 24 * time.Hour))
 	if err != nil || len(gone) != 0 {
 		t.Fatalf("within a week: removed %v, %v", gone, err)
 	}
-	gone, _, err = s.Prune(start.Add(30 * 24 * time.Hour))
+	gone, _, _, err = s.Prune(start.Add(30 * 24 * time.Hour))
 	if err != nil || len(gone) != 3 || gone[0] != runs[2] {
 		t.Fatalf("a month later: removed %v, %v", gone, err)
 	}
@@ -117,13 +122,13 @@ func TestQuickRunsDoNotPushTheGoodOnesOut(t *testing.T) {
 		writeRun(t, s, now.Add(time.Duration(i)*time.Second))
 	}
 	// Seven runs, the good one old: it stays, because only six are newer.
-	if gone, _, _ := s.Prune(now); len(gone) != 0 {
+	if gone, _, _, _ := s.Prune(now); len(gone) != 0 {
 		t.Fatalf("removed %v", gone)
 	}
 	writeRun(t, s, now.Add(time.Minute))
 	// Now seven newer ones exist and the good one is older than a week: it may
 	// go - which is why seven fast runs alone still need a week to do harm.
-	if gone, _, _ := s.Prune(now); len(gone) != 1 || gone[0] != good {
+	if gone, _, _, _ := s.Prune(now); len(gone) != 1 || gone[0] != good {
 		t.Fatalf("removed %v", gone)
 	}
 }
@@ -218,9 +223,9 @@ func TestPruneRemovesAbortedRuns(t *testing.T) {
 		t.Log("no symlink on this system")
 	}
 
-	gone, aborted, err := s.Prune(now)
-	if err != nil || len(gone) != 0 {
-		t.Fatalf("complete runs removed %v, %v", gone, err)
+	gone, aborted, failed, err := s.Prune(now)
+	if err != nil || len(gone) != 0 || failed != 0 {
+		t.Fatalf("complete runs removed %v, %d failed, %v", gone, failed, err)
 	}
 	if len(aborted) != 2 || aborted[0] != cut || aborted[1] != empty {
 		t.Fatalf("aborted runs removed %v, want %s and %s", aborted, cut, empty)
@@ -271,14 +276,89 @@ func TestPruneLeavesWhatItCannotRead(t *testing.T) {
 	if err := os.Chmod(filepath.Join(s.Dir(), unasked), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	gone, aborted, err := s.Prune(now)
-	if err != nil || len(gone) != 0 || len(aborted) != 0 {
-		t.Fatalf("removed %v and %v, %v", gone, aborted, err)
+	gone, aborted, failed, err := s.Prune(now)
+	if err != nil || len(gone) != 0 || len(aborted) != 0 || failed != 0 {
+		t.Fatalf("removed %v and %v, %d failed, %v", gone, aborted, failed, err)
 	}
 	for _, r := range []string{unlisted, unasked} {
 		if _, err := os.Lstat(filepath.Join(s.Dir(), r)); err != nil {
 			t.Errorf("%s did not stay: %v", r, err)
 		}
+	}
+}
+
+// A run Prune cannot remove stops it not (K1): the others still go, failed
+// counts what stayed and err names each with its reason. Tidy turns that into
+// the part of a run's message, which fails no run.
+func TestPruneGoesOnPastWhatItCannotRemove(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs modes that keep the owner out: not on Windows, not as root")
+	}
+	s := newStore(t, 1<<40)
+	now := time.Now()
+	start := now.Add(-40 * 24 * time.Hour)
+	var runs []string
+	for i := range Keep + 2 {
+		runs = append(runs, writeRun(t, s, start.Add(time.Duration(i)*24*time.Hour)))
+	}
+	// Two runs without an index, a day old: one of them stays put.
+	at := start.Add(-24 * time.Hour)
+	stuck, cut := RunName(at), RunName(at.Add(time.Second))
+	for _, r := range []string{stuck, cut} {
+		if _, err := s.Begin(r); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(s.Dir(), r, "part"), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		age(t, s, r, now.Add(-AbortedAge-time.Hour))
+	}
+	// Readable but not writable: nothing in them can be unlinked. Given back
+	// before t.TempDir removes the folder.
+	for _, r := range []string{runs[0], stuck} {
+		dir := filepath.Join(s.Dir(), r)
+		t.Cleanup(func() { os.Chmod(dir, 0o700) })
+		if err := os.Chmod(dir, 0o500); err != nil {
+			t.Fatal(err)
+		}
+	}
+	gone, aborted, failed, err := s.Prune(now)
+	if len(gone) != 1 || gone[0] != runs[1] || len(aborted) != 1 || aborted[0] != cut || failed != 2 {
+		t.Fatalf("removed %v and %v, %d failed", gone, aborted, failed)
+	}
+	if !errors.Is(err, fs.ErrPermission) || !strings.Contains(err.Error(), runs[0]+": ") ||
+		!strings.Contains(err.Error(), stuck+": ") {
+		t.Fatalf("the reasons do not name both runs: %v", err)
+	}
+	for _, r := range []string{runs[0], stuck} {
+		if _, err := os.Lstat(filepath.Join(s.Dir(), r)); err != nil {
+			t.Errorf("%s: %v", r, err)
+		}
+	}
+	msg, err := s.Tidy(now)
+	if msg != ", 2 ältere ließen sich nicht aufräumen" || err == nil {
+		t.Fatalf("tidy: %q, %v", msg, err)
+	}
+}
+
+func TestTidySaysWhatItRemoved(t *testing.T) {
+	s := newStore(t, 1<<40)
+	now := time.Now()
+	start := now.Add(-40 * 24 * time.Hour)
+	for i := range Keep + 2 {
+		writeRun(t, s, start.Add(time.Duration(i)*24*time.Hour))
+	}
+	cut := RunName(start.Add(-24 * time.Hour))
+	if _, err := s.Begin(cut); err != nil {
+		t.Fatal(err)
+	}
+	age(t, s, cut, now.Add(-AbortedAge-time.Hour))
+	msg, err := s.Tidy(now)
+	if msg != ", 2 ältere Sicherungen gelöscht, 1 abgebrochene Sicherungen entfernt" || err != nil {
+		t.Fatalf("%q, %v", msg, err)
+	}
+	if msg, err := s.Tidy(now); msg != "" || err != nil {
+		t.Fatalf("nothing left to remove: %q, %v", msg, err)
 	}
 }
 
@@ -374,6 +454,110 @@ func TestOneJobAtATime(t *testing.T) {
 		time.Sleep(time.Millisecond)
 	}
 	t.Fatal("the job did not end")
+}
+
+// finish runs fn as a job of a fresh slot and answers the job once it ended.
+func finish(t *testing.T, fn func() (string, error)) Job {
+	t.Helper()
+	var s Slot
+	if err := s.Start(Job{Kind: "backup", Run: "r"}, time.Now, fn); err != nil {
+		t.Fatal(err)
+	}
+	for range 1000 {
+		if j, _ := s.Last(); j.State != JobRunning {
+			return j
+		}
+		time.Sleep(time.Millisecond)
+	}
+	t.Fatal("the job did not end")
+	return Job{}
+}
+
+// The shell blanks a message that is not wire.ValidText of at most
+// wire.MaxMessageText, so a job's message always is, whichever way it ended.
+func TestAJobsMessageIsShown(t *testing.T) {
+	shell := func(t *testing.T, j Job) {
+		t.Helper()
+		if !wire.ValidText(j.Message, wire.MaxMessageText) {
+			t.Fatalf("the shell does not show %q (%d bytes)", j.Message, len(j.Message))
+		}
+	}
+	t.Run("an error with a file name of a line break and 300 bytes", func(t *testing.T) {
+		name := strings.Repeat("x", 150) + "\n" + strings.Repeat("y", 149)
+		j := finish(t, func() (string, error) {
+			return "", fmt.Errorf("%s: %w", name, fs.ErrPermission)
+		})
+		shell(t, j)
+		if j.State != JobError || !strings.HasPrefix(j.Message, strings.Repeat("x", 150)+" y") ||
+			!strings.HasSuffix(j.Message, "…") {
+			t.Fatalf("%+v", j)
+		}
+	})
+	t.Run("a run of numbers near int64 that ends with the warning", func(t *testing.T) {
+		const big = math.MaxInt64
+		msg := fmt.Sprintf("%d Teile gesichert, %d ältere Sicherungen gelöscht, %d abgebrochene Sicherungen entfernt, "+
+			"%d ältere ließen sich nicht aufräumen", big, big, big, big) + ". " + OpenText
+		j := finish(t, func() (string, error) { return msg, nil })
+		shell(t, j)
+		if j.State != JobOK || !strings.HasPrefix(j.Message, fmt.Sprint(big)+" Teile gesichert") ||
+			!strings.HasSuffix(j.Message, "…. "+OpenText) {
+			t.Fatalf("%+v", j)
+		}
+	})
+	t.Run("broken UTF-8", func(t *testing.T) {
+		j := finish(t, func() (string, error) { return "", errors.New("Datei \xff\xfe.txt fehlt") })
+		shell(t, j)
+		if j.Message != "Datei   .txt fehlt" {
+			t.Fatalf("%q", j.Message)
+		}
+	})
+}
+
+func TestShown(t *testing.T) {
+	open := ". " + OpenText
+	umlauts := strings.Repeat("ä", 200) // 400 bytes, no rune may be split
+	for _, c := range []struct{ in, want string }{
+		{"", ""},
+		{"3 Teile gesichert", "3 Teile gesichert"},
+		{"a\tb\r\nc d​e\x00", "a b  c d e "},
+		{strings.Repeat("a", wire.MaxMessageText), strings.Repeat("a", wire.MaxMessageText)},
+		{strings.Repeat("a", wire.MaxMessageText+1), strings.Repeat("a", wire.MaxMessageText-3) + "…"},
+		{umlauts, strings.Repeat("ä", 126) + "…"},
+		{"x" + umlauts, "x" + strings.Repeat("ä", 126) + "…"},
+		{umlauts + open, strings.Repeat("ä", (wire.MaxMessageText-len(open)-3)/2) + "…" + open},
+		{"kurz" + open, "kurz" + open},
+		// Only a sentence at the very end is the warning.
+		{open + strings.Repeat("a", 200), (open + strings.Repeat("a", 200))[:wire.MaxMessageText-3] + "…"},
+	} {
+		got := shown(c.in)
+		if got != c.want {
+			t.Errorf("%q: %q, want %q", c.in, got, c.want)
+		}
+		if c.in != "" && !wire.ValidText(got, wire.MaxMessageText) {
+			t.Errorf("%q: %q is not shown", c.in, got)
+		}
+	}
+}
+
+func FuzzShown(f *testing.F) {
+	for _, s := range []string{"", "a\nb", "\xff\xfe", strings.Repeat("ä", 200), strings.Repeat("a", 300) + ". " + OpenText} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, in string) {
+		got := shown(in)
+		if in == "" {
+			if got != "" {
+				t.Fatalf("%q", got)
+			}
+			return
+		}
+		if !wire.ValidText(got, wire.MaxMessageText) {
+			t.Fatalf("%q: %q (%d bytes)", in, got, len(got))
+		}
+		if open := ". " + OpenText; strings.HasSuffix(in, open) && !strings.HasSuffix(got, open) {
+			t.Fatalf("%q lost the warning: %q", in, got)
+		}
+	})
 }
 
 func TestOneJobPerFolder(t *testing.T) {

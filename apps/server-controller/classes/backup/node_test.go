@@ -334,6 +334,38 @@ func TestARunSaysWhatItRemovedAndWarns(t *testing.T) {
 	}
 }
 
+// An older run that cannot be removed fails no run (K1): the run is complete,
+// its message counts what stayed, the log says why.
+func TestARunThatCannotTidyIsOK(t *testing.T) {
+	if runtime.GOOS == "windows" || os.Geteuid() == 0 {
+		t.Skip("needs modes that keep the owner out: not on Windows, not as root")
+	}
+	s := newNode(t, "1.0.0")
+	stuck := filepath.Join(s.n.Store.Dir(), "2026-12-01T030000Z")
+	old := time.Date(2026, 12, 1, 3, 0, 0, 0, time.UTC) // the clock of newNode is days later
+	write(t, filepath.Join(stuck, "part"), "x")
+	os.Chtimes(filepath.Join(stuck, "part"), old, old)
+	os.Chtimes(stuck, old, old)
+	t.Cleanup(func() { os.Chmod(stuck, 0o700) })
+	if err := os.Chmod(stuck, 0o500); err != nil {
+		t.Fatal(err)
+	}
+	var log bytes.Buffer
+	was := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	t.Cleanup(func() { slog.SetDefault(was) })
+	if _, err := s.n.Backup(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	j := wait(t, s.n)
+	if j.State != core.JobOK || !strings.Contains(j.Message, ", 1 ältere ließen sich nicht aufräumen") {
+		t.Fatalf("%+v", j)
+	}
+	if w := log.String(); !strings.Contains(w, "level=WARN") || !strings.Contains(w, "2026-12-01T030000Z") {
+		t.Fatalf("no warning with the run: %q", w)
+	}
+}
+
 // An inactive app is in a run, but restore-app refuses it until it is
 // active again (ErrInactive): nothing is unlocked, stopped, written or
 // started, so its folder never holds a swap that activating would not
@@ -418,8 +450,13 @@ func TestALockedInactiveApp(t *testing.T) {
 func TestSkippedAppsKeepTheMessageValid(t *testing.T) {
 	// skip makes ids inactive apps of the stand whose data stays locked
 	// with a reason that spans lines, and answers the message of a run.
-	skip := func(t *testing.T, ids ...string) string {
+	skip := func(t *testing.T, open bool, ids ...string) string {
 		s := newNode(t, "1.0.0")
+		if open && runtime.GOOS != "windows" { // there every folder reads as open
+			if err := os.Chmod(s.n.Store.Dir(), 0o770); err != nil {
+				t.Fatal(err)
+			}
+		}
 		rows := s.n.Apps.(apps)
 		for _, id := range ids {
 			if !wire.ValidAppID(id) {
@@ -439,7 +476,7 @@ func TestSkippedAppsKeepTheMessageValid(t *testing.T) {
 	}
 	t.Run("three with a reason of errors.Join", func(t *testing.T) {
 		// inactive is the third, already in the stand.
-		msg := skip(t, "org.sorglos.b", "org.sorglos.c")
+		msg := skip(t, false, "org.sorglos.b", "org.sorglos.c")
 		if !strings.Contains(msg, ": org.sorglos.b, org.sorglos.c, "+inactive) {
 			t.Fatalf("the first app is not named: %q", msg)
 		}
@@ -449,7 +486,7 @@ func TestSkippedAppsKeepTheMessageValid(t *testing.T) {
 		for c := range "bcdefg" {
 			ids = append(ids, "org.sorglos."+strings.Repeat("a", 86)+"."+string(rune('b'+c)))
 		}
-		msg := skip(t, ids...)
+		msg := skip(t, false, ids...)
 		want := `: org\.sorglos\.a+\.b(, org\.sorglos\.a+\.[a-z])* und \d+ weitere$`
 		if runtime.GOOS == "windows" {
 			// Every folder reads as open there: the warning comes last and
@@ -458,6 +495,25 @@ func TestSkippedAppsKeepTheMessageValid(t *testing.T) {
 		}
 		if !regexp.MustCompile(want).MatchString(msg) {
 			t.Fatalf("the message does not end with the rest counted: %q", msg)
+		}
+	})
+	// The list gets the room the rest of the message and the warning leave
+	// it, no more: the warning stays whole, and the last net (backup.Slot)
+	// cuts nothing, the list counts the rest.
+	t.Run("many long ids and an open folder", func(t *testing.T) {
+		open := ". " + backup.OpenText
+		head, rest := ", inaktive Apps nicht gesichert: ", " und 6 weitere"
+		room := wire.MaxMessageText - len("2 Teile gesichert") - len(open)
+		// The first id, the smallest, fills the room to the byte; then five
+		// of 100 bytes and the inactive app of the stand.
+		first := "org.sorglos." + strings.Repeat("a", room-len(head)-len(rest)-len("org.sorglos..b")) + ".b"
+		ids := []string{first}
+		for c := range "cdefg" {
+			ids = append(ids, "org.sorglos."+strings.Repeat("a", 86)+"."+string(rune('c'+c)))
+		}
+		msg := skip(t, true, ids...)
+		if len(msg) != wire.MaxMessageText || !strings.HasSuffix(msg, head+first+rest+open) {
+			t.Fatalf("%q (%d bytes)", msg, len(msg))
 		}
 	})
 }
