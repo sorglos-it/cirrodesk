@@ -13,6 +13,7 @@ import { test, expect } from "@playwright/test";
 //   /nobody  announces 500 bytes, sends none, then FIN
 //   /reset   sends the head and a few bytes, then RST
 //   /ok      a whole answer
+//   /never   takes the request and never answers
 //
 // MEASURED before the fix: /short and /nobody left the browser's answer open
 // for good (pipe() never ends it once Node has dropped the cut answer without
@@ -27,11 +28,16 @@ import { test, expect } from "@playwright/test";
 const MOCK = fileURLToPath(new URL("./api.js", import.meta.url));
 const HEAD = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Type: text/html\r\n";
 
+// arrived resolves when the stand-in has a request for /never: the mock has
+// passed it on, so whatever the client does next happens while PHP is silent.
+let arrived = () => {};
+
 function standIn() {
   const server = createServer((s) => {
     s.on("error", () => {});
     s.once("data", (chunk) => {
       const path = chunk.toString("latin1").split(" ")[1];
+      if (path.startsWith("/never?")) { arrived(); return; }
       if (path === "/ok") { s.end(HEAD + "Content-Length: 2\r\n\r\nok"); return; }
       s.write(HEAD + "Content-Length: 500\r\n\r\n" + (path === "/nobody" ? "" : "<!doctype html>"));
       setTimeout(() => (path === "/reset" ? s.resetAndDestroy() : s.end()), 50);
@@ -70,7 +76,8 @@ async function startMock(phpPort) {
     env: { ...process.env, CD_MOCK_PORT: String(port), CD_PHP_PORT: String(phpPort) },
     stdio: ["ignore", "pipe", "pipe"],
   });
-  child.stderr.resume();
+  child.stderr.setEncoding("utf8");
+  child.stderr.on("data", (c) => { stderr += c; });
   await new Promise((ok, fail) => {
     child.stdout.on("data", (c) => { if (String(c).includes("mock api on")) ok(); });
     child.once("exit", () => fail(new Error("the mock did not start")));
@@ -79,6 +86,7 @@ async function startMock(phpPort) {
 }
 
 let php, mock;
+let stderr = "";
 test.beforeAll(async () => {
   php = await standIn();
   mock = await startMock(php.address().port);
@@ -100,4 +108,31 @@ test("a reset after the head leaves the mock standing for the next request", asy
   expect(await get(mock.port, "/reset")).toBe("error");
   expect(mock.child.exitCode, "the mock is still running").toBe(null);
   expect(await get(mock.port, "/ok")).toBe("200 ok");
+});
+
+// U28: an answer to the browser that closes without "finish" leaves one line
+// in stderr, which is the job log. The clean request goes first, so a line it
+// wrote would stand in the pipe BEFORE the one for /never: once that one is
+// here, every line written before it is here too - shown by order, not by
+// waiting for a silence.
+test("an answer the client gave up on leaves exactly one line, a whole one none", async () => {
+  const from = stderr.length;
+  expect(await get(mock.port, "/ok")).toBe("200 ok");
+  const there = new Promise((ok) => { arrived = ok; });
+  const r = request({ host: "127.0.0.1", port: mock.port, path: "/never?secret=1" });
+  r.on("error", () => {});
+  r.end();
+  await there;
+  const line = new Promise((ok) => {
+    const look = () => { if (stderr.includes(" GET /never ")) { mock.child.stderr.off("data", look); ok(); } };
+    mock.child.stderr.on("data", look);
+    look();
+  });
+  r.destroy();
+  await line;
+  const lines = stderr.split("\n");
+  expect(lines.filter((l) => l.includes(" GET /ok ")), "a whole answer writes nothing").toEqual([]);
+  const never = stderr.slice(from).split("\n").filter((l) => l.includes("/never"));
+  expect(never).toHaveLength(1);
+  expect(never[0]).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z proxy: closed without finish GET \/never req \d\d:\d\d:\d\d\.\d{3} php-head - php-end - php-error - bytesWritten \d+$/);
 });
