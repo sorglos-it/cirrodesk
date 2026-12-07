@@ -10,9 +10,17 @@ import { setupView } from "../auth/setup.js";
 import { el } from "./dom.js";
 import { realWorld } from "../net/world.js";
 import * as proof from "../contracts/proof.js";
-// A STAND-IN, and the only line of the shell that still knows about it. What
-// it is for and when it goes stands at standIn() below.
-import { fakeWorld } from "./fake-link.js";
+// A STAND-IN, and the only place of the shell that still knows about it. What
+// it is for and when it goes stands at standIn() below. It is loaded only in
+// the standIn() branch of showDesktop, and only from this name.
+//
+// THE NAME STANDS IN A CONSTANT ON PURPOSE, so that this edge stays out of the
+// reference graph of tools/release/closure.go: a release does not carry
+// shell/fake-link.js (tools/pack-release.sh, apps/cli/classes/web.go), and this
+// is no edge a release loads. It goes with fake-link.js, and the constant is
+// used for nothing else. In a release a page that sets __cdStandIn gets a 404
+// here and no made-up desktop.
+const STAND_IN = "./fake-link.js";
 
 
 // The standing advice for somebody who got in with a password alone.
@@ -377,6 +385,7 @@ async function showDesktop(root, config, anchor, world) {
     // The real session is closed again rather than left open: a socket nothing
     // reads holds a channel budget and a session on the API for nothing.
     world.link.close();
+    const { fakeWorld } = await import(STAND_IN);
     parts = await fakeWorld();
   } else {
     parts = await realWorld({

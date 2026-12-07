@@ -38,7 +38,7 @@ import (
 // that an action added to the contract cannot quietly join it:
 // TestEveryStoreActionIsServedAfterBuild holds every name in here against
 // core.All().
-var notServedHere = []string{core.ActDeleteData, core.ActInstall, core.ActMigrate, core.ActStage, core.ActLicense}
+var notServedHere = []string{core.ActInstall, core.ActMigrate, core.ActStage, core.ActLicense}
 
 // TestEveryStoreActionIsServedAfterBuild measures the wiring and not a
 // comment: Build has to hand the dispatcher both seams, so that every action

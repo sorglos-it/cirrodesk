@@ -11,6 +11,7 @@ import * as core from "../contracts/core.js";
 import { Win, minSize } from "./window.js";
 import { storeApp } from "../apps/store.js";
 import { usersApp } from "../apps/users.js";
+import { backupApp } from "../apps/backup.js";
 import { totpApp } from "./totp.js";
 import { UICache, openAppUI } from "./appframe.js";
 import { iconName, fillGlyph } from "./icon.js";
@@ -48,6 +49,7 @@ const BUILTIN = {
   __proto__: null,
   "cd.store": storeApp,
   "cd.users": usersApp,
+  "cd.backup": backupApp,
 };
 
 // tintOf picks one of the six by the app's id. A sum of the characters, which

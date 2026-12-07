@@ -60,7 +60,7 @@
     if (m.op === "data" && s && s.onData) s.onData(m.data);
     if (m.op === "closed" && s) {
       streams.delete(m.id);
-      if (s.onClose) s.onClose(m.status, m.message);
+      if (s.onClose) s.onClose(m.status, m.message, typeof m.code === "string" ? m.code : "");
     }
   });
 
@@ -109,7 +109,9 @@
       });
     },
     // open asks for a channel that stays open: write and end send, onData and
-    // onClose are called as answers arrive.
+    // onClose are called as answers arrive. onClose gets the status ("ok" or
+    // not), the sentence, and the code of the contract ("E_IDLE" and the
+    // like; "" where there is none) - the code is what to branch on.
     open: function (service, action, params) {
       var id = send("open", { service: service, action: action, params: params });
       var s = {

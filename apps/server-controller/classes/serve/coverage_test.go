@@ -15,12 +15,12 @@ import (
 // until this case existed nothing failed when a controller refused an action
 // that the API and the shell call - which is how these four went unnoticed
 // (coverage check of 06.12.2026, cd-saetze-kernaktionen.md).
-var notServedYet = map[string]string{
-	core.ActDeactivate: "cd-zaehler, ctl-entfernen",
-	core.ActUninstall:  "cd-zaehler, ctl-entfernen",
-	core.ActDeleteData: "cd-zaehler, ctl-entfernen",
-	core.ActLicense:    "cd-migrate, ctl-lizenz",
-}
+//
+// Keyed by the action name alone, which holds while the names of service
+// controller are unique across apps (trust in cd.users, the rest in cd.store);
+// a second app with a controller action of the same name needs a key of app,
+// service and name, as serve.go's name has, or one exception would cover both.
+var notServedYet = map[string]string{}
 
 // TestEveryControllerActionOfTheContractIsServed holds every action of
 // service controller in core.All against a server wired with everything it
@@ -28,7 +28,8 @@ var notServedYet = map[string]string{
 // notServedYet. An exception that is served by now, or that names no
 // controller action, fails too, so the list cannot outlive its reason.
 func TestEveryControllerActionOfTheContractIsServed(t *testing.T) {
-	s := New(Deps{Installer: &fakeInstaller{}, Updater: &fakeUpdater{}})
+	s := New(Deps{Installer: &fakeInstaller{}, Updater: &fakeUpdater{}, Backup: &fakeBackup{},
+		Remover: &fakeRemover{}})
 	controller := map[string]bool{}
 	for _, a := range core.All() {
 		if a.Service != core.ServiceController {

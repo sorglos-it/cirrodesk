@@ -21,32 +21,32 @@ import (
 	"github.com/sorglos-it/cirrodesk/shared/wire"
 )
 
-// termApp is the app a root task of these cases names. Nothing has to be
-// installed for it: cd.store/controller/delete-data is a core action of
-// service controller with no handler, so the API forwards it without reading
-// an app row.
+// termApp is the app a root task of these cases names. Nothing is installed
+// for it, and nothing has to be: a delete-data of an app this API holds no row
+// of is done already, so the sound task answers ok (see rootOpen).
 const termApp = "org.sorglos.terminal"
 
 // rootOpen is the channel every task attack is measured on, and the action was
 // picked, measured, and then picked again:
 //
 // It has to be a ROOT action of service controller, so that the way to it runs
-// through task.Check. And it has to be one coreapp.registerStore does NOT
-// register a handler for, so that the channel ends in package relay: no tunnel
-// is open in a test, so a channel that got all the way through ends with
-// E_UNREACHABLE -- a code no wall before the relay answers, which is what
-// makes "the way was open" measurable instead of asserted.
+// through task.Check, and a CRITICAL one, so that the re-confirmation is
+// judged under attack too: delete-data is core.Critical, and without the
+// confirmation task.Check answers ErrConfirm and the channel ends with
+// E_CONFIRM before anything of the task is judged -- measured.
 //
-// cd.store/controller/delete-data is such an action. The deactivate action
-// was, until the strand that wired the cd.store handlers landed; with a
-// handler the same sound task answers E_NOTFOUND, because the app of the task
-// is not installed. Measured, and the reason the reachability check earns its
-// lines: the wall moved while this file was being written, and the check said
-// so instead of the attacks quietly measuring the new wall.
+// What makes "the way was open" measurable is the answer of the sound task.
+// Until 06.12.2026 delete-data had no handler and went to package relay,
+// which ends it with E_UNREACHABLE because no controller is paired. Since then
+// coreapp.storeDeleteData serves it, and for termApp, of which this API holds
+// no row, it answers ok WITHOUT calling the controller (appstore.DeleteData:
+// no row means the controller deleted already). So the sound task answers ""
+// -- and every attack below expects one exact refusal code, never "anything
+// but ok", so an empty answer cannot pass for a refusal.
 //
-// The confirmation is not decoration either: delete-data is core.Critical, so
-// without it task.Check answers ErrConfirm and the channel ends with
-// E_CONFIRM before anything of the task is judged -- also measured.
+// The wall moved once before, for deactivate, when the cd.store handlers were
+// wired; the reachability checks said so instead of quietly measuring the new
+// wall. With the handler in place this one does not move with the next one.
 func (a *api) rootOpen(t *testing.T, env *sign.Envelope) wire.Open {
 	t.Helper()
 	pr := a.Admin.Prove(sign.PurposeConfirm, env.Payload)
@@ -192,12 +192,11 @@ func TestForgedSignaturesAreRefused(t *testing.T) {
 			t.Fatalf("the forged task answered %q, want %q", got, wire.CodeVerify)
 		}
 		// Reachability: the same channel with the admin's own signature goes
-		// all the way to package relay, which ends it with E_UNREACHABLE
-		// because no controller is paired. No wall before the relay answers
-		// that code.
+		// all the way to storeDeleteData, which answers ok (see rootOpen). No
+		// wall before it answers ok.
 		good := a.Task(t, rootTask(t, termApp, 0x42))
-		if got := a.callCode(t, a.rootOpen(t, good)); got != wire.CodeUnreachable {
-			t.Fatalf("the signed task answered %q, want %q", got, wire.CodeUnreachable)
+		if got := a.callCode(t, a.rootOpen(t, good)); got != "" {
+			t.Fatalf("the signed task answered %q, want ok", got)
 		}
 	})
 
@@ -278,9 +277,9 @@ func TestReplayedMessagesDoNothing(t *testing.T) {
 
 	t.Run("task ID", func(t *testing.T) {
 		tk := rootTask(t, termApp, 0x51)
-		// Reachability: the first use of the ID reaches the relay.
-		if got := a.callCode(t, a.rootOpen(t, a.Task(t, tk))); got != wire.CodeUnreachable {
-			t.Fatalf("the first use answered %q, want %q", got, wire.CodeUnreachable)
+		// Reachability: the first use of the ID reaches storeDeleteData.
+		if got := a.callCode(t, a.rootOpen(t, a.Task(t, tk))); got != "" {
+			t.Fatalf("the first use answered %q, want ok", got)
 		}
 		// The replay. The task is signed again over the same ID, so the
 		// signature is sound and only the one-time value can refuse it.
@@ -390,14 +389,14 @@ func TestForeignLicenseDoesNotOpenAnApp(t *testing.T) {
 // the OPEN.
 //
 // The reachability check is the untouched task of the same channel, which
-// reaches the relay (E_UNREACHABLE).
+// reaches storeDeleteData and answers ok.
 func TestChangedParametersBreakTheChannel(t *testing.T) {
 	a := newAPI(t)
 
 	// Reachability first: the untouched task of this channel, with no
-	// parameters beside it, reaches the relay.
-	if got := a.callCode(t, a.rootOpen(t, a.Task(t, rootTask(t, termApp, 0x63)))); got != wire.CodeUnreachable {
-		t.Fatalf("the untouched task answered %q, want %q", got, wire.CodeUnreachable)
+	// parameters beside it, reaches storeDeleteData.
+	if got := a.callCode(t, a.rootOpen(t, a.Task(t, rootTask(t, termApp, 0x63)))); got != "" {
+		t.Fatalf("the untouched task answered %q, want ok", got)
 	}
 
 	t.Run("the payload of the task", func(t *testing.T) {
@@ -457,8 +456,7 @@ func TestChangedParametersBreakTheChannel(t *testing.T) {
 // NOT MEASURED, and the plan asks for it: the second half of the attack, "an
 // end-to-end stream without the controller's end counts as cut short". That
 // needs a controller on the far side of a tunnel, and nothing in this package
-// pairs one -- which is the same gap that makes E_UNREACHABLE the reachability
-// wall everywhere else here. It stays open.
+// pairs one. It stays open.
 func TestTruncatedDataIsAnError(t *testing.T) {
 	key := bytes.Repeat([]byte{0x9}, 32)
 	plain := testPackage(t)

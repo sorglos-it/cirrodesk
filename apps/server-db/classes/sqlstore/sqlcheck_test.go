@@ -1470,68 +1470,95 @@ func hasOnceUse(p *pkgSource) bool {
 // and the index behind it is what holds the promise then.
 func TestTheNameCheckSitsInTheTransaction(t *testing.T) {
 	p := readPackage(t, ".")
-	lit, found := txBodyOf(p, "UserPut")
+	// userWrite holds the transaction of UserPut and of UserLogin, which
+	// both hand it on; the literal it gives write is the one read here.
+	lit, found := txBodyOf(p, "userWrite")
 	if !found {
-		t.Fatal("no UserPut was read at all, so this test measured nothing")
+		t.Fatal("no userWrite was read at all, so this test measured nothing")
 	}
 	if lit == nil {
-		t.Fatal("UserPut gives write no function literal, so there is no transaction to read here")
+		t.Fatal("userWrite gives write no function literal, so there is no transaction to read here")
 	}
+	for _, name := range []string{"userIDOf", "userIDOfLocked"} {
+		if !nameCheckHolds(t, p, lit, name) {
+			t.Errorf("the check through %s does not hold", name)
+		}
+	}
+}
+
+// nameCheckHolds is TestTheNameCheckSitsInTheTransaction for one of the two
+// reads of the name, the plain one and the one that holds the row
+// (Dialect.RowLock): whichever a database takes has to stand where the other
+// stands.
+func nameCheckHolds(t *testing.T, p *pkgSource, lit *ast.FuncLit, name string) bool {
+	t.Helper()
 	at := func(pos token.Pos) string { return p.fset.Position(pos).String() }
 	inside := func(pos token.Pos) bool { return pos > lit.Pos() && pos < lit.End() }
-	if !constDeclared(p, "userIDOf") {
-		t.Fatal("userIDOf is not declared any more: nothing asks whose the name is")
+	if !constDeclared(p, name) {
+		t.Errorf("%s is not declared any more: nothing asks whose the name is", name)
+		return false
 	}
-	read, update, insert := constUses(p, "userIDOf"), constUses(p, "userUpdate"), constUses(p, "userInsert")
+	read, update, insert := constUses(p, name), constUses(p, "userUpdate"), constUses(p, "userInsert")
 	if len(update) == 0 || len(insert) == 0 || !inside(update[0]) || !inside(insert[0]) {
-		t.Fatalf("%s: the literal UserPut gives write holds neither of its two writes, "+
+		t.Errorf("%s: the literal userWrite gives write holds neither of its two writes, "+
 			"so this test read the wrong one", at(lit.Pos()))
+		return false
 	}
 	switch {
 	case len(read) == 0:
-		t.Fatalf("%s: userIDOf is named nowhere, so nothing asks whose the name is before the write",
-			at(lit.Pos()))
+		t.Errorf("%s: %s is named nowhere, so nothing asks whose the name is before the write",
+			at(lit.Pos()), name)
+		return false
 	case len(read) > 1:
-		t.Fatalf("%s: userIDOf is asked in %d places, and this test can say of none of them "+
-			"that it is the one in front of the write", at(read[0]), len(read))
+		t.Errorf("%s: %s is asked in %d places, and this test can say of none of them "+
+			"that it is the one in front of the write", at(read[0]), name, len(read))
+		return false
 	case !inside(read[0]):
-		t.Fatalf("%s: the name is asked about outside the transaction UserPut writes in, "+
+		t.Errorf("%s: the name is asked about outside the transaction userWrite writes in, "+
 			"so a second writer fits between the question and the write", at(read[0]))
+		return false
 	case read[0] > update[0]:
-		t.Fatalf("%s: the name is asked about after the write, not in front of it", at(read[0]))
+		t.Errorf("%s: the name is asked about after the write, not in front of it", at(read[0]))
+		return false
 	}
 	tx := txParamOf(p, lit)
 	if tx == nil {
-		t.Fatalf("%s: the literal UserPut gives write takes no transaction of its own under a name, "+
+		t.Errorf("%s: the literal userWrite gives write takes no transaction of its own under a name, "+
 			"so nothing here can say what the question is asked of", at(lit.Pos()))
+		return false
 	}
 	call := callCarrying(lit, read[0])
 	switch {
 	case call == nil:
-		t.Fatalf("%s: userIDOf is no argument of a call, so nothing asks it", at(read[0]))
+		t.Errorf("%s: %s is no argument of a call, so nothing asks it", at(read[0]), name)
+		return false
 	case receiverOf(p, call) != tx:
-		t.Fatalf("%s: the name is asked of %s and not of the *sql.Tx this literal was handed. "+
+		t.Errorf("%s: the name is asked of %s and not of the *sql.Tx this literal was handed. "+
 			"Anything else runs on a connection of its own and cannot even see this transaction, "+
 			"so every other writer fits between the question and the write; a second name "+
 			"holding this very transaction is refused here too, because this reads the "+
 			"parameter and follows nothing",
 			at(call.Pos()), types.ExprString(call.Fun))
+		return false
 	}
 	switch st := statementOf(lit, read[0]); {
 	case st == nil:
-		t.Fatalf("%s: the question stands inside a function literal of its own, so where it is "+
+		t.Errorf("%s: the question stands inside a function literal of its own, so where it is "+
 			"written says nothing about when it runs", at(read[0]))
+		return false
 	case isLaterThanItLooks(st):
-		t.Fatalf("%s: the question is deferred, so it runs after the write however far in front "+
+		t.Errorf("%s: the question is deferred, so it runs after the write however far in front "+
 			"of it it is written", at(st.Pos()))
+		return false
 	}
 	for _, pos := range invalidReturns(p, lit) {
 		if pos > read[0] && pos < update[0] {
-			return
+			return true
 		}
 	}
 	t.Errorf("%s: nothing between the question and the write answers dbapi.ErrInvalid, "+
 		"so the answer to a name that belongs to another ID is left to the index alone", at(read[0]))
+	return false
 }
 
 // txBodyOf is the transaction of a method: the function literal it gives
@@ -1949,5 +1976,29 @@ func TestTheGuardCatchesWhatSlippedPast(t *testing.T) {
 			}
 			t.Errorf("the hole was not found; the guard said: %v", finds)
 		})
+	}
+}
+
+// TestEveryHeldReadIsUsed: a read that a write to the same row follows has a
+// second form for a database that wants the row held (Dialect.RowLock), and
+// that form is the first word for word with FOR UPDATE behind it - and is
+// asked somewhere. Without the second half, a branch that took the plain read
+// on MariaDB as well would pass every test outside a real MariaDB, and there
+// it is "Error 1020" under concurrent writers again (dbtest "concurrent
+// totp", measured by cd-tools on 06.12.2026). Taking the held read on SQLite
+// instead breaks every SQLite test: it knows no FOR UPDATE.
+func TestEveryHeldReadIsUsed(t *testing.T) {
+	p := readPackage(t, ".")
+	for plain, held := range map[string][2]string{
+		"lockRow":    {lockRow, lockRowLocked},
+		"userIDOf":   {userIDOf, userIDOfLocked},
+		"userTOTPOf": {userTOTPOf, userTOTPOfLocked},
+	} {
+		if held[1] != held[0]+" FOR UPDATE" {
+			t.Errorf("%s: %q is not the plain read held", plain, held[1])
+		}
+		if n := len(constUses(p, plain+"Locked")); n != 1 {
+			t.Errorf("%sLocked is asked in %d places, want 1", plain, n)
+		}
 	}
 }

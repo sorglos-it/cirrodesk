@@ -112,6 +112,7 @@ const BY_APP = {
   __proto__: null,
   "cd.store": "laden",
   "cd.users": "benutzer",
+  "cd.backup": "dateien",
   "org.sorglos.terminal": "terminal",
   "org.sorglos.uhr": "uhr",
 };

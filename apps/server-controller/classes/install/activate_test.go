@@ -165,6 +165,9 @@ type sys struct {
 	// KIND of the cause and not about the failure (reason_test.go). nil is
 	// errSys, which no reason of the closed list names.
 	failWith error
+	// dropUser is what DropUser answers once it was called, for the case of a
+	// take-back that fails while the step before it did too.
+	dropUser error
 	user     runtime.User
 	data     string
 }
@@ -188,7 +191,12 @@ func (s *sys) EnsureUser(_ context.Context, _ string) (runtime.User, error) {
 	}
 	return s.user, nil
 }
-func (s *sys) DropUser(_ context.Context, _ string) error { return s.did("DropUser") }
+func (s *sys) DropUser(_ context.Context, _ string) error {
+	if err := s.did("DropUser"); err != nil {
+		return err
+	}
+	return s.dropUser
+}
 func (s *sys) EnsureData(_ context.Context, _ string, _ runtime.User) (string, error) {
 	if err := s.did("EnsureData"); err != nil {
 		return "", err
@@ -1454,6 +1462,31 @@ func TestACatalogueBelowTheFloorIsRefused(t *testing.T) {
 	ok.deps.LastSeq = func(string) uint64 { return 7 }
 	if _, err := ok.activate(); err != nil {
 		t.Errorf("a catalogue at the floor answered %v, want it through", err)
+	}
+}
+
+// While a restore holds the data of the app, an activation changes nothing and
+// says so; once it is released, the same activation goes through.
+func TestActivateWaitsForARestore(t *testing.T) {
+	s := newStand(t)
+	held := true
+	var asked []string
+	s.deps.Guard = func(app string) (func(), bool) {
+		asked = append(asked, app)
+		return func() {}, !held
+	}
+	if _, err := s.activate(); !errors.Is(err, ErrBusy) {
+		t.Fatalf("Activate = %v, want ErrBusy", err)
+	}
+	if calls := s.eng.log(); len(calls) != 0 || s.apps.puts != 0 {
+		t.Fatalf("a held app was touched: engine %v, rows %d", calls, s.apps.puts)
+	}
+	held = false
+	if _, err := s.activate(); err != nil {
+		t.Fatalf("Activate after the restore: %v", err)
+	}
+	if !slices.Equal(asked, []string{testApp, testApp}) {
+		t.Fatalf("asked for %v", asked)
 	}
 }
 

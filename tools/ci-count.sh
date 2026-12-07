@@ -19,6 +19,22 @@
 # apart from a load-sensitive wobble, and that is the one question a red run
 # has to answer. The output records of a failing test are kept and printed
 # under its name.
+#
+# AND IT SAYS WHY A CASE WAS SKIPPED. "10 SKIPPED" with ten names told nobody
+# whether the ten were the ones that may skip (a helper process, a file
+# system without fscrypt, a run as another user) or the one that matters: on
+# 06.12.2026 a case that carries a finding stood in that list of ten for a
+# whole review round, and its reason existed only in the stream no step ever
+# showed. The skip line of the case is printed under its name.
+#
+# AND IT CAN BE TOLD WHICH CASES MUST NOT SKIP. CD_MUST_RUN names a file with
+# one case per line, "<package> <TestName>", # for comments. The package is
+# the end of the import path, compared at a path boundary: "classes/serve"
+# is the package ending in /classes/serve and not one ending in /xclasses/serve.
+# A listed case that was skipped, failed or does not appear in the stream
+# turns the run red: a skip is how a case that needs root or podman goes
+# quiet, and the list is the place where "this one has to run here" is said.
+# Without the variable nothing changes.
 set -euo pipefail
 
 log=${1:-}
@@ -26,6 +42,14 @@ title=${2:-run}
 # The floor is far below the real count (over 1000 cases on main) and far above
 # zero: a stream with a handful of cases is a failed run, not a small repo.
 floor=${CD_COUNT_FLOOR:-200}
+
+must=${CD_MUST_RUN:-}
+# A list that is named but cannot be read is a broken job, not "no list": the
+# alternative is a run that is green because its guard silently went away.
+if [ -n "$must" ] && [ ! -r "$must" ]; then
+	echo "ci-count: CD_MUST_RUN=$must cannot be read" >&2
+	exit 2
+fi
 
 [ -n "$log" ] || { echo "ci-count: usage: ci-count.sh <go test -json file> [title]" >&2; exit 2; }
 
@@ -54,7 +78,7 @@ if [ ! -e "$log" ]; then
 fi
 [ -s "$log" ] || { echo "ci-count: $log is empty - the run wrote no stream at all, and that is not a result" >&2; exit 2; }
 
-awk -v title="$title" -v floor="$floor" '
+awk -v title="$title" -v floor="$floor" -v must="$must" '
 	function name() {
 		if (match($0, /"Test":"[^"]*"/)) return substr($0, RSTART + 8, RLENGTH - 9)
 		return ""
@@ -92,10 +116,17 @@ awk -v title="$title" -v floor="$floor" '
 		# Kept for every case, because which one fails is known only at the
 		# end. One run of this repo is a few MB of text; that is the price of
 		# being able to say why.
-		if ($0 ~ /"Action":"output"/ && t != "") said[t] = said[t] outtext()
+		# Keyed by package AND name: two packages may own a test of the same name,
+		# and under the name alone the reason of one would print the lines of the other.
+		if ($0 ~ /"Action":"output"/ && t != "") said[p, t] = said[p, t] outtext()
+		# One result per case and package, for the list of cases that must run.
+		if (t != "" && $0 ~ /"Action":"(pass|fail|skip)"/) {
+			match($0, /"Action":"[a-z]*"/)
+			res[p "\t" t] = substr($0, RSTART + 10, RLENGTH - 11)
+		}
 		if ($0 ~ /"Action":"pass"/)  { if (t == "") { pkgok++ }   else { pass++;  if (top) toppass++ } }
-		if ($0 ~ /"Action":"fail"/)  { if (t == "") { pkgbad++; badpkg[p] = 1 } else { fail++; k = t "  (" p ")"; failed[k] = 1; failtext[k] = said[t] } }
-		if ($0 ~ /"Action":"skip"/)  { if (t == "") { pkgnone++ } else { skip++; if (top) topskip++; skipped[t "  (" p ")"] = 1 } }
+		if ($0 ~ /"Action":"fail"/)  { if (t == "") { pkgbad++; badpkg[p] = 1 } else { fail++; k = t "  (" p ")"; failed[k] = 1; failtext[k] = said[p, t] } }
+		if ($0 ~ /"Action":"skip"/)  { if (t == "") { pkgnone++ } else { skip++; if (top) topskip++; k = t "  (" p ")"; skipped[k] = 1; skiptext[k] = said[p, t] } }
 	}
 	END {
 		ran = pass + fail
@@ -114,10 +145,36 @@ awk -v title="$title" -v floor="$floor" '
 		if (pkgbad > 0) { print "\nfailed packages (a build error lands here, with no case of its own):"; for (k in badpkg) print "  " k }
 		if (skip > 0) {
 			print "\nSKIPPED - a skipped case is not a case that ran:"
-			for (k in skipped) print "  " k
+			for (k in skipped) {
+				print "  " k
+				# What the case said, minus the === lines of go test itself.
+				n = split(skiptext[k], ls, "\n")
+				for (i = 1; i <= n; i++) if (ls[i] != "" && ls[i] !~ /^=== /) print "      " ls[i]
+			}
 		}
 
 		bad = 0
+		if (must != "") {
+			nmust = 0; nmiss = 0
+			while ((getline line < must) > 0) {
+				sub(/^[[:space:]]+/, "", line)
+				if (line == "" || line ~ /^#/) continue
+				if (split(line, f, /[[:space:]]+/) != 2) { printf "\nci-count: %s: a line is not \"<package> <TestName>\": %s\n", must, line; exit 2 }
+				nmust++
+				found = 0
+				for (key in res) {
+					split(key, kp, "\t")
+					pk = kp[1]
+					if (kp[2] != f[2]) continue
+					if (pk != f[1] && !(length(pk) > length(f[1]) && substr(pk, length(pk) - length(f[1])) == "/" f[1])) continue
+					found = 1
+					if (res[key] != "pass") { nmiss++; printf "\nMUST RUN, but it %s: %s  (%s)\n", (res[key] == "skip" ? "was SKIPPED" : "FAILED"), f[2], pk; bad = 1 }
+				}
+				if (!found) { nmiss++; printf "\nMUST RUN, but it is not in the stream at all: %s  (%s)\n", f[2], f[1]; bad = 1 }
+			}
+			if (nmust == 0) { printf "\nci-count: %s lists no case - a list that is named and empty guards nothing\n", must; exit 2 }
+			printf "\nmust run: %d listed, %d did not pass\n", nmust, nmiss
+		}
 		if (ran + skip == 0) { print "\nci-count: not one case in the stream - the run did not happen"; bad = 1 }
 		else if (ran < floor) { printf "\nci-count: only %d cases ran, fewer than the floor of %d - that is a failed run, not a small repo\n", ran, floor; bad = 1 }
 		if (fail > 0 || pkgbad > 0) { print "\nci-count: red"; bad = 1 }

@@ -32,6 +32,7 @@
   "totp.done.off": "Le second facteur est désactivé.",
   "totp.already": "Le second facteur est déjà activé. Désactivez-le d'abord avec un code, puis configurez-le à nouveau.",
   "totp.wrong": "Le code n'est pas correct.",
+  "totp.moved": "Entre-temps, le second facteur a été désactivé ailleurs.",
   "totp.expired": "La configuration a expiré. Veuillez recommencer.",
   "totp.notrust": "Impossible de modifier cela sans liste de confiance vérifiée.",
   "totp.nosign": "Impossible de signer. Rien n'a été modifié.",

@@ -14,7 +14,7 @@ import { decode, Budget, BadJSON, S, A, str, bool, int, uint, bytes, P } from ".
 import {
   validAppID, coreApp, validLogID, validLoginName, validName, validPath, validText, validTOTP, validVersion, validID,
 } from "./text.js";
-import { validStoreURL, validTunnelURL } from "./url.js";
+import { validHostPort, validStoreURL, validTunnelURL } from "./url.js";
 import * as proof from "./proof.js";
 import { envelopeShape, validateEnvelope, MAX_PAYLOAD } from "./sign.js";
 import * as trust from "./trust.js";
@@ -32,6 +32,7 @@ import { MAX_CALL_RESULT, MAX_MESSAGE_TEXT, MAX_PARAMS, CODES } from "./wire.js"
 export const APP_DESKTOP = "cd.desktop";
 export const APP_USERS = "cd.users";
 export const APP_STORE = "cd.store";
+export const APP_BACKUP = "cd.backup";
 
 export const SERVICE_API = "api";
 export const SERVICE_CONTROLLER = "controller";
@@ -83,6 +84,10 @@ export const ACT_DELETE_DATA = "delete-data";
 export const ACT_STAGE = "stage";
 export const ACT_INSTALL = "install";
 export const ACT_MIGRATE = "migrate";
+// cd.backup (Go: core/backup.go); its list is ACT_LIST, the name cd.users has
+// for its own.
+export const ACT_BACKUP = "backup";
+export const ACT_RESTORE_APP = "restore-app";
 
 // MAX_NOTICE limits the body of a "notify" control message, and
 // MAX_TRANSFER_HEADER the JSON header of a file the API sends a controller
@@ -160,6 +165,12 @@ export const ACTIONS = Object.freeze([
   [APP_STORE, SERVICE_CONTROLLER, ACT_INSTALL, true, true, true, FLOW_CALL, 0],
   [APP_STORE, SERVICE_CONTROLLER, ACT_MIGRATE, true, true, true, FLOW_CALL, 0],
   [APP_STORE, SERVICE_CONTROLLER, ACT_LICENSE, true, false, true, FLOW_IN, MAX_LICENSE_IN],
+  // Go appends these from core/backup.go (backupActions), in this order.
+  [APP_BACKUP, SERVICE_CONTROLLER, ACT_BACKUP, true, true, true, FLOW_CALL, 0],
+  [APP_BACKUP, SERVICE_CONTROLLER, ACT_LIST, true, true, false, FLOW_CALL, 0],
+  [APP_BACKUP, SERVICE_CONTROLLER, ACT_RESTORE_APP, true, true, true, FLOW_CALL, 0],
+  [APP_BACKUP, SERVICE_API, ACT_BACKUP, true, false, true, FLOW_CALL, 0],
+  [APP_BACKUP, SERVICE_API, ACT_LIST, true, false, false, FLOW_CALL, 0],
 ].map(([app, service, name, admin, root, changes, flow, maxIn]) =>
   Object.freeze({ app, service, name, admin, root, changes, flow, maxIn })));
 
@@ -209,7 +220,8 @@ export const shellOpens = (a) => a?.service === SERVICE_API || a?.root === true;
 export function critical(a, params) {
   if (a?.name === ACT_ACTIVATE) return (params?.grants?.length ?? 0) > 0;
   if (a?.name === ACT_UNINSTALL) return !params?.keepData;
-  return a?.app === APP_STORE && (a?.name === ACT_UPLOAD || a?.name === ACT_DELETE_DATA);
+  return a?.app === APP_STORE && (a?.name === ACT_UPLOAD || a?.name === ACT_DELETE_DATA)
+    || a?.app === APP_BACKUP && a?.name === ACT_RESTORE_APP;
 }
 
 // validRight reports whether r is "<app>/use" or "<app>/<action>" for an app
@@ -356,6 +368,15 @@ const KIND_INSTALL = {
   },
 };
 
+// RestoreAppParams: the run and the app whose data goes back. The run is
+// only a name of the timestamp grammar, never a path.
+const KIND_RESTORE_APP = {
+  shape: S({ run: str, app: str }),
+  take: (p) => ({ run: p.run, app: p.app }),
+  check: (p) => validRun(p.run) && validApp(p.app),
+  write: (p) => ({ run: p.run, app: p.app }),
+};
+
 // Which action takes which parameters (Go: the Params column of core.actions).
 // The key is app/service/name, because cd.store/api/license takes none and
 // cd.store/controller/license takes an app.
@@ -377,6 +398,7 @@ const PARAMS_OF = {
   "cd.store/controller/install": KIND_INSTALL,
   "cd.store/controller/migrate": KIND_INSTALL,
   "cd.store/controller/license": KIND_APP,
+  "cd.backup/controller/restore-app": KIND_RESTORE_APP,
 };
 
 // kindOf answers with the parameter kind of a, null for an action that takes
@@ -477,8 +499,13 @@ const LOG_KINDS = new Set(["login", "login-failed", "channel", "task", "trust", 
 const NOTICE_LEVELS = new Set(["info", "warn", "error"]);
 const LEVELS = new Set([trust.LEVEL_OFF, trust.LEVEL_CRITICAL, trust.LEVEL_ROOT, trust.LEVEL_HARDCORE]);
 const MODES = new Set([MODE_AUTO, MODE_SEMI, MODE_NOTIFY]);
+// UPDATE_NEEDSMIGRATION is a state only the API sets, never a controller's
+// report (Go: core.UpdateNeedsMigration): a cd-api row on MariaDB while no
+// controller with the role db is there to play the migrations in. Such a row
+// has no update button.
+export const UPDATE_NEEDSMIGRATION = "needsmigration";
 const UPDATE_STATES = new Set([UPDATE_AVAILABLE, UPDATE_DOWNLOADED, UPDATE_INSTALLING, UPDATE_INSTALLED,
-  UPDATE_ROLLEDBACK, UPDATE_FAILED, UPDATE_REJECTED, UPDATE_NEEDSGRANTS]);
+  UPDATE_ROLLEDBACK, UPDATE_FAILED, UPDATE_REJECTED, UPDATE_NEEDSGRANTS, UPDATE_NEEDSMIGRATION]);
 // The result of a log entry is "ok" or one of wire's codes, and nothing else.
 const LOG_RESULTS = new Set(["ok", ...Object.values(CODES)]);
 // The roles a server carries and the machines CirroDesk is built for (Go:
@@ -502,6 +529,9 @@ const MAX_URI = 512;
 // Names and texts the API passes on from a manifest or a catalog, in the
 // length Go holds them to (store.Entry.Name, trust.validNode).
 const MAX_TEXT = 64;
+// The parts of one backup run and the runs a list answers (Go: backup.MaxParts,
+// store.MaxApps + 3, and maxListed of both sides).
+const MAX_BACKUP_PARTS = MAX_APPS + 3, MAX_BACKUP_RUNS = 64;
 
 // Go has *sign.Envelope and *proof.Proof inside a UI proof: a member that is
 // absent is nil, and one that stands there empty is not the same thing. P is
@@ -539,9 +569,15 @@ const licenseResultShape = S({ app: str, state: str });
 const installKeyShape = S({ installation: str, key: bytes });
 const updateInfoShape = S({
   target: str, node: str, installed: str, available: str, sha256: bytes, key: bytes,
-  mode: str, window: str, state: str,
+  mode: str, window: str, state: str, migrate: bool,
 });
 const trustResultShape = S({ seq: uint });
+const backupStartedShape = S({ run: str });
+const backupJobShape = { kind: str, run: str, app: str, state: str, message: str, started: int, ended: int };
+const backupListShape = S({
+  keyId: str, sameDevice: bool, free: int, job: P(backupJobShape),
+  runs: A(S({ run: str, program: str, parts: A(S({ part: str, size: int, appVersion: str })) })),
+});
 const noneShape = S({});
 const uiProofShape = S({
   app: str, version: str, store: str,
@@ -645,6 +681,15 @@ const RESULTS = {
   "cd.store/stage": { shape: noneShape, items: {}, check: () => true },
   "cd.store/install": { shape: noneShape, items: {}, check: () => true },
   "cd.store/migrate": { shape: noneShape, items: {}, check: () => true },
+
+  // The api and the controller rows share a name and answer alike.
+  "cd.backup/backup": { shape: backupStartedShape, items: {}, check: (v) => validRun(v.run) },
+  "cd.backup/restore-app": { shape: backupStartedShape, items: {}, check: (v) => validRun(v.run) },
+  "cd.backup/list": {
+    shape: backupListShape, items: { runs: MAX_BACKUP_RUNS, "runs/*/parts": MAX_BACKUP_PARTS },
+    soften: softenBackupList,
+    check: checkBackupList,
+  },
 };
 
 // RESULT_SHAPES is the form of every action's result, taken out of the one
@@ -702,6 +747,65 @@ function refusedResult(field = "") {
 export function refusedField(e) {
   const f = e?.field;
   return typeof f === "string" ? f : "";
+}
+
+// ---- cd.backup
+
+// A run is named by the second it started, UTC (Go: backup.RunLayout and
+// ValidRun, which parses and writes it back): a date that does not exist is
+// no run.
+const RUN = /^(\d{4})-(\d{2})-(\d{2})T(\d{2})(\d{2})(\d{2})Z$/;
+export function validRun(s) {
+  const m = typeof s === "string" ? RUN.exec(s) : null;
+  if (m === null) return false;
+  const [y, mo, d, h, mi, se] = m.slice(1).map(Number);
+  // setUTCFullYear and not Date.UTC: that one reads the years 0 to 99 as 1900
+  // to 1999, and Go's ValidRun takes them.
+  const t = new Date(0);
+  t.setUTCFullYear(y, mo - 1, d);
+  t.setUTCHours(h, mi, se, 0);
+  return t.getUTCFullYear() === y && t.getUTCMonth() === mo - 1 && t.getUTCDate() === d
+    && t.getUTCHours() === h && t.getUTCMinutes() === mi && t.getUTCSeconds() === se;
+}
+
+// The parts of a run besides the apps, and the prefix of an app's part (Go:
+// backup.PartState, PartMariaDB, PartAPI, AppPart).
+export const PART_STATE = "state", PART_MARIADB = "mariadb", PART_API = "api";
+const APP_PART = "app:";
+const KEY_ID = /^[0-9a-f]{16}$/;
+const MAX_PROGRAM = 100;
+const JOB_KINDS = new Set([ACT_BACKUP, ACT_RESTORE_APP]);
+export const JOB_RUNNING = "running", JOB_OK = "ok", JOB_ERROR = "error";
+const JOB_STATES = new Set([JOB_RUNNING, JOB_OK, JOB_ERROR]);
+
+// appOfPart answers the app of an app's part, or "" for any other part.
+export function appOfPart(part) {
+  if (typeof part !== "string" || !part.startsWith(APP_PART)) return "";
+  const app = part.slice(APP_PART.length);
+  return validAppID(app) ? app : "";
+}
+
+const validPart = (p) => p === PART_STATE || p === PART_MARIADB || p === PART_API || appOfPart(p) !== "";
+
+// A RULE OF THE SHELL: the message of a job is the error text of the server
+// (Go: Slot.Start writes err.Error() as it is), and Go bounds it nowhere. It
+// is only ever shown, so one the shell cannot show as text is dropped and the
+// rest of the list stays, as softenNodes does for what a node row only shows.
+function softenBackupList(v) {
+  if (v.job !== null && !validText(v.job.message, MAX_MESSAGE_TEXT)) v.job.message = "";
+}
+
+function checkBackupList(v) {
+  return KEY_ID.test(v.keyId) && whole(v.free) && v.free >= 0
+    && (v.job === null || checkBackupJob(v.job))
+    && v.runs.every((r) => validRun(r.run) && validText(r.program, MAX_PROGRAM)
+      && r.parts.every((p) => validPart(p.part) && whole(p.size) && p.size >= 0 && optVersion(p.appVersion)))
+    && unique(v.runs, (r) => r.run);
+}
+
+function checkBackupJob(j) {
+  return JOB_KINDS.has(j.kind) && validRun(j.run) && (j.app === "" || validApp(j.app))
+    && JOB_STATES.has(j.state) && whole(j.started) && j.started >= 0 && whole(j.ended) && j.ended >= 0;
 }
 
 function checkMe(v) {
@@ -777,7 +881,9 @@ const checkPendingAPI = (v) => pendingAPIFault(v) === "";
 // list with it, and the window could only say that it got nothing
 // (docs/vertraege-v1.2.md, point 71).
 function nodeInfoFault(v) {
-  if (!validName(v.node)) return "node";
+  // A database node is named by its host:port (db.nodes), every other part by
+  // its trust list ID - and neither name passes under the other kind.
+  if (!(v.kind === PART_DB ? validHostPort(v.node) : validName(v.node))) return "node";
   if (!NODE_KINDS.has(v.kind)) return "kind";
   // since is set only while a part is missing, and a part that is online
   // is not missing: both at once is an answer nobody can show.
@@ -856,7 +962,9 @@ function checkUpdateInfo(v) {
     && (v.sha256.length === 0 || v.sha256.length === HASH_SIZE)
     && (v.key.length === 0 || v.key.length === KEY_SIZE)
     && MODES.has(v.mode) && (v.window === "" || WINDOW.test(v.window))
-    && (v.state === "" || UPDATE_STATES.has(v.state));
+    && (v.state === "" || UPDATE_STATES.has(v.state))
+    // Only cd-api has migrations (Go: core.UpdateInfo.Migrate).
+    && ((v.migrate !== true && v.state !== UPDATE_NEEDSMIGRATION) || v.target === trust.AUTO_API);
 }
 
 // checkUIProofResult never runs: parseResult hands a ui-proof straight to

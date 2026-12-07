@@ -2,6 +2,7 @@ package login
 
 import (
 	"bytes"
+	"context"
 	"encoding/binary"
 	"encoding/json"
 	"maps"
@@ -22,6 +23,7 @@ import (
 	"github.com/sorglos-it/cirrodesk/shared/session"
 	"github.com/sorglos-it/cirrodesk/shared/sign"
 	"github.com/sorglos-it/cirrodesk/shared/trust/trusttest"
+	"github.com/sorglos-it/cirrodesk/shared/wire"
 )
 
 func TestFinishMakesASession(t *testing.T) {
@@ -150,6 +152,75 @@ func TestFinishTakesTheTOTPCode(t *testing.T) {
 	}
 }
 
+// staleRow answers UserGet with the row as it was before a change that is in
+// the store now: a login that read the row just before totp-confirm wrote.
+type staleRow struct {
+	dbapi.Store
+	bend func(dbapi.User) dbapi.User
+}
+
+func (s staleRow) UserGet(ctx context.Context, id string) (dbapi.User, error) {
+	u, err := s.Store.UserGet(ctx, id)
+	if err == nil {
+		u = s.bend(u)
+	}
+	return u, err
+}
+
+// TestALoginDoesNotSetBackAFactorSwitchedOn: the login read the row while
+// the factor was still off, and totp-confirm switched it on before the login
+// writes. Written whole, the login put the empty TOTP back and the factor was
+// off again without a word; it writes everything but the TOTP now.
+//
+// That this login itself got in without a code is the race of the moment of
+// switching on, and no lost update: its row was read before the factor was.
+func TestALoginDoesNotSetBackAFactorSwitchedOn(t *testing.T) {
+	h, fx := newFixture(t)
+	withTOTP(t, h, fx.PasswordUser, fx.PasswordName)
+	on, err := h.S.DB.UserGet(ctx, fx.PasswordUser)
+	if err != nil || len(on.TOTP) == 0 {
+		t.Fatalf("the factor is not on: %v", err)
+	}
+	real := h.S.DB
+	h.S.DB = staleRow{Store: real, bend: func(u dbapi.User) dbapi.User { u.TOTP = nil; return u }}
+	c := start(t, h, fx.PasswordName)
+	w := httptest.NewRecorder()
+	h.Finish(w, jsonPost(session.PathLoginFinish, string(finishBody(t, fx, fx.Password, c, ""))))
+	if w.Code != 200 {
+		t.Fatalf("the login answered %d: %s", w.Code, w.Body)
+	}
+	after, err := real.UserGet(ctx, fx.PasswordUser)
+	if err != nil || !bytes.Equal(after.TOTP, on.TOTP) || after.LastLogin != testNow {
+		t.Fatalf("after the login the row is %+v: %v, want the factor still on", after, err)
+	}
+}
+
+// TestASpendThatFailsIsNoWrongCode: the right code, and the database does
+// not take the spent step. Nothing is known about the code then, so it is
+// neither a login nor a wrong code: the answer is E_UNREACHABLE and no
+// failure is counted -- three of them and the name is still free, where
+// three wrong codes would hold it.
+func TestASpendThatFailsIsNoWrongCode(t *testing.T) {
+	h, fx := newFixture(t)
+	code := withTOTP(t, h, fx.PasswordUser, fx.PasswordName)
+	real := h.S.DB
+	for i := range 3 {
+		h.S.DB = real
+		c := start(t, h, fx.PasswordName)
+		h.S.DB = noOnce{Store: real}
+		w := httptest.NewRecorder()
+		h.Finish(w, jsonPost(session.PathLoginFinish, string(finishBody(t, fx, fx.Password, c, code))))
+		var got wire.Close
+		if err := json.Unmarshal(w.Body.Bytes(), &got); err != nil || got.Code != wire.CodeUnreachable {
+			t.Fatalf("try %d answered %d %s, want %s", i, w.Code, w.Body, wire.CodeUnreachable)
+		}
+	}
+	h.S.DB = real
+	if wait, err := lock.Check(ctx, real, fx.PasswordName, testNow); err != nil || wait != 0 {
+		t.Fatalf("a spend that failed was counted as a failure: wait %d, %v", wait, err)
+	}
+}
+
 // TestFinishAsksForThePasswordToo holds the second proof of a role with
 // passwordToo: the passkey alone is not enough, the password key alone is not
 // either, and only the two together make a session.
@@ -226,6 +297,18 @@ func TestFinishAnswersEveryFailureAlike(t *testing.T) {
 		{"a wrong TOTP code", func(t *testing.T, h *Handler, fx fixture) []byte {
 			withTOTP(t, h, fx.PasswordUser, fx.PasswordName)
 			return finishBody(t, fx, fx.Password, start(t, h, fx.PasswordName), "000000")
+		}},
+		// A code that got in once is answered like a wrong one: its step is
+		// spent (checkTOTP), and nothing tells the two apart.
+		{"a TOTP code used before", func(t *testing.T, h *Handler, fx fixture) []byte {
+			code := withTOTP(t, h, fx.PasswordUser, fx.PasswordName)
+			w := httptest.NewRecorder()
+			h.Finish(w, jsonPost(session.PathLoginFinish, string(finishBody(t, fx, fx.Password,
+				start(t, h, fx.PasswordName), code))))
+			if w.Code != 200 {
+				t.Fatalf("the first use of the code answered %d", w.Code)
+			}
+			return finishBody(t, fx, fx.Password, start(t, h, fx.PasswordName), code)
 		}},
 	}
 	var first *httptest.ResponseRecorder

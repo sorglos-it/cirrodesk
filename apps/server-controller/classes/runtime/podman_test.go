@@ -68,6 +68,12 @@ func fakePodman(t *testing.T) *fake {
 	}
 	// A variable of this process that must not reach podman.
 	t.Setenv("CD_LEAK", "this must not reach podman")
+	// The data directories of these cases are names, not folders on this
+	// disk, so the look at DataSub before the mount is answered here. The
+	// real look has cases of its own (TestCreateRefusesADataFolderThatIsNotOne).
+	checkData := paths.checkData
+	t.Cleanup(func() { paths.checkData = checkData })
+	paths.checkData = func(string, uint32, uint32) error { return nil }
 	return f
 }
 
@@ -235,7 +241,7 @@ func TestCreateBuildsTheArgumentList(t *testing.T) {
 		"--cpus", "1.000", "--memory", "256m", "--pids-limit", "512",
 		"--read-only", "--cap-drop", "ALL",
 		"--security-opt", "no-new-privileges",
-		"--volume", "/var/lib/cd/apps/org.sorglos.terminal:/data:rw,nosuid,nodev,noexec",
+		"--volume", "/var/lib/cd/apps/org.sorglos.terminal/data:/data:rw,nosuid,nodev,noexec",
 		"--volume", "/usr/lib/cd/cd-controller:/cd/cd-hold:ro,nosuid,nodev",
 		"--user", "0:0", "cd/terminal:1.0.0", "/cd/cd-hold", "hold"}
 	if !slices.Equal(args, want) {
@@ -1480,5 +1486,20 @@ func TestACreateThatSaysAMiBKeepsItsReason(t *testing.T) {
 	var said *Said
 	if !errors.As(err, &said) || !strings.HasPrefix(said.Text, "podman said: Error: the reason\n") {
 		t.Fatalf("err = %v, want the reason first", err)
+	}
+}
+
+// Create looks at DataSub itself right before the mount and starts no podman
+// for a folder that is not one.
+func TestCreateRefusesADataFolderThatIsNotOne(t *testing.T) {
+	f := fakePodman(t)
+	paths.checkData = checkDataSub
+	c := Container{Name: "cd-nobody-1a2b3c4d", Image: "cd/a:1.0.0", UID: 900, GID: 900,
+		DataDir: config.AppDataDir + "/org.example.not-here", Hold: config.BinDir + "/cd-controller"}
+	if err := NewPodman(f.bin).Create(context.Background(), c); !errors.Is(err, ErrDataSub) {
+		t.Fatalf("err = %v, want ErrDataSub", err)
+	}
+	if f.ran() {
+		t.Fatalf("podman was started anyway: %q", f.args(t))
 	}
 }

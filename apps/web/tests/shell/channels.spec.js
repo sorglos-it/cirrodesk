@@ -157,6 +157,203 @@ test("two overlapping writes arrive unfalsified and in order", async ({ shell })
   expect(out.status).toBe("ok");
 });
 
+// The service ends first: its inner END, EOF and CLOSE are out while the
+// client's own EOF is still under way to it, and the client's CLOSE answer
+// follows behind. The contract has the mock drop that EOF without an answer, as
+// it drops everything for a channel after its own CLOSE; a mock that forgot the
+// channel when its service ended took the EOF for a protocol error and shut the
+// whole link, and the client - which fails every channel the moment the socket
+// closes - reported "unreachable" for an answer that had already arrived. The
+// mock takes the EOF 300 ms late here (holdEOF), so the order that a loaded
+// machine produces now and then is the order of every run, and a second channel
+// on the same link shows that the link is still standing.
+test("a frame still under way when the service says CLOSE does not take the link down", async ({ shell }) => {
+  const out = await shell.evaluate(async () => {
+    const { connectForTest } = await import("/assets/js/net/testlink.js");
+    const link = await connectForTest();
+    const enc = new TextEncoder();
+    const echo = async (text) => {
+      await link.tellMock({ holdEOF: 300 });
+      const ch = await link.openE2E("org.sorglos.terminal", "terminal", "shell", { cols: 80, rows: 24 });
+      await ch.write(enc.encode(text));
+      await ch.end();
+      return new TextDecoder().decode(await ch.result(1 << 16));
+    };
+    let first = null, second = null, failed = null;
+    try {
+      first = await echo("AAAA");
+      second = await echo("BBBB");
+    } catch (e) {
+      failed = e && e.code ? e.code : String(e);
+    }
+    link.close();
+    return { first, second, failed };
+  });
+  expect(out.failed).toBe(null);
+  expect(out.first).toBe("AAAA");
+  expect(out.second).toBe("BBBB");
+});
+
+// THE SOCKET CLOSES BEHIND THE LAST FRAME. An API that is updated or restarted
+// closes right after what it was still sending, and the client reads one
+// message at a time: when the close event comes, the answer - a CLOSE "ok"
+// among it - may be in hand and not yet read. The link used to fail every
+// channel at that moment, so an action that had succeeded came out as
+// "unreachable". The mock closes behind the service's end (closeAfter "end").
+test("an answer that came before the socket closed is still delivered, and nothing is sent after the close", async ({ shell }) => {
+  const out = await shell.evaluate(async () => {
+    const { connectForTest } = await import("/assets/js/net/testlink.js");
+    const link = await connectForTest();
+    const ws = link.link.ws;
+    const realSend = ws.send.bind(ws);
+    let closed = false, sentAfterClose = 0;
+    ws.send = (b) => { if (closed) sentAfterClose++; return realSend(b); };
+    ws.addEventListener("close", () => { closed = true; });
+    await link.tellMock({ closeAfter: "end" });
+    const ch = await link.openE2E("org.sorglos.terminal", "terminal", "shell", { cols: 80, rows: 24 });
+    const seen = [];
+    ch.onData((d) => seen.push(new TextDecoder().decode(d)));
+    // Reading slowed to 150 ms a message, so that the close event is sure to
+    // find the answer still in the inbox.
+    const t = link.link.transport;
+    const realOpen = t.open.bind(t);
+    t.open = async (m) => { await new Promise((r) => setTimeout(r, 150)); return realOpen(m); };
+    let status = "none", failed = null;
+    try {
+      await ch.write(new TextEncoder().encode("AAAA"));
+      await ch.end();
+      status = (await ch.done()).status;
+    } catch (e) {
+      failed = e && e.code ? e.code : String(e);
+    }
+    const wasClosed = closed;
+    // done() is settled by the end of the service, a message or two before
+    // the CLOSE that the pump still has to answer. The link ends itself once
+    // it has read the last message it had.
+    for (let i = 0; i < 100 && !link.link.dead; i++) await new Promise((r) => setTimeout(r, 20));
+    const dead = link.link.dead;
+    link.close();
+    return { seen: seen.join(""), status, failed, wasClosed, sentAfterClose, dead };
+  });
+  expect(out.failed).toBe(null);
+  expect(out.seen).toBe("AAAA");
+  expect(out.status).toBe("ok");
+  expect(out.wasClosed, "the socket really was closed before the answer was read").toBe(true);
+  expect(out.dead, "the link ended once everything it had was read").toBe(true);
+  // The pump answers a CLOSE with a CLOSE; with the socket gone that goes
+  // nowhere, and the link must not even try.
+  expect(out.sentAfterClose).toBe(0);
+});
+
+test("a socket that closes in the middle of a channel fails it with E_UNREACHABLE and does not hang", async ({ shell }) => {
+  const out = await shell.evaluate(async () => {
+    const { connectForTest } = await import("/assets/js/net/testlink.js");
+    const link = await connectForTest();
+    await link.tellMock({ closeAfter: "data" });
+    const ch = await link.openE2E("org.sorglos.terminal", "terminal", "shell", { cols: 80, rows: 24 });
+    const seen = [];
+    ch.onData((d) => seen.push(new TextDecoder().decode(d)));
+    // Reading slowed to 150 ms a message, so that the close event is sure to
+    // find the answer still in the inbox.
+    const t = link.link.transport;
+    const realOpen = t.open.bind(t);
+    t.open = async (m) => { await new Promise((r) => setTimeout(r, 150)); return realOpen(m); };
+    let failed = null;
+    try {
+      await ch.write(new TextEncoder().encode("AAAA"));
+      await ch.done();
+    } catch (e) {
+      failed = e && e.code ? e.code : String(e);
+    }
+    link.close();
+    return { seen: seen.join(""), failed };
+  });
+  // What had arrived was read first, and the channel that never got its end
+  // is the one that fails.
+  expect(out.seen).toBe("AAAA");
+  expect(out.failed).toBe("E_UNREACHABLE");
+});
+
+// THE GRANT THE PUMP WOULD SEND. Reading a DATA frame tops the window up once
+// half of it is used, and that top-up is a GRANT on the wire. With the socket
+// gone it cannot be sent and costs nothing - the channel it belongs to is a
+// real, open one whose data is still being delivered - so Link.send drops it
+// without an error. The window is set so that the echo of 150 bytes is the
+// frame that tops it up.
+test("a grant the closed socket cannot carry is dropped, and the answer still arrives", async ({ shell }) => {
+  const out = await shell.evaluate(async () => {
+    const { connectForTest } = await import("/assets/js/net/testlink.js");
+    const link = await connectForTest();
+    await link.tellMock({ closeAfter: "end" });
+    const ch = await link.openE2E("org.sorglos.terminal", "terminal", "shell", { cols: 80, rows: 24 });
+    ch.recvWindow = 240;
+    ch.recvLeft = 240;
+    const t = link.link.transport;
+    const realOpen = t.open.bind(t);
+    t.open = async (m) => { await new Promise((r) => setTimeout(r, 150)); return realOpen(m); };
+    let result = null, failed = null;
+    try {
+      await ch.write(new TextEncoder().encode("A".repeat(150)));
+      await ch.end();
+      result = (await ch.result(1 << 16)).length;
+    } catch (e) {
+      failed = e && e.code ? e.code : String(e);
+    }
+    link.close();
+    return { result, failed };
+  });
+  expect(out.failed).toBe(null);
+  expect(out.result).toBe(150);
+});
+
+// WHAT STILL ANSWERS AFTER THE END. The socket closes in the middle of an open
+// channel and the link is still reading what it had. From then on a send is
+// answered by Link.afterEnd: a GRANT for a number the link holds is dropped
+// quietly (the pump's own top-up); a GRANT for a number held nowhere is the
+// shell's own fault and says so; what the app sends - DATA, EOF - is refused
+// like on a dead link, never swallowed, because an app that wrote after the end
+// has to hear that its bytes did not arrive.
+test("after the socket has closed a send is dropped only for a grant the link holds", async ({ shell }) => {
+  const out = await shell.evaluate(async () => {
+    const { connectForTest } = await import("/assets/js/net/testlink.js");
+    const wire = await import("/assets/js/contracts/wire.js");
+    const link = await connectForTest();
+    const ws = link.link.ws;
+    let closed = false;
+    ws.addEventListener("close", () => { closed = true; });
+    await link.tellMock({ closeAfter: "data" });
+    const ch = await link.openE2E("org.sorglos.terminal", "terminal", "shell", { cols: 80, rows: 24 });
+    // Reading slowed, so the link is still draining when it is asked.
+    const t = link.link.transport;
+    const realOpen = t.open.bind(t);
+    t.open = async (m) => { await new Promise((r) => setTimeout(r, 400)); return realOpen(m); };
+    const code = async (p) => {
+      try { await p; return null; } catch (e) { return e && e.code ? e.code : String(e); }
+    };
+    await ch.write(new TextEncoder().encode("AAAA"));
+    for (let i = 0; i < 100 && !closed; i++) await new Promise((r) => setTimeout(r, 10));
+    const grant = (number) => ({ type: wire.TYPE_GRANT, channel: number, payload: wire.grant(4096, null) });
+    const res = {
+      closed,
+      ended: link.link.ended,
+      dead: link.link.dead,
+      known: await code(link.link.send(grant(ch.number))),
+      unknown: await code(link.link.send(grant(4242))),
+      write: await code(ch.write(new TextEncoder().encode("BBBB"))),
+      end: await code(ch.end()),
+    };
+    link.close();
+    return res;
+  });
+  expect(out.closed).toBe(true);
+  expect(out.ended, "the link has noted the end").toBe(true);
+  expect(out.dead, "and is still reading what it had").toBe(false);
+  expect(out.known).toBe(null);
+  expect(out.unknown).toBe("E_INTERNAL");
+  expect(out.write).toBe("E_UNREACHABLE");
+  expect(out.end).toBe("E_UNREACHABLE");
+});
+
 // W2. Channel.take() put every piece into this.chunks for a result() that
 // never comes on a stream, and nothing took them out again: a terminal that
 // prints for an hour kept every byte of it in the tab. There is no number to

@@ -63,7 +63,10 @@ const A = {
   trust: core.lookup(core.APP_USERS, core.SERVICE_API, core.ACT_TRUST),
   activate: core.lookup(core.APP_STORE, core.SERVICE_CONTROLLER, core.ACT_ACTIVATE),
   uninstall: core.lookup(core.APP_STORE, core.SERVICE_CONTROLLER, core.ACT_UNINSTALL),
+  deactivate: core.lookup(core.APP_STORE, core.SERVICE_CONTROLLER, core.ACT_DEACTIVATE),
+  deleteData: core.lookup(core.APP_STORE, core.SERVICE_CONTROLLER, core.ACT_DELETE_DATA),
   install: core.lookup(core.APP_STORE, core.SERVICE_CONTROLLER, core.ACT_INSTALL),
+  migrate: core.lookup(core.APP_STORE, core.SERVICE_CONTROLLER, core.ACT_MIGRATE),
 };
 
 // The five tabs, in the order the brief names them. t("store.tab.apps") is the one the
@@ -101,6 +104,7 @@ const STATE_TEXT = {
   [catalog.UPDATE_FAILED]: "store.upd.failed",
   [catalog.UPDATE_REJECTED]: "store.upd.rejected",
   [catalog.UPDATE_NEEDSGRANTS]: "store.upd.needsgrants",
+  [core.UPDATE_NEEDSMIGRATION]: "store.upd.needsmigration",
 };
 
 const APP_STATE_TEXT = {
@@ -115,6 +119,21 @@ const MODES = [[catalog.MODE_AUTO, "store.mode.auto"], [catalog.MODE_SEMI, "stor
 
 // What the controller has to be for an app with services to run on it.
 const ROLE_SERVICES = "services";
+
+// sizeText says how much data an app left, or "" where nobody knows. keptData
+// is bytes, and no part of CirroDesk measures it yet (the API only carries a
+// value over), so 0 means "not measured" and never "empty": the sentences
+// that carry a size have a twin that carries none (.nosize).
+function sizeText(n) {
+  if (!(n > 0)) return "";
+  const units = ["B", "KiB", "MiB", "GiB", "TiB"];
+  let k = 0;
+  while (n >= 1024 && k < units.length - 1) {
+    n /= 1024;
+    k++;
+  }
+  return n.toLocaleString(language(), { maximumFractionDigits: 1 }) + " " + units[k];
+}
 
 // storeApp builds the store into the window's body and hands back the
 // function that tidies up when the window closes.
@@ -135,8 +154,15 @@ class Store {
     this.abort = new AbortController();
     this.cache = { __proto__: null };
     this.turn = 0;
+    // The app whose kept data the row is asking about (drawInstalled), "" if none.
+    this.asking = "";
+    // Where the keyboard lands after the next drawing (see refocus), "" if nowhere.
+    this.want = "";
     this.at = TAB_APPS;
     this.source = "";
+    // The cd-api version whose migrations ran by click in this window
+    // (migrateFirst).
+    this.migrated = "";
     // What the window takes down with it. A listener that outlived its window
     // would draw into a body nobody can see, and a store opened and closed ten
     // times would leave ten of them behind.
@@ -259,7 +285,27 @@ class Store {
     if (n !== this.turn || this.abort.signal.aborted) return;
     clear(this.panel);
     this.panel.append(...parts);
+    this.refocus();
     this.fresh?.done();
+  }
+
+  // The panel is drawn anew, so the button that was pressed is gone and the
+  // keyboard would start again at the top of the page. A handler that knows
+  // where a person should land says so with this.want (a data-focus value);
+  // "list" and anything that is not on the page any more land on the first
+  // button of the list, or on the panel itself when the list is empty.
+  refocus() {
+    const want = this.want;
+    this.want = "";
+    if (!want) return;
+    const to = [...this.panel.querySelectorAll("[data-focus]")].find((b) => b.dataset.focus === want)
+      ?? this.panel.querySelector(".rows button");
+    if (to) {
+      to.focus();
+    } else {
+      this.panel.tabIndex = -1;
+      this.panel.focus();
+    }
   }
 
   say(level, txt) {
@@ -460,12 +506,57 @@ class Store {
     for (const i of rows) {
       const r = el("div", "row instrow");
       const main = el("div", "rowmain");
-      main.append(el("b", null, i.id), el("span", "muted", i.version + " · " + i.node));
-      main.append(el("span", null, (i.active ? "" : t("store.inst.off") + " · ") + (APP_STATE_TEXT[i.state] ? t(APP_STATE_TEXT[i.state]) : "")));
+      // A row with no version is not an app any more: it is what uninstalling
+      // with keepData left behind (the API says so with version ""). It can
+      // be neither switched off nor removed - only its data can go.
+      const kept = i.version === "";
+      const size = sizeText(i.keptData);
+      main.append(el("b", null, i.id), el("span", "muted", (kept
+        ? (size === "" ? t("store.inst.dataonly.nosize") : t("store.inst.dataonly", { size })) : i.version)
+        + " · " + i.node));
+      if (!kept) {
+        main.append(el("span", null, (i.active ? "" : t("store.inst.off") + " · ") + (APP_STATE_TEXT[i.state] ? t(APP_STATE_TEXT[i.state]) : "")));
+      }
       const side = el("div", "rowside");
-      const b = button("b", t("store.inst.remove"), t("store.inst.remove.for", { name: i.id }));
-      b.addEventListener("click", () => this.remove(i));
-      side.append(b);
+      if (kept && this.asking === i.id) {
+        // THE QUESTION STANDS IN THE ROW and is no dialog of the browser:
+        // what is deleted here has no way back, and the size is the one
+        // thing that tells the person which data this is.
+        const q = el("p", null, size === "" ? t("store.inst.wipe.ask.nosize", { name: i.id })
+          : t("store.inst.wipe.ask", { name: i.id, size }));
+        q.setAttribute("role", "alert");
+        const yes = button("b", t("store.inst.wipe.yes"), t("store.inst.wipe.yes.for", { name: i.id }));
+        yes.addEventListener("click", () => this.wipe(i));
+        const no = button("b", t("store.inst.wipe.no"));
+        no.dataset.focus = "no:" + i.id;
+        no.addEventListener("click", () => {
+          this.asking = "";
+          this.want = "wipe:" + i.id;
+          this.render();
+        });
+        side.append(q, yes, no);
+      } else if (kept) {
+        const w = button("b", t("store.inst.wipe"), t("store.inst.wipe.for", { name: i.id }));
+        w.dataset.focus = "wipe:" + i.id;
+        w.addEventListener("click", () => {
+          this.asking = i.id;
+          // The one thing that cannot be undone is the one to stay away from:
+          // the key that is pressed next (Enter, Space) must mean "no".
+          this.want = "no:" + i.id;
+          this.render();
+        });
+        side.append(w);
+      } else {
+        if (i.active) {
+          const d = button("b", t("store.inst.deactivate"), t("store.inst.deactivate.for", { name: i.id }));
+          d.addEventListener("click", () => this.deactivate(i));
+          side.append(d);
+        }
+        const b = button("b", t("store.inst.remove"), t("store.inst.remove.for", { name: i.id }));
+        b.dataset.focus = "remove:" + i.id;
+        b.addEventListener("click", () => this.remove(i));
+        side.append(b);
+      }
       r.append(main, side);
       box.append(r);
     }
@@ -483,8 +574,36 @@ class Store {
     if (ok) {
       this.cache.installed = undefined;
       this.ctx.changed?.tell(APPS);
+      this.want = "list";
       this.render();
     }
+  }
+
+  // deactivate switches an app off and keeps its data (the controller sets
+  // active=false and leaves the directory where it is), so unlike remove() it
+  // is not "critical" and needs nothing but the signature of the task.
+  async deactivate(i) {
+    const ok = await this.rootTask(A.deactivate, { app: i.id }, i.node, t("store.inst.deactivated"));
+    if (ok) {
+      this.cache.installed = undefined;
+      this.ctx.changed?.tell(APPS);
+      // The button that was pressed is gone; the one beside it stays.
+      this.want = "remove:" + i.id;
+      this.render();
+    }
+  }
+
+  // wipe deletes the data an uninstall kept. The question was asked in the
+  // row before this runs; a refusal leaves the row where it was, with its
+  // question gone, so a second press is a new question and never a repeat.
+  async wipe(i) {
+    this.asking = "";
+    const ok = await this.rootTask(A.deleteData, { app: i.id }, i.node, t("store.inst.wiped"));
+    if (ok) this.cache.installed = undefined;
+    // Gone: the list starts again at its first button. Refused: the row is
+    // still there and its button is where it was.
+    this.want = ok ? "list" : "wipe:" + i.id;
+    this.render();
   }
 
   // ---- Hochladen ----------------------------------------------------------
@@ -649,7 +768,10 @@ class Store {
 
   // ---- Updates ------------------------------------------------------------
   async drawUpdates() {
-    const rows = await this.need("updates", A.updates);
+    // The row of the migration node is no update of its own: it is what an
+    // update of cd-api by click signs into its migrate task first
+    // (migrateFirst), so it stands on the page only through that button.
+    const rows = (await this.need("updates", A.updates)).filter((u) => u.migrate !== true);
     const out = [head(t("store.tab.updates")), el("p", "muted", t("store.upd.lead"))];
     const box = el("div", "rows");
     for (const u of rows) {
@@ -702,6 +824,7 @@ class Store {
     const params = u.target === trust.AUTO_SYSTEM
       ? { target: u.target, version: "", sha256: EMPTY }
       : { target: u.target, version: u.available, sha256: u.sha256 };
+    if (u.target === trust.AUTO_API && !(await this.migrateFirst(u))) return;
     const ok = await this.rootTask(A.install, params, u.node,
       t("store.upd.started"));
     if (ok) {
@@ -709,6 +832,38 @@ class Store {
       this.ctx.changed?.tell(APPS);
       this.render();
     }
+  }
+
+  // migrateFirst plays the migrations of a new cd-api in before it is
+  // installed (P7 (a)): a new API must not meet an old schema. On MariaDB the
+  // API names the controller that does it by a row of its own (core:
+  // migrate), and the task to it carries that row's version and checksum -
+  // the file lying ready THERE, of that server's architecture. Without such a
+  // row there is nothing to do: on SQLite the new API migrates its file when
+  // it opens it, and on MariaDB without a migration node the API marks the
+  // cd-api rows needsmigration, which have no button. A row that is there but
+  // not ready for this very version stops the install, and so does a migrate
+  // that did not end ok. Once a version is migrated, a second API of the same
+  // version is not asked to confirm it again.
+  async migrateFirst(u) {
+    if (this.migrated === u.available) return true;
+    let rows;
+    try {
+      rows = await this.need("updates", A.updates);
+    } catch {
+      this.say("error", t("store.failed.again"));
+      return false;
+    }
+    const m = rows.find((r) => r.migrate === true && r.target === trust.AUTO_API);
+    if (m === undefined) return true;
+    if (m.state !== catalog.UPDATE_DOWNLOADED || m.available !== u.available) {
+      this.say("warn", t("store.upd.nomigrate"));
+      return false;
+    }
+    const ok = await this.rootTask(A.migrate, { target: m.target, version: m.available, sha256: m.sha256 },
+      m.node, t("store.upd.migrated"));
+    if (ok) this.migrated = u.available;
+    return ok;
   }
 
   // regrant offers the activation of the new version. Its checksums come out
