@@ -167,7 +167,7 @@ type Server struct {
 	// hello hands it: a wrong one lets a returning controller miss an expired
 	// licence, and nothing else would show it.
 	licences func(ctx context.Context, node string,
-		send func(node, app string, env sign.Envelope) error) error
+		send func(ctx context.Context, node, app string, env sign.Envelope) error) error
 	// push runs the pushes a taken licence starts (licencepush.go).
 	push licencePush
 
@@ -845,10 +845,17 @@ func (s *Server) rollout(ctx context.Context, drive func(context.Context) error)
 // that controller's apps only, so the nodes that are away cost no log line.
 // Nothing in here may fail the hello -- a controller that cannot be reached
 // gets both again at its next one.
+//
+// The licences share ONE call's deadline (U36): they go one after the other,
+// and a node that lets one call run out takes the next one no better, so N of
+// them used to hold the hello for up to N deadlines. PushLicenses stops at the
+// end of it and counts what it left unsent into the one line below.
 func (s *Server) hello(ctx context.Context, t *controllers.Tunnel) {
 	s.pushTrust(ctx, t)
-	if err := s.licences(ctx, t.Node, s.pushLicense); err != nil {
-		slog.Warn("licences could not be pushed", "error", err)
+	lctx, cancel := context.WithTimeout(ctx, relay.CallTimeout)
+	defer cancel()
+	if err := s.licences(lctx, t.Node, s.pushLicense); err != nil {
+		slog.Warn("licences could not be pushed", "node", t.Node, "error", err)
 	}
 }
 
@@ -907,8 +914,13 @@ func (s *Server) pushTrust(ctx context.Context, t *controllers.Tunnel) {
 
 // pushLicense is the sender appstore.PushLicenses takes: one envelope to the
 // controller that runs the app. It is the first caller that function has ever
-// had -- task 21 built it, task 22 left it without one on purpose.
-func (s *Server) pushLicense(node, app string, env sign.Envelope) error {
+// had -- task 21 built it, task 22 left it without one on purpose. Its call
+// ends with ctx, the deadline of the whole pass, or with its own, whichever
+// comes first; a pass that has run out sends nothing more.
+func (s *Server) pushLicense(ctx context.Context, node, app string, env sign.Envelope) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
 	t, ok := s.tunnels.Get(node)
 	if !ok || t == nil {
 		return errNoTunnel
@@ -921,7 +933,7 @@ func (s *Server) pushLicense(node, app string, env sign.Envelope) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), relay.CallTimeout)
+	ctx, cancel := context.WithTimeout(ctx, relay.CallTimeout)
 	defer cancel()
 	// cd.store/controller/license is one of core.WithoutUser: it carries no
 	// user, so CallController and not CallAs.

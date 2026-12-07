@@ -28,7 +28,7 @@ const (
 )
 
 // pushedSend is the type of the sender PushLicenses takes.
-type pushedSend = func(node, app string, env sign.Envelope) error
+type pushedSend = func(ctx context.Context, node, app string, env sign.Envelope) error
 
 // servePush hands srv's pusher a context of the case, as serve does, and
 // stops it when the case ends.
@@ -213,11 +213,11 @@ func TestAControllerThatIsAwayGetsTheLicenceAtItsHello(t *testing.T) {
 	putApp(t, db, paidApp, "ctl-1", true)
 	var mu sync.Mutex
 	var calls []string
-	srv.licences = func(_ context.Context, node string, send pushedSend) error {
+	srv.licences = func(c context.Context, node string, send pushedSend) error {
 		mu.Lock()
 		calls = append(calls, node)
 		mu.Unlock()
-		return send(node, paidApp, sign.Envelope{Payload: []byte("secret-payload")})
+		return send(c, node, paidApp, sign.Envelope{Payload: []byte("secret-payload")})
 	}
 	servePush(t, srv)
 	srv.licenceTaken(ctx, paidApp)
@@ -310,7 +310,7 @@ func TestBuildWiresTheRealPushLicenses(t *testing.T) {
 		Data: []byte("not an envelope"), Updated: 1}); err != nil {
 		t.Fatalf("licence row: %v", err)
 	}
-	send := func(node, app string, _ sign.Envelope) error {
+	send := func(_ context.Context, node, app string, _ sign.Envelope) error {
 		t.Errorf("a licence nobody could judge was sent to %s for %s", node, app)
 		return nil
 	}

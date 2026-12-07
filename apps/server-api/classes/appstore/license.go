@@ -374,9 +374,13 @@ func (st *Stores) InstallKey(ctx context.Context) (core.InstallKey, error) {
 // installation's private key alone.
 //
 // One app that fails does not stop the others: every failure is collected and
-// reported at the end.
+// reported at the end. The end of ctx does stop them (U36): ctx is one
+// deadline for the whole pass, and a node that let a call run into it takes
+// the next one no better, so the licences not sent yet are counted into one
+// error that wraps ctx.Err() and are not tried. send gets ctx so that its
+// call ends with the pass.
 func (st *Stores) PushLicenses(ctx context.Context, node string,
-	send func(node, app string, env sign.Envelope) error) error {
+	send func(ctx context.Context, node, app string, env sign.Envelope) error) error {
 	if send == nil {
 		return ErrLicense
 	}
@@ -388,6 +392,13 @@ func (st *Stores) PushLicenses(ctx context.Context, node string,
 		return err
 	}
 	var failed []error
+	type licence struct {
+		app string
+		env sign.Envelope
+	}
+	// The licences are read first, so a pass that runs out knows how many it
+	// leaves unsent.
+	var due []licence
 	for _, a := range apps {
 		// A controller takes no licence for an app it does not run (E_NOTFOUND),
 		// and an inactive row would put that refusal into the log at every hello.
@@ -408,7 +419,14 @@ func (st *Stores) PushLicenses(ctx context.Context, node string,
 			// A free app has no licence, and that is the normal case.
 			continue
 		}
-		if err := send(a.Node, a.ID, env); err != nil {
+		due = append(due, licence{a.ID, env})
+	}
+	for i, l := range due {
+		if err := ctx.Err(); err != nil {
+			failed = append(failed, fmt.Errorf("appstore: %d licences for %s not sent: %w", len(due)-i, node, err))
+			break
+		}
+		if err := send(ctx, node, l.app, l.env); err != nil {
 			failed = append(failed, err)
 		}
 	}

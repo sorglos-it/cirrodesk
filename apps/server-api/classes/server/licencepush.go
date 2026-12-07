@@ -10,9 +10,11 @@ import (
 )
 
 // licenceRoundWait bounds one round of pushing a node's licences after one was
-// taken. It is relay.CallTimeout and not less: pushLicense runs each call on
-// its own CallTimeout, so this deadline only reaches the reads between calls,
-// and a shorter one would end a round while its first call may still answer.
+// taken, the whole round and not each call: pushLicense ends its call with
+// this deadline or its own relay.CallTimeout, whichever comes first, and
+// PushLicenses stops at it (U36). It is relay.CallTimeout and not less, so
+// the first call of a round gets all the time a call may take, and not more,
+// because a node that let that one run out takes the next one no better.
 const licenceRoundWait = relay.CallTimeout
 
 // licencePush runs the pushes that a taken licence starts (A32), apart from
