@@ -512,63 +512,66 @@ func putRights(lf licFixture, role string, list []string) error {
 	return lf.S.DB.BlobPut(ctx, dbapi.Blob{Kind: dbapi.BlobRights, ID: role, Data: data, Updated: testNow})
 }
 
-func TestPushLicensesSendsToEveryNodeRunningTheApp(t *testing.T) {
+// PushLicenses serves the node whose tunnel just came up and no other: a
+// paid app on another node gets nothing, so a node that is away costs no
+// errNoTunnel at every hello of the others.
+func TestPushLicensesSendsOnlyToTheArrivingNode(t *testing.T) {
 	lf := newLicenseFixture(t)
 	const second = "org.sorglos.mail"
 	const free = "org.sorglos.calculator"
 	lf.putApp(t, second, lf.V.Store, "ctl-2")
-	lf.putApp(t, free, lf.V.Store, "ctl-3")
+	lf.putApp(t, free, lf.V.Store, "ctl-1")
 	if _, err := lf.St.TakeLicense(ctx, lf.App, mint(t, lf.App, nil)); err != nil {
 		t.Fatalf("licence of the first app: %v", err)
 	}
 	if _, err := lf.St.TakeLicense(ctx, second, mint(t, second, nil)); err != nil {
 		t.Fatalf("licence of the second app: %v", err)
 	}
-	type sent struct {
-		node, app string
-		env       sign.Envelope
+	for node, want := range map[string]string{"ctl-1": lf.App, "ctl-2": second} {
+		var got []string
+		if err := lf.St.PushLicenses(ctx, node, func(to, app string, env sign.Envelope) error {
+			if to != node {
+				t.Errorf("hello of %s sent %s to %s", node, app, to)
+			}
+			if len(env.Sig) == 0 {
+				t.Errorf("%s: the envelope sent carries no signature", app)
+			}
+			got = append(got, app)
+			return nil
+		}); err != nil {
+			t.Fatalf("push to %s: %v", node, err)
+		}
+		if len(got) != 1 || got[0] != want {
+			t.Errorf("hello of %s sent %v, want [%s] (its paid app, not the free one)", node, got, want)
+		}
 	}
-	var got []sent
-	if err := lf.St.PushLicenses(ctx, func(node, app string, env sign.Envelope) error {
-		got = append(got, sent{node, app, env})
+	// A failed send is reported.
+	if err := lf.St.PushLicenses(ctx, "ctl-1", func(string, string, sign.Envelope) error {
+		return errors.New("tunnel down")
+	}); err == nil {
+		t.Error("a failed send is not reported")
+	}
+}
+
+// A controller the trust list names no node for yet runs no app here and gets
+// nothing - not the licences of the rows whose node is empty or unknown.
+func TestPushLicensesSendsNothingWithoutANode(t *testing.T) {
+	lf := newLicenseFixture(t)
+	if _, err := lf.St.TakeLicense(ctx, lf.App, mint(t, lf.App, nil)); err != nil {
+		t.Fatalf("licence: %v", err)
+	}
+	// The database does not check the node of a row, so a row without one is
+	// possible, and an empty node must not match it.
+	const nowhere = "org.sorglos.mail"
+	lf.putApp(t, nowhere, lf.V.Store, "")
+	if _, err := lf.St.TakeLicense(ctx, nowhere, mint(t, nowhere, nil)); err != nil {
+		t.Fatalf("licence of the row without a node: %v", err)
+	}
+	if err := lf.St.PushLicenses(ctx, "", func(node, app string, _ sign.Envelope) error {
+		t.Errorf("a hello without a node sent %s to %q", app, node)
 		return nil
 	}); err != nil {
 		t.Fatalf("push: %v", err)
-	}
-	if len(got) != 2 {
-		t.Fatalf("sends: got %d, want 2 (the two paid apps, not the free one)", len(got))
-	}
-	for _, s := range got {
-		switch s.app {
-		case lf.App:
-			if s.node != "ctl-1" {
-				t.Errorf("%s went to %q, want ctl-1", s.app, s.node)
-			}
-		case second:
-			if s.node != "ctl-2" {
-				t.Errorf("%s went to %q, want ctl-2", s.app, s.node)
-			}
-		default:
-			t.Errorf("a licence was sent for %q", s.app)
-		}
-		if len(s.env.Sig) == 0 {
-			t.Errorf("%s: the envelope sent carries no signature", s.app)
-		}
-	}
-	// One node nobody can reach must not cost the others their licence.
-	var reached []string
-	err := lf.St.PushLicenses(ctx, func(node, app string, env sign.Envelope) error {
-		if node == "ctl-1" {
-			return errors.New("tunnel down")
-		}
-		reached = append(reached, node)
-		return nil
-	})
-	if err == nil {
-		t.Error("a failed send is not reported")
-	}
-	if len(reached) != 1 || reached[0] != "ctl-2" {
-		t.Errorf("after a failed send: reached %v, want [ctl-2]", reached)
 	}
 }
 
@@ -587,7 +590,7 @@ func TestPushLicensesSkipsAnInactiveApp(t *testing.T) {
 	if err := lf.S.DB.AppPut(ctx, a); err != nil {
 		t.Fatal(err)
 	}
-	if err := lf.St.PushLicenses(ctx, func(node, app string, _ sign.Envelope) error {
+	if err := lf.St.PushLicenses(ctx, "ctl-1", func(node, app string, _ sign.Envelope) error {
 		t.Errorf("a licence was sent for the inactive %s on %s", app, node)
 		return nil
 	}); err != nil {
@@ -652,7 +655,7 @@ func TestNoKeyAndNoLicenseReachesTheLog(t *testing.T) {
 	if _, _, _, err := lf.St.License(ctx, lf.App); err != nil {
 		t.Fatalf("licence: %v", err)
 	}
-	if err := lf.St.PushLicenses(ctx, func(string, string, sign.Envelope) error { return nil }); err != nil {
+	if err := lf.St.PushLicenses(ctx, "ctl-1", func(string, string, sign.Envelope) error { return nil }); err != nil {
 		t.Fatalf("push: %v", err)
 	}
 	// A refused licence too: a refusal is the moment a line about the input
@@ -732,7 +735,7 @@ func TestOnlyTakeLicenseWritesToTheLog(t *testing.T) {
 	if _, _, err := lf.St.UsersAllowed(ctx, lf.App); err != nil {
 		t.Fatal(err)
 	}
-	if err := lf.St.PushLicenses(ctx, func(string, string, sign.Envelope) error { return nil }); err != nil {
+	if err := lf.St.PushLicenses(ctx, "ctl-1", func(string, string, sign.Envelope) error { return nil }); err != nil {
 		t.Fatal(err)
 	}
 	after, err := lf.St.Log.Query(ctx, core.LogQuery{Limit: 500})
