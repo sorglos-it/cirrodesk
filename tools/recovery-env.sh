@@ -82,6 +82,8 @@ fi
 pcr_bank() {
 	if [ -z "${TPM2TOOLS_TCTI:-}" ]; then
 		printf 'TPM2TOOLS_TCTI ist nicht gesetzt.\n' >&2
+		# The $ in the single quotes is meant for the program that receives the text, not for this shell.
+		# shellcheck disable=SC2016
 		printf 'Setzen mit: export TPM2TOOLS_TCTI="$(tools/recovery-swtpm.sh tcti main)"\n' >&2
 		exit 1
 	fi

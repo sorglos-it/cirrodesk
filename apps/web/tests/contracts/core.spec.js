@@ -760,3 +760,90 @@ test("validRun answers as Go's backup.ValidRun, the years 0 to 99 included", asy
   expect(got.runs).toEqual(RUNS.map(([, ok]) => ok));
   expect(got.notString).toEqual([false, false, false]);
 });
+
+// ---------------------------------------------------------------- cd.users/log
+
+// A row of the log as the contract (README, "Zeilen des Protokolls") reads it:
+// every field is empty, the placeholder "-" of core.LogDropped, or what it is
+// otherwise, and the user may be "system" (core.LogUserSystem) as well. The
+// result is "ok", the placeholder, or a code of the form a CLOSE has - known
+// to this shell or not. Before this, one such row refused the whole page.
+const LOG_ROW = {
+  id: "000102030405060708090a0b0c0d0e0f", time: 1790000000, user: "ISEhISEhISEhISEhISEhIQ",
+  kind: "task", app: "cd.store", action: "activate", node: "ctl-1", result: "ok", detail: "",
+};
+const LOG_ROWS = [
+  ["a plain row", {}, true],
+  ["a row with no user", { user: "" }, true],
+  ["the machine as the user", { user: "system" }, true],
+  ["a dropped user", { user: "-" }, true],
+  ["a dropped app", { app: "-" }, true],
+  ["a dropped action", { action: "-" }, true],
+  ["a dropped node", { node: "-" }, true],
+  ["a dropped result", { result: "-" }, true],
+  ["a dropped detail", { detail: "-" }, true],
+  ["a known code", { result: "E_FORBIDDEN" }, true],
+  ["a code this shell does not know", { result: "E_NEWCODE" }, true],
+  ["a code of three groups", { result: "E_A_B2" }, true],
+  ["a code of 32 bytes", { result: "E_" + "A".repeat(30) }, true],
+  // What stays refused.
+  ["a code of 33 bytes", { result: "E_" + "A".repeat(31) }, false],
+  ["a code in lower case", { result: "e_bad" }, false],
+  ["a code with an empty group", { result: "E__X" }, false],
+  ["a code of no group", { result: "E_" }, false],
+  ["a code with a line break", { result: "E_X\n" }, false],
+  ["a result of no value", { result: "" }, false],
+  ["ok in capitals", { result: "OK" }, false],
+  ["a dash and more as the result", { result: "--" }, false],
+  ["system as an app", { app: "system" }, false],
+  ["system as a result", { result: "system" }, false],
+  ["system with a capital", { user: "System" }, false],
+  ["two dashes as the user", { user: "--" }, false],
+  ["a dash with a space as the node", { node: "- " }, false],
+  ["a kind nobody wrote", { kind: "backup" }, false],
+  ["an unknown field", { extra: 1 }, false],
+];
+
+test("a row of the log is read as the contract says, the placeholder and the machine included", async ({ shell }) => {
+  const got = await shell.evaluate(async ({ base, rows }) => {
+    const c = await import("/assets/js/contracts/core.js");
+    const action = c.lookup("cd.users", "api", "log");
+    const reads = (page) => {
+      try {
+        c.parseResult(action, new TextEncoder().encode(JSON.stringify(page)));
+        return true;
+      } catch {
+        return false;
+      }
+    };
+    const second = { ...base, id: "000102030405060708090a0b0c0d0e10" };
+    return {
+      rows: rows.map(([, patch]) => reads([{ ...base, ...patch }])),
+      // One row the contract takes does not refuse the page, one it does not
+      // take refuses all of it.
+      withMachine: reads([base, { ...second, user: "system" }]),
+      withStranger: reads([base, { ...second, result: "e_bad" }]),
+    };
+  }, { base: LOG_ROW, rows: LOG_ROWS });
+  expect(got.rows).toEqual(LOG_ROWS.map(([, , ok]) => ok));
+  expect(got.withMachine).toBe(true);
+  expect(got.withStranger).toBe(false);
+});
+
+// The two values are Go's, read out of shared/core, not copied here.
+test("LOG_USER_SYSTEM and LOG_DROPPED are the constants of shared/core", async ({ shell }) => {
+  const go = goSource("core/results.go");
+  const read = (name) => {
+    const at = go.indexOf(name + ' = "');
+    if (at < 0) return undefined;
+    const from = at + name.length + 4;
+    return go.slice(from, go.indexOf('"', from));
+  };
+  const js = await shell.evaluate(async () => {
+    const c = await import("/assets/js/contracts/core.js");
+    return { system: c.LOG_USER_SYSTEM, dropped: c.LOG_DROPPED };
+  });
+  expect(read("LogUserSystem")).toBe("system");
+  expect(read("LogDropped")).toBe("-");
+  expect(js).toEqual({ system: read("LogUserSystem"), dropped: read("LogDropped") });
+});

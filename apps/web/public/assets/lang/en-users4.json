@@ -14,5 +14,6 @@
   "users.kind.controller": "Controller",
   "users.kind.api": "API server",
   "users.kind.db": "Database",
-  "users.missing": "A part is missing: {kind} “{name}” has been unreachable since {when}."
+  "users.missing": "A part is missing: {kind} “{name}” has been unreachable since {when}.",
+  "users.log.system": "System (automatic)"
 }

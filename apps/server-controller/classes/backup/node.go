@@ -46,6 +46,12 @@ var (
 	// ErrNewer: the backup is of a newer version of the app than the one
 	// installed; its data may not fit the program that would read it.
 	ErrNewer = errors.New("backup: the backup is of a newer version of the app")
+	// ErrInactive: restore-app of an app that is not active. Its words are
+	// the message of the job, which a person reads in the window. A swap in
+	// the folder of an inactive app that stopped with the controller would
+	// stay half done: activating runs no Recover, only a boot of an active
+	// app does (node.RestoreConfig.one). So there is never a swap there.
+	ErrInactive = errors.New("Die App ist deaktiviert. Ihre Daten lassen sich erst zurückholen, wenn sie wieder aktiviert ist.")
 )
 
 // Apps is the part of the local store a backup reads (state.Store).
@@ -286,6 +292,9 @@ func skippedText(ids []string, room int) string {
 			return text
 		}
 	}
+	if len(ids) == 1 {
+		return ", 1 inaktive App nicht gesichert"
+	}
 	return fmt.Sprintf(", %d inaktive Apps nicht gesichert", len(ids))
 }
 
@@ -423,12 +432,10 @@ func (n *Node) restorable(ctx context.Context, run, app string) (dbapi.App, back
 }
 
 func (n *Node) restore(ctx context.Context, run, node string, a dbapi.App, p backup.Part) error {
-	// Unlike a run, a restore that cannot unlock fails: into a locked folder
-	// nothing can be swapped.
+	// Decided by the row read under the locks, so an app deactivated while
+	// the restore waited is refused too.
 	if !a.Active {
-		if err := n.Unlock(ctx, a.ID); err != nil {
-			return err
-		}
+		return ErrInactive
 	}
 	if err := n.Stop(ctx, a.ID); err != nil {
 		return err
