@@ -14,5 +14,6 @@
   "users.kind.controller": "Contrôleur",
   "users.kind.api": "Serveur API",
   "users.kind.db": "Base de données",
-  "users.missing": "Il manque une partie : {kind} « {name} » est injoignable depuis {when}."
+  "users.missing": "Il manque une partie : {kind} « {name} » est injoignable depuis {when}.",
+  "users.log.system": "Système (automatique)"
 }

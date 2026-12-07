@@ -60,7 +60,7 @@ anm_code() {
 vierzig() {
   local ok=0 bad=0 codes="" c
   for i in $(seq 1 40); do
-    c=$(anm_code); [ "$c" = 200 ] && ok=$((ok+1)) || { bad=$((bad+1)); codes="$codes $c"; }
+    c=$(anm_code); if [ "$c" = 200 ]; then ok=$((ok+1)); else bad=$((bad+1)); codes="$codes $c"; fi
   done
   echo "$ok/40 gut, $bad schlecht:${codes:- -}"
 }
@@ -87,6 +87,8 @@ runde() {
   echo "    qm status $NAME  : $(st)"
   echo "(a) Oberflaeche     : $(seite)"
   echo "(b) Anmeldung, 40x  : $(vierzig)"
+  # $ZEUGE may be empty (no second node found); quoted it would be an empty argument, unquoted it is none.
+  # shellcheck disable=SC2086
   echo "    Verbund (von $ZEUGE): $(verbund $ZEUGE)"
   echo "    mariadb je Knoten:$(dbs_aktiv)"
   echo "    Container svc-1/2: $(container 10.2.3.213) / $(container 10.2.3.214)"
@@ -144,6 +146,8 @@ for i in 1 2 3 4 5 6 7 8; do
   printf "      +%3ds  %s\n" $((i*30)) "$v"
   echo "$v" | grep -q "wsrep_cluster_size=3" && break
 done
+# $SSH is a command with its options and is split on purpose.
+# shellcheck disable=SC2086
 echo "    mariadb auf $NAME: $($SSH -o ConnectTimeout=6 root@$ADDR 'systemctl is-active mariadb' 2>&1)"
 echo "    Journal von mariadb auf $NAME seit dem Hochfahren:"
 $SSH "root@$ADDR" "journalctl -u mariadb --since '$AUS' --no-pager 2>/dev/null | grep -iE 'wsrep|sst|joiner|synced|bootstrap|ERROR' | tail -12 | sed 's/^/      /'" 2>&1

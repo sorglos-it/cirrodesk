@@ -95,8 +95,8 @@ LC_ALL=C
 TZ=UTC
 export LC_ALL TZ
 
-self=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
-root=$(CDPATH= cd -- "$self/.." && pwd)
+self=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
+root=$(CDPATH='' cd -- "$self/.." && pwd)
 
 die() {
 	echo "build-release: $1" >&2
@@ -216,7 +216,7 @@ pkg_for() {
 
 if [ -z "$out" ]; then out=dist/release/$version; fi
 mkdir -p -- "$out" || die "cannot create $out"
-out=$(CDPATH= cd -- "$out" && pwd)
+out=$(CDPATH='' cd -- "$out" && pwd)
 work=$(mktemp -d) || die "mktemp failed"
 trap 'rm -rf -- "$work"' EXIT
 trap 'exit 1' HUP INT TERM

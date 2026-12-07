@@ -64,9 +64,9 @@ anm_code() {
     --resolve "cd.mein.lan:443:$A1" https://cd.mein.lan/api/v1/login/start 2>/dev/null || echo 000
 }
 vierzig() {
-  local ok=0 bad=0 codes="" c langsam=0 t
+  local ok=0 bad=0 codes="" c t
   for i in $(seq 1 40); do
-    c=$(anm_code); [ "$c" = 200 ] && ok=$((ok+1)) || { bad=$((bad+1)); codes="$codes $c"; }
+    c=$(anm_code); if [ "$c" = 200 ]; then ok=$((ok+1)); else bad=$((bad+1)); codes="$codes $c"; fi
   done
   echo "$ok/40 gut, $bad schlecht:${codes:- -}"
 }

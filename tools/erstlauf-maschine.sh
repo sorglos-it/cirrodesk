@@ -95,10 +95,16 @@ while [ $# -gt 0 ]; do
 	esac
 done
 
+# Both are tests (or checks) and the || branch is meant to run when either one fails: it is a guard,
+# not an if/else.
+# shellcheck disable=SC2015
 [ -n "$staged" ] && [ -d "$staged" ] || {
 	echo "erstlauf-maschine: --staged <dir> is needed and has to be a directory" >&2
 	exit 1
 }
+# Both are tests (or checks) and the || branch is meant to run when either one fails: it is a guard,
+# not an if/else.
+# shellcheck disable=SC2015
 [ -n "$ulhdir" ] && [ -d "$ulhdir" ] || {
 	echo "erstlauf-maschine: --ulh <dir> is needed and has to be a directory" >&2
 	exit 1
