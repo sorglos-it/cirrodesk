@@ -1,9 +1,14 @@
 # Stand: CirroDesk
 
-**Zuletzt aktualisiert:** 07.12.2026 · gemessen am 07.12.2026 an `origin/main` **`77fccb31`** (Merge
-von PR #355, 2127 Commits)
+**Zuletzt aktualisiert:** 07.12.2026 · gemessen am 07.12.2026 an `origin/main` **`65ce39c8`** (Merge
+von PR #362, 2170 Commits)
 
-> **Die Fassung davor beschrieb `4a1fdfe4`** (07.12.2026, PR #346). Seitdem kamen sieben Pull Requests nach
+> **Die Fassung davor beschrieb `77fccb31`** (07.12.2026, PR #355, Zug 42). Seitdem kamen acht Pull Requests
+> nach `main`: im Zug 43 #357, #354, #348 und #361, im Zug 44 #359, #363 und #364, danach #362 mit der Fassung
+> davor. Was sie geschlossen haben, steht in [`was-fehlt.md`](was-fehlt.md) bei S12, A22, U24, U25, U26, U31,
+> U38, U39 und U41.
+>
+> **Die Fassung vor `77fccb31` beschrieb `4a1fdfe4`** (07.12.2026, PR #346). Seitdem kamen sieben Pull Requests nach
 > `main`: im Zug 40 #350, #349 und #352, im Zug 41 #337 und #353, danach #351 mit der Fassung davor, im
 > Zug 42 #355. Was sie geschlossen haben, steht in [`was-fehlt.md`](was-fehlt.md) bei A32, U3, U7, U20,
 > U27 und U37.
@@ -35,10 +40,10 @@ ist es noch nicht** — was fehlt, steht in [`was-fehlt.md`](was-fehlt.md).
 
 | Was | Stand am 06.12.2026 | Gemessen mit |
 |---|---|---|
-| `main` | `77fccb31`, 2127 Commits | `git rev-list --count origin/main` |
-| Offene Pull Requests | außer dem, der diese Fassung bringt, **elf:** #348 (A22 (3) und (4), U31 (2)), #354 (U24, U25, S12, KW2), #356 (U36), #357 (U38), #358 (U42), #359 (U39), #360 (A31, Schritt 2b), #361 (U41), #363 (U26), #364 (`pin.sh`, SC2015) und #365 (U28, Diagnosezeile). In Zug 43 fahren #357, #354, #348 und #361 | `gh pr list -R sorglos-it/cirrodesk` |
-| Zuletzt zusammengeführt | am 07.12. Zug 40 (#350, #349, #352), Zug 41 (#337, #353), #351 und Zug 42 (#355); davor am 07.12. #308, #336, #339, #338, #341, #345, #344, #314, Zug 38 (#340, #342, #343, #347) und Zug 39 (#346); davor #330 und #335 in der Nacht zum 07.12., #264–#334 am 06.12. (#322 über #329), #263 am 02.12., #243–#262 am 19. und 20.11. | `gh pr list --state merged` |
-| Prüfung auf GitHub | Zug 42 (Lauf 47757642797, Zweig `zug-42`, Kopf `af96d9fc`) prüfte den Baum `0753fe74`, den `77fccb31` hat: **alle zehn Jobs grün**, die Fuzz-Teile laufen dort nicht. Go: 4296 Fälle, 35 übersprungen; mit `-race` 4153, 35 übersprungen; als root 1460, 8 übersprungen, die vier Pflichtfälle liefen („must run: 4 listed, 0 did not pass“); MariaDB 21. Web: chromium 718, firefox 713, webkit 708 bestanden, je 0 rot, kein Flattern. Davor war der Lauf auf `main` `fa2579e1` (47755308343) in allen 14 Jobs grün, auch in allen vier Fuzz-Teilen | `gh run view 47757642797`, Job-Logs |
+| `main` | `65ce39c8`, 2170 Commits | `git rev-list --count origin/main` |
+| Offene Pull Requests | außer dem, der diese Fassung bringt, **acht:** #356 (U36 nach dem neuen Plan), #358 (U42; grün, wartet auf cd-zaehler, dann Zug 45), #360 (A31, Schritt 2b), #365 (U28, Diagnosezeile), #366 (Temp-Ordner für `config-test.php`), #367 (HTML-Verbot), #368 (U44) und #369 (U40) | `gh pr list -R sorglos-it/cirrodesk` |
+| Zuletzt zusammengeführt | am 07.12. Zug 43 (#357, #354, #348, #361), Zug 44 (#359, #363, #364) und #362; davor Zug 40 (#350, #349, #352), Zug 41 (#337, #353), #351 und Zug 42 (#355); davor am 07.12. #308, #336, #339, #338, #341, #345, #344, #314, Zug 38 (#340, #342, #343, #347) und Zug 39 (#346); davor #330 und #335 in der Nacht zum 07.12., #264–#334 am 06.12. (#322 über #329), #263 am 02.12., #243–#262 am 19. und 20.11. | `gh pr list --state merged` |
+| Prüfung auf GitHub | Zug 44 (Lauf 47764378171, Zweig `zug-44`, Kopf `1d81a526`) prüfte den Baum `e3f4d842`, den `69edb17e` hat; `65ce39c8` bringt dazu nur #362 (Doku). **Alle zehn Jobs grün**, die Fuzz-Teile laufen dort nicht. Go: 4343 Fälle, 35 übersprungen; mit `-race` 4200, 35 übersprungen; als root 1477, 9 übersprungen, die fünf Pflichtfälle liefen („must run: 5 listed, 0 did not pass“, die fünfte Zeile kam mit #348); MariaDB 21. Web: chromium 731, firefox 726, webkit 721 bestanden, je 0 rot, kein Flattern. Der Lauf auf `main` `ba9541bd` nach Zug 43 (47763714736) war in allen 14 Jobs grün, auch in allen vier Fuzz-Teilen | `gh run view 47764378171`, Job-Logs |
 | Veröffentlicht | 0.2.0 (19.10.), 0.2.1 und **0.2.2** (beide 23.10.) | `gh release list` |
 | Entscheidungsbuch | bis **Punkt 102** | [`vertraege-v1.2.md`](vertraege-v1.2.md) |
 | Playwright (Web-Prüfsatz) | **1.65.0** seit #192 (09.11.2026). Der Sprung von 1.55.1 machte aus rund 290 übersprungenen Fällen je Engine gemessene. Für Firefox belegt, warum: Firefox 141 (zu 1.55.1) warf bei `exportKey("jwk")` eines Ed25519-Schlüssels `OperationError`, Firefox 159 (zu 1.65.0) nicht | `apps/web/tests/package-lock.json`; Nachricht von `681d4880` (#192) |
@@ -115,16 +120,16 @@ das Blatt gibt den Stand vom 24.10. wieder und nennt dort noch `Updater: nil`.
    Name für S10 und drei Entscheidungen. **Alles andere entscheidet der Koordinator** nach Thomas'
    Vorgabe vom 24.10.2026 (Stabilität vor Sicherheit vor Leistung); seit dem 20.11.2026 gilt sie
    ausdrücklich auch für neue Fragen. Jede Entscheidung steht im Protokoll des Entwurfs,
-   Abschnitt 6; die vom 06.12.2026 kamen mit #311 und #335, die vom 07.12. mit #345, #351 und dem Pull Request dieser Fassung.
+   Abschnitt 6; die vom 06.12.2026 kamen mit #311 und #335, die vom 07.12. mit #345, #351, #362 und dem Pull Request dieser Fassung.
 3. **`FuzzUnpack` auf `main` (A33): erledigt.** Es war nur das Aufräumen des Falls, kein Ausbruch.
    Den Fall berichtigt #339, Meldung und Eingabe zeigt `tools/ci-fuzz.sh` seit #338; der Lauf
    47732072200 auf `01a43354` war mit allen vier Fuzz-Teilen grün.
-4. **In Zug 43:** U38 (#357), U24, U25 und S12 (#354), A22 (3) und (4) (#348) und U41 (#361). **Frei für
-   Zug 44:** U26 (#363), U39 (#359) und `pin.sh` (#364). **In Prüfung:** U42 als #358, A31 Schritt 2b
-   (Web-Fälle auf dem echten Anmeldeweg statt der Attrappe) als #360 und die Diagnosezeile für U28 als
-   #365. U36 (#356) wird nach dem neuen Plan gebaut (Protokoll, 07.12.). Mit freigegebenem Plan: U32 und das
-   HTML-Verbot; nach U38 kommen U40 und U44. Seit der Fassung davor in `main`: A32 in der API (#350), U37 (#349), U20 (#352), P9 (U7,
-   #337), U3 Schritt 4 (#353) und der Dauerfall zu U27 (#355).
+4. **In Prüfung:** U42 als #358 (grün, wartet auf die Freigabe von cd-zaehler, dann Zug 45), A31 Schritt 2b
+   (Web-Fälle auf dem echten Anmeldeweg statt der Attrappe) als #360, die Diagnosezeile für U28 als #365, der
+   Temp-Ordner für `config-test.php` als #366, das HTML-Verbot als #367, U44 als #368 und U40 als #369. U36
+   (#356) wird nach dem neuen Plan gebaut (Protokoll, 07.12.). Im Bau: U23 (cd-sicherung). Mit freigegebenem
+   Plan: U32. Seit der Fassung davor in `main`: U38 (#357), U24, U25 und S12 (#354), A22 (3) und (4) samt
+   U31 (2) (#348), U41 (#361), U39 (#359), U26 (#363) und die letzte Prüfung in `pin.sh` (#364).
 5. **Ohne Thomas baubar:** die Liste am Ende von [`was-fehlt.md`](was-fehlt.md), Abschnitt „Stand am
    06.12.2026", nach Teilen geordnet. **Erst nachsehen, dann anfangen** — eine Zeile kann längst zu
    sein.
