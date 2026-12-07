@@ -1,0 +1,14 @@
+# The only places in apps/web that may touch an HTML sink (tools/check-html-senken.sh).
+# Format: file TAB the line as in the source, trimmed TAB how often it must appear.
+# Compared as fixed strings. A line that is not in the code any more is red ("stale").
+#
+# appframe.js: builds the page of an app out of the bytes of its UI archive, which
+# were hashed and compared with the signed UI proof before anything was read; the
+# page is serialised once and sent to the sandboxed frame.
+# frame-boot.js: the one place where that sandboxed frame (own origin, CSP sandbox,
+# window.origin must be "null") receives its document, once. Its header comment
+# says what has to be true before it may write.
+apps/web/public/assets/js/shell/appframe.js	const doc = new DOMParser().parseFromString(source, "text/html");	1
+apps/web/public/assets/js/shell/appframe.js	return "<!DOCTYPE html>\n" + doc.documentElement.outerHTML;	1
+apps/web/public/assets/js/shell/frame-boot.js	document.open();	1
+apps/web/public/assets/js/shell/frame-boot.js	document.write(m.html);	1
