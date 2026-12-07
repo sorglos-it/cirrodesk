@@ -19,7 +19,7 @@ Datei, die Liste auf Fassung 3; `docs/proxmox-sechs.md`, Befund 6).
 |---|---|---|---|
 | E | von Hand, nach einer Rücksicherung der Datenbank | `cd-api anchor` (nur root): prüft die Liste der Datenbank von Fassung 1 an und setzt den Anker auf ihre neueste Fassung; fehlt die Datei, legt er sie an | `main.go` `anchorRun`, `state.ResetAnchor` |
 | B | Ersteinrichtung, wenn sie bis zum Ende durchkam | legt sie an oder setzt sie auf die gespeicherte Fassung 1 | `state.ResealAnchor`, gerufen in `setup.take` |
-| C | `cd-api -join`, nach den gemeinsamen Schlüsseln | legt sie aus dem Anker des Beitrittscodes an; eine Datei, die schon weiter ist, bleibt, und die Konsole sagt es (mit `cd-api anchor` als Weg, falls sie von einer früheren Anlage stammt) | `join.anchorFromCode` über `config.AdvanceAnchor` |
+| C | `cd-api join`, nach den gemeinsamen Schlüsseln | legt sie aus dem Anker des Beitrittscodes an; eine Datei, die schon weiter ist, bleibt, und die Konsole sagt es (mit `cd-api anchor` als Weg, falls sie von einer früheren Anlage stammt) | `join.anchorFromCode` über `config.AdvanceAnchor` |
 | D | jede neue Fassung, die die API selbst speichert **oder** beim Auffrischen liest | rückt nur vor, nie zurück, nur über eine Datei, die schon da ist; bei gleicher Nummer bleibt sie, auch mit anderem Hash | `state.advanceAnchor` über `config.AdvanceAnchor`, `state.refreshFrom` |
 
 C und D schreiben über `config.AdvanceAnchor`, dieselbe Regel, nach der die Kopplung des
