@@ -84,10 +84,10 @@ type System interface {
 	DropData(ctx context.Context, app string) error
 	EnsureRun(ctx context.Context, u runtime.User) (string, error)
 	DropRun(name string) error
-	// DataSize and EndCgroup are a removal's (remove.go): what an uninstall
-	// that keeps the data writes into the row, and the end of everything of
-	// an app that still runs in its cgroup.
-	DataSize(app string) (int64, error)
+	// KeptSize and EndCgroup are a removal's (remove.go): what an uninstall
+	// that keeps the data writes into the row and answers, and the end of
+	// everything of an app that still runs in its cgroup.
+	KeptSize(ctx context.Context, app string) (int64, error)
 	EndCgroup(name string) error
 }
 
@@ -107,8 +107,10 @@ func (h Host) DropData(ctx context.Context, app string) error { return runtime.D
 func (h Host) EnsureRun(ctx context.Context, u runtime.User) (string, error) {
 	return runtime.EnsureRun(ctx, u)
 }
-func (h Host) DropRun(name string) error          { return runtime.DropRun(name) }
-func (h Host) DataSize(app string) (int64, error) { return runtime.DataSize(app) }
+func (h Host) DropRun(name string) error { return runtime.DropRun(name) }
+func (h Host) KeptSize(ctx context.Context, app string) (int64, error) {
+	return runtime.KeptSize(ctx, app)
+}
 
 // EndCgroup kills what is left in the cgroup of the app and takes the cgroup
 // away. KillCgroup writes into cgroup.kill, which a cgroup that is not there -

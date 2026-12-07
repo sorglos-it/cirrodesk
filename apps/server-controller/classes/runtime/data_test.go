@@ -4,10 +4,12 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	goruntime "runtime"
 	"testing"
+	"time"
 )
 
 // aKey is a key of the shape the controller has: config.Controller.DBKey is 64
@@ -180,8 +182,8 @@ func TestTheDataCallsRefuseWhatIsNoApp(t *testing.T) {
 		if err := DropData(ctx, app); !errors.Is(err, ErrApp) {
 			t.Errorf("DropData(%q) = %v, want ErrApp", app, err)
 		}
-		if _, err := DataSize(app); !errors.Is(err, ErrApp) {
-			t.Errorf("DataSize(%q) = %v, want ErrApp", app, err)
+		if _, err := KeptSize(ctx, app); !errors.Is(err, ErrApp) {
+			t.Errorf("KeptSize(%q) = %v, want ErrApp", app, err)
 		}
 	}
 }
@@ -198,11 +200,11 @@ func TestEnsureDataRefusesRoot(t *testing.T) {
 	}
 }
 
-// DataSize counts the bytes under DataSub of this app and of no other, and it
-// does not follow a link out of it: a link is a way to make a quota of one app
-// answer for the files of something else. What lies beside DataSub - podman's
-// store and configuration in the home of the app's user - is not counted.
-func TestDataSizeCountsOnlyWhatIsThere(t *testing.T) {
+// KeptSize counts the bytes in the data directory of this app and of no other:
+// DataSub and podman's store beside it, in the home of the app's user, which
+// DropData frees together. It does not follow a link out of it: a link is a
+// way to make the size of one app answer for the files of something else.
+func TestKeptSizeCountsTheWholeDirectoryOfThisApp(t *testing.T) {
 	linuxOnly(t)
 	root := dataIn(t)
 	home := filepath.Join(root, "org.example.a")
@@ -236,23 +238,24 @@ func TestDataSizeCountsOnlyWhatIsThere(t *testing.T) {
 	if err := os.Symlink(big, filepath.Join(dir, "link")); err != nil {
 		t.Fatal(err)
 	}
-	n, err := DataSize("org.example.a")
+	n, err := KeptSize(t.Context(), "org.example.a")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if n != 1024 {
-		t.Fatalf("size = %d, want 1024 (the link, podman's store and the other app are not ours)", n)
+	if n != 1024+5000 {
+		t.Fatalf("size = %d, want %d (data and podman's store; the link and the other app are not ours)", n, 1024+5000)
 	}
 	// An app without a directory has no data, and that is not an error: it is
 	// the answer before the first install.
-	if n, err = DataSize("org.example.nothing"); err != nil || n != 0 {
+	if n, err = KeptSize(t.Context(), "org.example.nothing"); err != nil || n != 0 {
 		t.Fatalf("size of an app without a directory = %d, %v", n, err)
 	}
 }
 
 // DataSub itself as a link, which an app could leave behind on a machine that
-// ran an older controller: DataSize counts nothing behind it.
-func TestDataSizeFollowsNoLinkInPlaceOfTheDataFolder(t *testing.T) {
+// ran an older controller, and the data directory as a link: KeptSize counts
+// nothing behind either.
+func TestKeptSizeFollowsNoLinkInPlaceOfAFolder(t *testing.T) {
 	linuxOnly(t)
 	root := dataIn(t)
 	home := filepath.Join(root, "org.example.a")
@@ -266,8 +269,78 @@ func TestDataSizeFollowsNoLinkInPlaceOfTheDataFolder(t *testing.T) {
 	if err := os.Symlink(elsewhere, filepath.Join(home, DataSub)); err != nil {
 		t.Fatal(err)
 	}
-	if n, err := DataSize("org.example.a"); err != nil || n != 0 {
+	if n, err := KeptSize(t.Context(), "org.example.a"); err != nil || n != 0 {
 		t.Fatalf("size = %d, %v, want 0: the data folder is a link to something else", n, err)
+	}
+	if err := os.Symlink(elsewhere, filepath.Join(root, "org.example.b")); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := KeptSize(t.Context(), "org.example.b"); err != nil || n != 0 {
+		t.Fatalf("size = %d, %v, want 0: the data directory is a link to something else", n, err)
+	}
+}
+
+// KeptSize counts to the end or says it could not: more entries than it may
+// walk, a deadline that passed, or more bytes than a number of the contracts
+// holds are each an error and never a smaller size.
+func TestKeptSizeHasBounds(t *testing.T) {
+	linuxOnly(t)
+	root := dataIn(t)
+	dir := filepath.Join(root, "org.example.a", DataSub)
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 4 {
+		if err := os.WriteFile(filepath.Join(dir, fmt.Sprint(i)), []byte("x"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	// The home, data and four files: six entries.
+	was := maxKeptEntries
+	t.Cleanup(func() { maxKeptEntries = was })
+	maxKeptEntries = 6
+	if n, err := KeptSize(t.Context(), "org.example.a"); err != nil || n != 4 {
+		t.Fatalf("at the bound: %d, %v", n, err)
+	}
+	maxKeptEntries = 5
+	if n, err := KeptSize(t.Context(), "org.example.a"); !errors.Is(err, ErrKeptSize) || n != 0 {
+		t.Fatalf("over the bound: %d, %v, want ErrKeptSize", n, err)
+	}
+	maxKeptEntries = was
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	if n, err := KeptSize(ctx, "org.example.a"); !errors.Is(err, context.Canceled) || n != 0 {
+		t.Fatalf("a cancelled count: %d, %v", n, err)
+	}
+	// Its own deadline, whatever the caller's ctx still allows. On Linux the
+	// clock moves by more than 1 ns between WithTimeout and its check, so the
+	// context is done before the first entry.
+	wasTimeout := keptTimeout
+	t.Cleanup(func() { keptTimeout = wasTimeout })
+	keptTimeout = time.Nanosecond
+	if n, err := KeptSize(t.Context(), "org.example.a"); !errors.Is(err, context.DeadlineExceeded) || n != 0 {
+		t.Fatalf("past its own deadline: %d, %v, want context.DeadlineExceeded", n, err)
+	}
+	keptTimeout = wasTimeout
+	// Sparse files of 8 TiB each, which ext4 still takes: 1025 of them pass
+	// enc.MaxSafeInteger (2^53 - 1) without taking a block.
+	big := filepath.Join(root, "org.example.big", DataSub)
+	if err := os.MkdirAll(big, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	for i := range 1025 {
+		f, err := os.Create(filepath.Join(big, fmt.Sprint(i)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = f.Truncate(1 << 43)
+		f.Close()
+		if err != nil {
+			t.Skipf("no sparse file of 8 TiB here: %v", err)
+		}
+	}
+	if n, err := KeptSize(t.Context(), "org.example.big"); !errors.Is(err, ErrKeptSize) || n != 0 {
+		t.Fatalf("more than enc.MaxSafeInteger: %d, %v, want ErrKeptSize", n, err)
 	}
 }
 
@@ -297,7 +370,7 @@ func TestDropDataTakesTheDirectoryAway(t *testing.T) {
 
 // The one that does the thing it is about: on a filesystem that can fscrypt the
 // directory really gets a policy, a second call changes nothing, the directory
-// belongs to the app's user with 0700, and DataSize counts what is written into
+// belongs to the app's user with 0700, and KeptSize counts what is written into
 // it.
 func TestEnsureDataSetsAPolicy(t *testing.T) {
 	root := fscryptDir(t)
@@ -344,7 +417,7 @@ func TestEnsureDataSetsAPolicy(t *testing.T) {
 	if err = os.WriteFile(filepath.Join(dir, "a-file-with-a-name"), make([]byte, 100), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	n, err := DataSize(app)
+	n, err := KeptSize(context.Background(), app)
 	if err != nil || n != 100 {
 		t.Fatalf("size = %d, %v", n, err)
 	}
