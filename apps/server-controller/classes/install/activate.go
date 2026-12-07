@@ -263,6 +263,11 @@ func (m *Manager) Activate(ctx context.Context, d access.Decision, r io.Reader) 
 	// The installed row before the package: a rollback is refused without the
 	// API ever sending the file, and an update keeps what the row carries.
 	old, err := m.d.State.App(ctx, p.App)
+	// Whether there was a row at all, and not whether it names a version: a
+	// row that only keeps data (Version empty, dbapi.App.KeptData) stands with
+	// the user and the data directory the admin chose to keep (remove.go), and
+	// a failed activation over it must not take those back (setUp).
+	existed := err == nil
 	switch {
 	case err == nil:
 	case errors.Is(err, dbapi.ErrNotFound):
@@ -329,7 +334,7 @@ func (m *Manager) Activate(ctx context.Context, d access.Decision, r io.Reader) 
 	set := appSetup{app: p.App, version: p.Version, store: p.Store, sha256: p.SHA256,
 		grants: p.Grants, files: filepath.Join(pkg.Dir, FilesDir), seq: pkg.Seq}
 	setUp = true
-	if err := m.setUp(ctx, set, mf, old, installed, pkg.Transfer.License, lic); err != nil {
+	if err := m.setUp(ctx, set, mf, old, existed, pkg.Transfer.License, lic); err != nil {
 		return nil, err
 	}
 	// The start action of the manifest (store.Manifest.Start) runs after every
@@ -369,7 +374,7 @@ type undo struct {
 // setUp changes this machine, and takes every step back that it took if a
 // later one fails.
 func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
-	old dbapi.App, installed bool, env *sign.Envelope, lic *store.License) error {
+	old dbapi.App, existed bool, env *sign.Envelope, lic *store.License) error {
 	if m.d.Guard != nil {
 		release, held := m.d.Guard(p.app)
 		if !held {
@@ -394,11 +399,13 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 	if err != nil {
 		return m.why(p.app, stepUser, err)
 	}
-	if !installed {
-		// Only for an app that was not installed. An update must never take
-		// the user of the app away on a failure: the data directory belongs to
-		// it, and a directory whose owner is gone belongs to a number that the
-		// next user to get it would inherit (runtime.DropUser).
+	if !existed {
+		// Only for an app that had no row before. An update must never take
+		// the user of the app away on a failure, and neither may an activation
+		// over a row that only keeps data (Version empty): the data directory
+		// belongs to the user, and a directory whose owner is gone belongs to
+		// a number that the next user to get it would inherit
+		// (runtime.DropUser).
 		undos = append(undos, undo{"user", func() {
 			// The one take-back that is said when it fails: a user left behind
 			// holds a uid and a range of sub ids, and nothing else would ever
@@ -413,9 +420,11 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 	if err != nil {
 		return m.why(p.app, stepData, err)
 	}
-	if !installed {
-		// And for the same reason the data of an app that was installed is
-		// never dropped here: an update keeps the data (core.ActivateParams).
+	if !existed {
+		// And for the same reason the data of an app that had a row is never
+		// dropped here: an update keeps the data (core.ActivateParams), and data
+		// the admin kept on removal (dbapi.App.KeptData) is what a later
+		// activation was meant to find again.
 		undos = append(undos, undo{"data", func() { _ = m.d.Sys.DropData(ctx, p.app) }})
 	}
 	// An app without services has no container, and it cannot have one: a
