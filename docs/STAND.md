@@ -1,9 +1,13 @@
 # Stand: CirroDesk
 
-**Zuletzt aktualisiert:** 07.12.2026 · gemessen am 07.12.2026 an `origin/main` **`4a1fdfe4`** (Merge
-von PR #346, 2084 Commits)
+**Zuletzt aktualisiert:** 07.12.2026 · gemessen am 07.12.2026 an `origin/main` **`fa2579e1`** (Merge
+von PR #351, 2124 Commits)
 
-> **Die Fassung davor beschrieb `c5b39efb`** (06.12.2026, PR #335). Seitdem kamen am 07.12. dreizehn
+> **Die Fassung davor beschrieb `4a1fdfe4`** (07.12.2026, PR #346). Seitdem kamen sechs Pull Requests nach
+> `main`: im Zug 40 #350, #349 und #352, im Zug 41 #337 und #353, danach #351 mit der Fassung davor. Was
+> sie geschlossen haben, steht in [`was-fehlt.md`](was-fehlt.md) bei A32, U3, U7, U20 und U37.
+>
+> **Die Fassung vor `4a1fdfe4` beschrieb `c5b39efb`** (06.12.2026, PR #335). Seitdem kamen am 07.12. dreizehn
 > Pull Requests nach `main`: #308, #336, #339, #338, #341, #345, #344, #314, im Zug 38 #340,
 > #342, #343 und #347 und im Zug 39 #346. Was sie geschlossen haben, steht in
 > [`was-fehlt.md`](was-fehlt.md) bei A22, A32, U3, U21, U31 und U33.
@@ -30,10 +34,10 @@ ist es noch nicht** — was fehlt, steht in [`was-fehlt.md`](was-fehlt.md).
 
 | Was | Stand am 06.12.2026 | Gemessen mit |
 |---|---|---|
-| `main` | `4a1fdfe4`, 2084 Commits | `git rev-list --count origin/main` |
-| Offene Pull Requests | außer #351, der diese Fassung bringt, **sechs:** #337 (P9, `E_BUSY`), #348 (A22 (3) und (4), U31 (2); Entwurf), #349 (U37), #350 (A32 in der API), #352 (U20) und #353 (U3, Schritt 4 im Job) | `gh pr list -R sorglos-it/cirrodesk` |
-| Zuletzt zusammengeführt | am 07.12. #308, #336, #339, #338, #341, #345, #344, #314, Zug 38 (#340, #342, #343, #347) und Zug 39 (#346); davor #330 und #335 in der Nacht zum 07.12., #264–#334 am 06.12. (#322 über #329), #263 am 02.12., #243–#262 am 19. und 20.11. | `gh pr list --state merged` |
-| Prüfung auf GitHub | Zug 39 (Lauf 47746650207, Zweig `zug-39`, Kopf `3eebccc3`) prüfte den Baum `11d03947`, den `4a1fdfe4` hat: **alle zehn Jobs grün**, die Fuzz-Teile laufen dort nicht. Go: 4233 Fälle, 35 übersprungen; mit `-race` 4090; als root 1455, 8 übersprungen, die vier Pflichtfälle liefen; MariaDB 20. Web: chromium 711, firefox 706, webkit 701 bestanden, je 0 rot. Der Lauf auf `main` selbst (47749208318) war in allen 14 Jobs grün, auch in allen vier Fuzz-Teilen | `gh run view 47746650207 --log` |
+| `main` | `fa2579e1`, 2124 Commits | `git rev-list --count origin/main` |
+| Offene Pull Requests | außer dem, der diese Fassung bringt, **acht:** #348 (A22 (3) und (4), U31 (2)), #354 (U24, U25, S12, KW2), #355 (U27), #356 (U36), #357 (U38), #358 (U42), #359 (U39) und #360 (A31, Schritt 2b) | `gh pr list -R sorglos-it/cirrodesk` |
+| Zuletzt zusammengeführt | am 07.12. Zug 40 (#350, #349, #352), Zug 41 (#337, #353) und #351; davor am 07.12. #308, #336, #339, #338, #341, #345, #344, #314, Zug 38 (#340, #342, #343, #347) und Zug 39 (#346); davor #330 und #335 in der Nacht zum 07.12., #264–#334 am 06.12. (#322 über #329), #263 am 02.12., #243–#262 am 19. und 20.11. | `gh pr list --state merged` |
+| Prüfung auf GitHub | Der Lauf auf `fbbb6280` (47754495036), dem Ende von Zug 41, wurde durch den Merge von #351 abgebrochen. Bis dahin waren alle elf Jobs ohne Browser grün, auch alle vier Fuzz-Teile und `release-gate.sh` mit den Schritten 0, 3, 4, 5 und 6. Go: 4296 Fälle, 35 übersprungen; mit `-race` 4152, 36 übersprungen; als root 1460, 8 übersprungen, die vier Pflichtfälle liefen („must run: 4 listed, 0 did not pass“); MariaDB 21. Die drei Browser laufen in 47755308343 auf `fa2579e1`; **ihr Ergebnis steht noch aus** | `gh run view 47754495036`, Job-Logs |
 | Veröffentlicht | 0.2.0 (19.10.), 0.2.1 und **0.2.2** (beide 23.10.) | `gh release list` |
 | Entscheidungsbuch | bis **Punkt 102** | [`vertraege-v1.2.md`](vertraege-v1.2.md) |
 | Playwright (Web-Prüfsatz) | **1.65.0** seit #192 (09.11.2026). Der Sprung von 1.55.1 machte aus rund 290 übersprungenen Fällen je Engine gemessene. Für Firefox belegt, warum: Firefox 141 (zu 1.55.1) warf bei `exportKey("jwk")` eines Ed25519-Schlüssels `OperationError`, Firefox 159 (zu 1.65.0) nicht | `apps/web/tests/package-lock.json`; Nachricht von `681d4880` (#192) |
@@ -110,15 +114,15 @@ das Blatt gibt den Stand vom 24.10. wieder und nennt dort noch `Updater: nil`.
    Name für S10 und drei Entscheidungen. **Alles andere entscheidet der Koordinator** nach Thomas'
    Vorgabe vom 24.10.2026 (Stabilität vor Sicherheit vor Leistung); seit dem 20.11.2026 gilt sie
    ausdrücklich auch für neue Fragen. Jede Entscheidung steht im Protokoll des Entwurfs,
-   Abschnitt 6; die vom 06.12.2026 kamen mit #311 und #335, die vom 07.12. mit #345 und #351.
+   Abschnitt 6; die vom 06.12.2026 kamen mit #311 und #335, die vom 07.12. mit #345, #351 und dem Pull Request dieser Fassung.
 3. **`FuzzUnpack` auf `main` (A33): erledigt.** Es war nur das Aufräumen des Falls, kein Ausbruch.
    Den Fall berichtigt #339, Meldung und Eingabe zeigt `tools/ci-fuzz.sh` seit #338; der Lauf
    47732072200 auf `01a43354` war mit allen vier Fuzz-Teilen grün.
-4. **In Arbeit:** A31, Schritt 2b (Web-Fälle auf dem echten Anmeldeweg statt der Attrappe). In
-   Prüfung: P9 (U7) als #337, A22 (3) und (4) als #348 (Entwurf), U37 als #349, A32 in der API als
-   #350, U20 als #352 und U3 Schritt 4 als #353 (die Skripte sind seit #347 sauber). Mit
-   freigegebenem Plan: U32 und U38 (gebaut wird, wenn #349 in `main` ist). Seit der Fassung davor in `main`: A32 im Controller (#340), die
-   Lizenzen beim `hello` (#314), U21 (#342), U33 (#343), A22 (2) (#346).
+4. **In Prüfung:** A22 (3) und (4) als #348, U24, U25 und S12 als #354, U27 als #355 (frei, Zug 42),
+   U38 als #357, U42 als #358, U39 als #359 und A31 Schritt 2b (Web-Fälle auf dem echten Anmeldeweg
+   statt der Attrappe) als #360. U36 (#356) wird neu geplant. Mit freigegebenem Plan: U32 und das
+   HTML-Verbot; nach U38 kommen U40 und U44. Seit der Fassung davor in `main`: A32 in der API (#350), U37 (#349), U20 (#352), P9 (U7,
+   #337) und U3 Schritt 4 (#353).
 5. **Ohne Thomas baubar:** die Liste am Ende von [`was-fehlt.md`](was-fehlt.md), Abschnitt „Stand am
    06.12.2026", nach Teilen geordnet. **Erst nachsehen, dann anfangen** — eine Zeile kann längst zu
    sein.
