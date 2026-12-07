@@ -142,8 +142,9 @@ func (r *Registry) NotifyAll(ctx context.Context, n core.Notice) int {
 // one app, because NotifyAll runs in the single reader of a controller's tunnel
 // (server.Server.notice) and the rights of a user are rows of the database
 // (rights.Of): a read there would let a slow database stop the tunnel. The
-// list of the session is in memory, and it is the one every other decision of
-// this session was made on.
+// list of the session is in memory. It is the list of the login, not the
+// newest one (the channels read that, coreapp.Dispatcher.open), so a user who
+// lost the role since gets the notices of apps until the next login.
 func admin(s *Session) bool {
 	if s.Live == nil || s.Live.Trust.List == nil {
 		return false
