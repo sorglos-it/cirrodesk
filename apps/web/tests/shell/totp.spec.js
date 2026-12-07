@@ -84,6 +84,47 @@ test("a wrong code at confirm spends the key and starts over", async ({ page }) 
   expect(await page.evaluate(() => window.__cdFactor.on)).toBe(false);
 });
 
+// A confirm that lost the race against another session's switching on gets
+// E_FORBIDDEN too (reason.FactorOn), like a wrong code: the window asks me
+// again and believes only a fresh "on".
+test("a confirm that lost the race against an on elsewhere says so and shows it on", async ({ page }) => {
+  const win = await open(page);
+  await win.getByRole("button", { name: "Einschalten" }).click();
+  await expect(win.locator(".totpkey")).toHaveText(KEY);
+  await page.evaluate(() => { window.__cdFactor.on = true; });
+  await codeField(win).fill(await code(page));
+  await win.getByRole("button", { name: "Bestätigen" }).click();
+  await expect(note(win)).toHaveText("Der zweite Faktor wurde inzwischen anderswo eingeschaltet.");
+  await expect(win).toContainText("Die Anmeldung in zwei Schritten ist an.");
+  await expect(win.getByRole("button", { name: "Ausschalten" })).toBeVisible();
+  await expect(win.locator(".totpkey")).toHaveCount(0);
+});
+
+// Without an answer to me the window cannot know: the refusal stays a wrong
+// code, and the begun key is gone all the same.
+test("a confirm refused while me cannot be read stays a wrong code", async ({ page }) => {
+  const win = await open(page);
+  await win.getByRole("button", { name: "Einschalten" }).click();
+  await expect(win.locator(".totpkey")).toHaveText(KEY);
+  await page.evaluate(() => { window.__cdFactor.on = true; window.__cdFactor.meDown = true; });
+  await codeField(win).fill(await code(page));
+  await win.getByRole("button", { name: "Bestätigen" }).click();
+  await expect(note(win)).toHaveText("Der Code stimmt nicht.");
+  await expect(win.getByRole("button", { name: "Einschalten" })).toBeVisible();
+  await expect(win.locator(".totpkey")).toHaveCount(0);
+});
+
+// The API holds a bounded number of begun setups (reason.FactorBusy) and
+// answers E_LIMIT beyond it: a matter of waiting, not of the person's input.
+test("a begin refused for too many setups says to try again later", async ({ page }) => {
+  const win = await open(page, { totpBeginRefuse: "E_LIMIT" });
+  await win.getByRole("button", { name: "Einschalten" }).click();
+  await expect(note(win)).toHaveText(
+    "Gerade werden zu viele zweite Faktoren eingerichtet. Bitte in einigen Minuten erneut versuchen.");
+  await expect(win.getByRole("button", { name: "Einschalten" })).toBeEnabled();
+  await expect(win.locator(".totpkey")).toHaveCount(0);
+});
+
 test("a code that is no code of six digits sends nothing", async ({ page }) => {
   const win = await open(page);
   await win.getByRole("button", { name: "Einschalten" }).click();
@@ -197,7 +238,10 @@ test("the address goes to the clipboard", async ({ page, browserName, context })
   const win = await open(page);
   await win.getByRole("button", { name: "Einschalten" }).click();
   await win.getByRole("button", { name: "Adresse kopieren" }).click();
-  await expect(note(win)).toHaveText("Adresse kopiert.");
+  // The address holds the key, and the page cannot take it out of the
+  // clipboard reliably: the sentence says so instead.
+  await expect(note(win)).toHaveText(
+    "Adresse kopiert. Sie enthält den Schlüssel, darum nach dem Einrichten bitte etwas anderes kopieren.");
   const got = await page.evaluate(() => navigator.clipboard.readText());
   expect(got).toBe(await win.getByLabel("Adresse für die App").inputValue());
 });
@@ -212,7 +256,7 @@ test("the window speaks all five languages", async ({ page }) => {
     }
     return out;
   });
-  expect(got).toEqual({ de: 25, en: 25, fr: 25, it: 25, es: 25 });
+  expect(got).toEqual({ de: 27, en: 27, fr: 27, it: 27, es: 27 });
 });
 
 // THE REAL WAY, without the stand-in: net/world.js and net/link.js carry the
