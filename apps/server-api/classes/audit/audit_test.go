@@ -72,6 +72,24 @@ func TestChannelKeepsTheCode(t *testing.T) {
 	}
 }
 
+// TestAnUnknownCodeIsKeptAsItCame holds P10 (U26): a code of the right form
+// that this build does not know comes from a newer controller. It is written
+// as it came and not as Dropped, and nothing was lost, so no ErrDropped.
+func TestAnUnknownCodeIsKeptAsItCame(t *testing.T) {
+	const newer = wire.Code("E_NEWER_CODE")
+	if slicesContains(results, string(newer)) {
+		t.Fatalf("%s is known to this build; the case needs an unknown code", newer)
+	}
+	lg := newLog()
+	if err := lg.Channel(ctx, user, "org.sorglos.terminal", "shell", "services-1", newer,
+		reason.NodeRefused); err != nil {
+		t.Fatalf("channel: %v", err)
+	}
+	if e := only(t, lg); e.Result != string(newer) {
+		t.Fatalf("result %q, want %q", e.Result, newer)
+	}
+}
+
 func TestQueryPagesByTimeAndID(t *testing.T) {
 	lg := newLog()
 	at := int64(1790000000)
@@ -166,7 +184,17 @@ func TestABadFieldLosesTheFieldAndNotTheEvent(t *testing.T) {
 			func(e core.LogEntry) string { return e.Action }},
 		{"node that is no name", with(func(e *core.LogEntry) { e.Node = "ctl 1" }),
 			func(e core.LogEntry) string { return e.Node }},
-		{"result that is neither ok nor a code", with(func(e *core.LogEntry) { e.Result = "E_MADE_UP" }),
+		// A code this build does not know is kept (P10,
+		// TestAnUnknownCodeIsKeptAsItCame); what is dropped is what has not the
+		// form of a code at all.
+		{"result in lower case", with(func(e *core.LogEntry) { e.Result = "E_made_up" }),
+			func(e core.LogEntry) string { return e.Result }},
+		{"result that is only the prefix", with(func(e *core.LogEntry) { e.Result = "E_" }),
+			func(e core.LogEntry) string { return e.Result }},
+		{"result one byte over wire.MaxCode", with(func(e *core.LogEntry) {
+			e.Result = "E_" + strings.Repeat("A", wire.MaxCode-1)
+		}), func(e core.LogEntry) string { return e.Result }},
+		{"result that is a message", with(func(e *core.LogEntry) { e.Result = "Keine Berechtigung." }),
 			func(e core.LogEntry) string { return e.Result }},
 	}
 	for _, c := range cases {
@@ -200,7 +228,7 @@ func TestThePlaceholderCannotBeARealValue(t *testing.T) {
 	if wire.ValidAppID(Dropped) || wire.ValidName(Dropped) {
 		t.Fatalf("%q is a valid app id or name", Dropped)
 	}
-	if slicesContains(results, Dropped) {
+	if slicesContains(results, Dropped) || wire.ValidCode(wire.Code(Dropped)) {
 		t.Fatalf("%q is a valid result", Dropped)
 	}
 	// Both are plain words, so neither can be confused with a signature or a
