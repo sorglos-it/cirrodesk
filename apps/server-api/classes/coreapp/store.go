@@ -167,6 +167,9 @@ func (d *Dispatcher) storeLicense(ctx context.Context, rq *Call) ([]byte, error)
 	if err != nil {
 		return nil, storeFail(err)
 	}
+	if d.LicenseTaken != nil {
+		d.LicenseTaken(ctx, app)
+	}
 	return result(res)
 }
 

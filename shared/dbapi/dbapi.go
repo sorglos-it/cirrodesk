@@ -126,6 +126,15 @@ var (
 	ErrNotFound = errors.New("dbapi: not found")
 	ErrUsed     = errors.New("dbapi: value already used")
 	ErrInvalid  = errors.New("dbapi: invalid value")
+	// ErrBusy reports that another program kept the database busy for this
+	// step past the store's retries (a lock wait, a deadlock, a write that a
+	// cluster aborted). The call was right, and asking again in a moment
+	// helps; the API answers wire.CodeBusy. The driver's error stays in the
+	// chain. A store that cannot tell busy from away never returns it.
+	// MariaDB's 1047 (a Galera node not ready) counts as busy on purpose:
+	// the store retries it like a lock, and such a node mostly comes back by
+	// itself, so asking again in a moment is the right advice.
+	ErrBusy = errors.New("dbapi: database busy")
 )
 
 // Local is what a controller needs; it works without an API.

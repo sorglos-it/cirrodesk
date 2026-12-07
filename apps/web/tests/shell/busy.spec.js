@@ -3,12 +3,12 @@
 // WHY THIS FILE EXISTS. Points 49, 52 and 53 of docs/vertraege-v1.2.md built
 // the answer on the server: a database another process holds ends in 503 with
 // Retry-After: 5 and a log line reason=db-busy, while one that is away gets
-// the same 503 WITHOUT the header (apps/server-api/classes/httpapi/busy.go,
-// FailCoded). The code is E_UNREACHABLE in both, because a word of its own
-// would be a new wire.Code in frozen shared/wire/wire.go:450-462 - BLOCKED,
-// P9. All three points end with the same line in their open list: what the
-// person READS at 503 + Retry-After was never measured, only read in the
-// source. This file measures it, in a browser, rendered.
+// 503 WITHOUT the header (apps/server-api/classes/httpapi/busy.go,
+// FailCoded). Since P9 (v1.3) the code says which as well: E_BUSY for busy,
+// E_UNREACHABLE for away, and the shell reads the code and takes the header
+// only as the wait. All three points end with the same line in their open
+// list: what the person READS was never measured, only read in the source.
+// This file measures it, in a browser, rendered.
 //
 // WHAT IT MEASURES AND WHAT IT CANNOT. It measures the two screens that are
 // on before anybody is logged in - the login mask and the first run - against
@@ -67,16 +67,20 @@ async function tryLogin(shell, kind) {
 
 // THE CASE THE THREE POINTS ASKED FOR. The sentence names the seconds out of
 // the header, and it is a DIFFERENT sentence from the one a database that is
-// away gets - which is the whole of what Retry-After buys while E_BUSY is
-// blocked. The number comes out of the ANSWER and is not a 5 written here: a
+// away gets. The number comes out of the ANSWER and is not a 5 written here: a
 // case that spelled the 5 itself would pass for any header at all.
 test("a busy database says how long, and names the seconds the API sent", async ({ shell }) => {
   await skipWithoutLogin(shell);
   let sent = null;
+  let status = 0;
   shell.on("response", (r) => {
-    if (r.url().includes("/api/v1/login")) sent = r.headers()["retry-after"] ?? null;
+    if (r.url().includes("/api/v1/login")) {
+      sent = r.headers()["retry-after"] ?? null;
+      status = r.status();
+    }
   });
   await tryLogin(shell, "busy");
+  expect(status, "E_BUSY is a 503").toBe(503);
   expect(sent, "the API sent a Retry-After beside the 503").not.toBeNull();
   await expect(shell.getByRole("alert"))
     .toHaveText("Dienst gerade überlastet. Bitte in " + sent + " Sekunden noch einmal versuchen.");
@@ -93,10 +97,29 @@ test("a busy database leaves the mask usable at once", async ({ shell }) => {
   await expect(shell.getByLabel("Benutzername")).toHaveValue(USER_NAME);
 });
 
-// The other half of the same measurement: without the header there is nothing
-// left that tells busy from away, so the sentence must NOT name a number. A
-// shell that said "in 5 seconds" to a database that is gone would be putting
-// a number nobody sent in front of somebody.
+// P9, condition 4: E_BUSY whose Retry-After a proxy dropped is still busy -
+// the code says so - and the sentence names no number, because nobody sent
+// one. It is the contract's own sentence for E_BUSY.
+test("a busy database without a header says busy, and names no number", async ({ shell }) => {
+  await skipWithoutLogin(shell);
+  await tryLogin(shell, "busybare");
+  await expect(shell.getByRole("alert"))
+    .toHaveText("Gerade belegt. Bitte in einem Moment erneut versuchen.");
+});
+
+// P9, condition 4, the other way round: nothing is guessed off the header any
+// more. An API before P9 answered busy as E_UNREACHABLE with Retry-After; the
+// shell takes the code at its word and says unreachable, with no number.
+test("an E_UNREACHABLE with a Retry-After is still unreachable", async ({ shell }) => {
+  await skipWithoutLogin(shell);
+  await tryLogin(shell, "oldbusy");
+  await expect(shell.getByRole("alert"))
+    .toHaveText("Dienst nicht erreichbar. Bitte später erneut versuchen.");
+});
+
+// A database that is away says later and names no number. A shell that said
+// "in 5 seconds" to a database that is gone would be putting a number nobody
+// sent in front of somebody.
 test("a database that is away says later, and names no number", async ({ shell }) => {
   await skipWithoutLogin(shell);
   let sent = "missing";
@@ -110,13 +133,11 @@ test("a database that is away says later, and names no number", async ({ shell }
 });
 
 // AND THE ONE THAT MATTERS MOST, because it is point 50's mistake moved one
-// screen along. A busy database during the FIRST RUN does not arrive as
-// E_UNREACHABLE at all: setup.go's fault() turns every E_UNREACHABLE on that
-// path into E_INTERNAL, and its own comment says "nothing on this path can
-// say 503 any more". Until this case existed, E_INTERNAL fell through to the
-// sentence for a code that does not fit - so the person was told to CHECK THE
-// ONE-TIME CODE, and that code is good ONCE. Whoever believed it installed
-// CirroDesk again for nothing.
+// screen along. A busy database during the FIRST RUN once arrived as 500
+// E_INTERNAL, which fell through to the sentence for a code that does not fit
+// - so the person was told to CHECK THE ONE-TIME CODE, and that code is good
+// ONCE. Whoever believed it installed CirroDesk again for nothing. Since P9 it
+// arrives as 503 E_BUSY and gets the same sentence that the code stays good.
 test("a busy database during the first run never blames the one-time code", async ({ shell }) => {
   // A FIRST RUN, so the same gate as shell/setup.spec.js: where no password
   // key can be made out of a seed, shell/main.js refuses the setup outright
@@ -147,7 +168,7 @@ test("a busy database during the first run never blames the one-time code", asyn
 
   const said = shell.getByRole("alert");
   await expect(said).toBeVisible();
-  expect(status, "setup.go turns the 503 into a 500 before it leaves").toBe(500);
+  expect(status, "E_BUSY leaves the setup path as a 503").toBe(503);
   // The two halves of the promise: nothing about the code, and the sentence
   // that says the code is still good.
   await expect(said).not.toContainText("Einmal-Code passt nicht");

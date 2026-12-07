@@ -41,8 +41,8 @@ func cookieValue(b byte) string {
 // second caller of login.Live (browser.go:121 before this change). The upgrade
 // is refused before a link exists, so what goes out is an ordinary HTTP
 // answer -- and until Live carried its error up it was a bare 503, the same
-// one a database that is away gets. The code stays E_UNREACHABLE: a word of
-// its own lies in frozen shared/wire/wire.go:450-462 (BLOCKED, P9).
+// one a database that is away gets. Since P9 the code is E_BUSY beside the
+// header.
 func TestTheSocketSaysComeBackWhenTheDatabaseIsBusy(t *testing.T) {
 	h := newServer(t)
 	h.Srv.S.DB = busySession{Store: h.Srv.S.DB}

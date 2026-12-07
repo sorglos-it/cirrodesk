@@ -260,3 +260,16 @@ test("the socket address is this page's own, as wss", async ({ shell }) => {
   });
   expect(out.url).toBe(`wss://${out.here}/api/v1/ws`);
 });
+
+// P9: E_BUSY is a 503 whose code says busy, and its Retry-After is read as the
+// wait, the same way as for E_LOCKED.
+test("an E_BUSY carries its code and its Retry-After", async ({ shell }) => {
+  await mock(shell, "/api/v1/login/start", 503,
+    JSON.stringify({ status: "error", code: "E_BUSY", message: "Gerade belegt. Bitte in einem Moment erneut versuchen." }),
+    { "retry-after": "5" });
+  const out = await shell.evaluate(async () => {
+    const http = await import("/assets/js/net/http.js");
+    try { await http.loginStart("anna"); return null; } catch (e) { return [e.code, e.retryAfter]; }
+  });
+  expect(out).toEqual(["E_BUSY", 5]);
+});

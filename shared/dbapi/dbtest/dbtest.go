@@ -36,7 +36,7 @@ func Run(t *testing.T, open func(t *testing.T) dbapi.Store) {
 		"sessions": testSessions, "pending": testPending, "log": testLog, "locks": testLocks,
 		"aliasing": testAliasing, "concurrent once": testConcurrentOnce, "concurrent lock": testConcurrentLock,
 		"user login": testUserLogin, "user totp": testUserTOTP, "concurrent totp": testConcurrentTOTP,
-		"concurrent user": testConcurrentUser,
+		"concurrent user": testConcurrentUser, "not busy": testNotBusy,
 	}
 	for name, fn := range tests {
 		t.Run(name, func(t *testing.T) {
@@ -48,6 +48,27 @@ func Run(t *testing.T, open func(t *testing.T) dbapi.Store) {
 			})
 			fn(t, s)
 		})
+	}
+}
+
+// testNotBusy holds that a missing row and a wrong value are never
+// dbapi.ErrBusy: the API answers ErrBusy with "try again in a moment", and a
+// store that wrapped every failure in it would send people into retries
+// that cannot help.
+func testNotBusy(t *testing.T, s dbapi.Store) {
+	errs := []error{dbapi.ErrNotFound, dbapi.ErrUsed, dbapi.ErrInvalid, dbapi.ErrBusy}
+	for i, a := range errs {
+		for j, b := range errs {
+			if i != j && errors.Is(a, b) {
+				t.Errorf("%v is %v", a, b)
+			}
+		}
+	}
+	if _, err := s.BlobGet(ctx, dbapi.BlobSetting, "missing"); !errors.Is(err, dbapi.ErrNotFound) || errors.Is(err, dbapi.ErrBusy) {
+		t.Errorf("missing blob: %v", err)
+	}
+	if err := s.BlobPut(ctx, dbapi.Blob{Kind: dbapi.BlobSetting}); !errors.Is(err, dbapi.ErrInvalid) || errors.Is(err, dbapi.ErrBusy) {
+		t.Errorf("empty ID: %v", err)
 	}
 }
 

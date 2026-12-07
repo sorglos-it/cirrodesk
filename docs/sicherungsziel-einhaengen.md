@@ -87,8 +87,12 @@ install -d -m 0700 /var/backups/cd/controller
 install -d -m 0700 -o <cd-api-Benutzer> /var/backups/cd/api
 ```
 
-(Die zweite Zeile nur auf einem Rechner, dessen API SQLite hat.) **Rechte:** CirroDesk prüft Besitzer und Modus des Ordners nicht;
-es legt darin als der Benutzer des Dienstes an (Lauf-Ordner `0700`, Dateien `0600`). Darum gilt:
+(Die zweite Zeile nur auf einem Rechner, dessen API SQLite hat. `<cd-api-Benutzer>` ist auf cd-all
+heute root: `cd-api` läuft dort ohne `User=`, U35 in `docs/was-fehlt.md`.) **Rechte:** CirroDesk
+prüft den Besitzer des Ordners nicht und lehnt keinen Modus ab. Neuere Fassungen melden
+Schreibrecht für Gruppe oder andere (Maske `0o022`) in einer Logzeile und mit einem Satz in der
+Meldung jedes Laufs; gesichert wird trotzdem. CirroDesk legt darin als der Benutzer des Dienstes an
+(Lauf-Ordner `0700`, Dateien `0600`). Darum gilt:
 Der Benutzer jedes Dienstes braucht Schreibrecht auf **seinem** Unterordner und mindestens `x` auf
 `/var/backups/cd` selbst, sonst kommt er nicht bis dorthin. Sonst darf **niemand** Schreibrecht
 haben; empfohlen ist `0700` je Unterordner und `0755` für `/var/backups/cd`.

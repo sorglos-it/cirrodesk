@@ -357,18 +357,16 @@ func (st *Stores) InstallKey(ctx context.Context) (core.InstallKey, error) {
 // (cd.store/controller/license). An empty node - a controller the trust list
 // does not name yet - runs no app of this installation and gets nothing.
 //
-// Who calls it: server.Server.hello, on every tunnel that comes up -- so a
-// controller which was away learns of a licence that ran out and stops the
-// app's services. A failure there is logged and does not fail the hello. Only
-// the arriving node is served: sending to every node at every hello put an
-// errNoTunnel into the log for each one that was away.
-//
-// This sentence used to say the caller was not built yet and that nothing
-// outside the tests called this at all. Measured false (grep -rn PushLicenses
-// over apps and shared without vendor): server/server.go:495 calls it. What is
-// still open is the OTHER half of the plan, and only that: nothing calls it
-// after a NEW licence is taken, so a licence uploaded while a tunnel stands
-// reaches that controller at its next hello and not before.
+// Who calls it, both times through server.Server.licences:
+//   - server.Server.hello, on every tunnel that comes up -- so a controller
+//     which was away learns of a licence that ran out and stops the app's
+//     services. A failure there is logged and does not fail the hello. Only
+//     the arriving node is served: sending to every node at every hello put an
+//     errNoTunnel into the log for each one that was away.
+//   - server.Server.licenceRound, after an admin took a licence (A32), for the
+//     node of that app and apart from the admin's call. It reads the licence
+//     here and not when it was taken, so a round that runs after a newer one
+//     came sends the newer one.
 //
 // Only the envelope travels, never the content key: a controller gets that one
 // with the app itself (core.Transfer), and a licence envelope carries no

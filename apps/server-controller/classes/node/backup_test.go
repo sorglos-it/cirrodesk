@@ -3,6 +3,7 @@ package node
 import (
 	"bytes"
 	"context"
+	"errors"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -200,5 +201,27 @@ func TestBackupTakesOnlyTheDataFolder(t *testing.T) {
 	got, home := n.DataDir("notes"), ctrlrt.DataDirOf("notes")
 	if got != home+"/"+ctrlrt.DataSub {
 		t.Fatalf("the backup of an app takes %s, want %s/%s", got, home, ctrlrt.DataSub)
+	}
+}
+
+// An inactive app is unlocked as a boot unlocks an active one: through
+// runtime.UnlockData, which refuses a name that is not an app before it asks
+// the kernel. A field left empty or wired to anything else fails here.
+func TestBackupUnlocksThroughTheRuntime(t *testing.T) {
+	k, err := sbackup.Derive(bytes.Repeat([]byte{7}, 32))
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := sbackup.OpenStore(t.TempDir(), k)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer s.Close()
+	n := wireBackup(s, "1.0.0", &config.Controller{}, nil, nil, func() string { return "" }, nil)
+	if n.Unlock == nil {
+		t.Fatal("no Unlock: an inactive app would never be unlocked")
+	}
+	if err := n.Unlock(context.Background(), "../x"); !errors.Is(err, ctrlrt.ErrApp) {
+		t.Fatalf("unlocking ../x: %v, want runtime.ErrApp", err)
 	}
 }

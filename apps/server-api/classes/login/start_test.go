@@ -567,10 +567,8 @@ func jsonPost(path, body string) *http.Request {
 // ForEveryName holds above, and without it this test would BE the oracle it
 // is meant to shut.
 //
-// E_UNREACHABLE and not a word of its own: there is none. A code E_BUSY lies
-// in frozen shared/wire/wire.go:450-462 -- BLOCKED, P9 of
-// docs/vertraege-v1-3-vorschlag.md. What is left without it is the header and
-// the reason in the log, both of which point 49 built.
+// The header and the reason in the log are what point 49 built; since P9 the
+// code is E_BUSY beside them.
 func TestStartSaysComeBackWhenTheDatabaseIsBusy(t *testing.T) {
 	h, fx := newFixture(t)
 	h.S.DB = busyOnce{Store: h.S.DB}

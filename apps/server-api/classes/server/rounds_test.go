@@ -3,6 +3,8 @@ package server
 import (
 	"bytes"
 	"context"
+	"errors"
+	"fmt"
 	"log/slog"
 	"strings"
 	"sync"
@@ -462,5 +464,30 @@ func TestTheHousekeepingRoundBoundsItsSecondCallToo(t *testing.T) {
 	}
 	if !strings.Contains(got, "db-busy") {
 		t.Fatalf("the trust read names no reason: %q", got)
+	}
+}
+
+// spentStore is a store that spent its retries on a conflict: the error is
+// dbapi.ErrBusy with the driver's word behind it, and the context is open.
+type spentStore struct {
+	dbapi.Store
+}
+
+func (spentStore) SessionPurge(context.Context, int64) error {
+	return fmt.Errorf("%w: %w", dbapi.ErrBusy, errors.New("database is locked"))
+}
+
+// TestARoundNamesAStoreThatSpentItsRetriesBusy holds P9 in the rounds: a
+// store that gave up on a held lock is named db-busy, as a request path
+// answers it E_BUSY, and not "other".
+func TestARoundNamesAStoreThatSpentItsRetriesBusy(t *testing.T) {
+	srv, db, _ := newServer(t)
+	buf := logging(t)
+	srv.State.DB = spentStore{Store: db}
+
+	srv.minute(ctx)
+
+	if got := buf.String(); !strings.Contains(got, "reason=db-busy") {
+		t.Fatalf("a store past its retries was not named as busy: %q", got)
 	}
 }
