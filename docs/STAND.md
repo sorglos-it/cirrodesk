@@ -132,7 +132,8 @@ das Blatt gibt den Stand vom 24.10. wieder und nennt dort noch `Updater: nil`.
 4. **In Zug 49:** U43 (#373). **Für Zug 50:** U32 (#371) und U29 (#377), vielleicht auch #376 und #378. **Offen:** A31
    Schritt 3 (#379) und die Notizen mit App nur an Verwalter (#380). **Danach:** im Controller U47 (cd-sicherung), U46
    (cd-ctl, mit `core.RemoveWait`) und der API-Teil von U49 (cd-dbknoten), in dieser Reihenfolge; U48 (cd-wire,
-   Controller, Vertrag, API und Web in einem PR); der Rest von U7 (cd-migrate); U50 (Plan, cd-web-apache). Seit der
+   Controller, Vertrag, API und Web in einem PR); der Rest von U7 (cd-migrate); U34 und danach U51 (cd-zaehler, nach Zug 50); U50
+   (Plan, cd-web-apache). Seit der
    Fassung vor `25eb0635` in `main`: U38 (#357), U24, U25 und S12 (#354), A22 (3)
    und (4) samt U31 (2) (#348), U41 (#361), U39 (#359), U26 (#363), die letzte Prüfung in `pin.sh` (#364),
    A31 Schritt 2b (#360), das HTML-Verbot (#367), U42 (#358), U36 und U45 (#356), der Temp-Ordner für
