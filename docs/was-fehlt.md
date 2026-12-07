@@ -10,14 +10,14 @@ Die Liste vom 20.11.2026 gilt für `d359b96a` (#252). Seitdem kamen 81 Pull Requ
 #335 außer #308 und #314 (beide offen) vom 06.12. bis 01:01 am 07.12.; #322 ging in #329 auf.
 Gemessen ist an `main` `c5b39efb` (Merge von #335, 2035 Commits), an ulh und auf GitHub; jede
 Zeilenangabe unten gilt für diesen Stand. Die Nummern vom 20.11. bleiben, neue Zeilen zählen weiter
-(A31–A34, U20–U37). Die Abschnitte ab „Stand am 20.11.2026" bleiben als Geschichte stehen.
+(A31–A34, U20–U38). Die Abschnitte ab „Stand am 20.11.2026" bleiben als Geschichte stehen.
 
 **Das Wichtigste**
 
 - **Die Liste vom 20.11. ist fast abgearbeitet.** Von ihren 69 Zeilen sind 52 zu (am 20.11.: 22),
   10 teilweise und 7 offen; „zu" heißt wie dort: im Code. Offen sind die vier Zeilen, die nur Thomas
-  schließen kann (S1, S3, S4, S10), A18 (nur an der Anlage), P9 (U7) und U18 (gewollt). Neu sind 22
-  Zeilen: fünf halten auf (A31–A34, U37), siebzehn stören (U20–U36). U19, am 20.11. nur eine Notiz, steht
+  schließen kann (S1, S3, S4, S10), A18 (nur an der Anlage), P9 (U7) und U18 (gewollt). Neu sind 23
+  Zeilen: fünf halten auf (A31–A34, U37), achtzehn stören (U20–U36, U38). U19, am 20.11. nur eine Notiz, steht
   jetzt in der Tabelle.
 - **Beim Nutzer ist davon nichts.** Das letzte Release ist 0.2.2 vom 23.10.2026 (`gh release list`),
   und unter `apps/cli-ulh/` ist ulh-`main` seit dem 07.11. unverändert. Alles liegt in `main` und auf
@@ -166,6 +166,7 @@ ulh-Pfade liegen unter `apps/cli-ulh/`; `cdu:` = ulh-Zweig `cd-umbenennung` `0af
 | U34 | **neu.** Auf das OPEN eines weitergereichten Kanals wartet das Relay ohne eigene Frist auf die erste GRANT des Controllers (`hop.Next` mit dem Kontext von Sitzung und Tunnel); die CLOSE der Shell liest es erst danach. Schweigt der Controller, bleiben Kanal und Nummer belegt, bis Tunnel oder Sitzung enden. Nach einer Sekunde lief `ForwardRaw` noch (Probe von cd-zaehler auf `01a43354`, länger nicht gemessen). | `api/relay/relay.go:405-408,444` | baubar, klein · API, nach U32 |
 | U35 | **neu.** `cd-api` läuft als root: `cd-api.service` hat in `cd-all.sh` und `cd-api.sh` von ulh keine Zeile `User=` (cd-ulh, 07.12.). Die Pläne nennen nur den Controller als Dienst, der als root läuft. Was ein eigener Dienstbenutzer bräuchte, hat cd-ulh geplant (nicht gebaut). In CirroDesk setzt er drei Dinge voraus: (1) Der Dienst legt `setup-code` direkt in `/var/lib/cd` an (root, 0711), wo ein anderer Benutzer keine Datei anlegen kann. (2) Beide Units nennen `RuntimeDirectory=cd`, systemd gäbe `/run/cd` beim Start der API also dem Benutzer der API, auch den Ordner des Controllers; ein eigener Ordner für die API geht nicht, weil `join.SecretFile` fest auf `/run/cd/join-secret` steht. (3) Der Dienst schreibt `trust-anchor.json` selbst (Schritte B und D), über eine temporäre Datei im Ordner `/etc/cd`, in dem auch `api.json` und die Dateien des Controllers liegen. Für bestehende Anlagen bräuchte der Wechsel eine Ausnahme von der Regel aus A22 (1), dass `configure` und Updates keinen Besitz ändern (im Plan „P3“); das entscheidet Thomas. | ulh-Zweig `cd-umbenennung`; `docs/superpowers/plans/2026-09-19-ngc-plan-0-vertraege-grundgeruest.md:9141`, `docs/superpowers/plans/2026-09-23-ngc-plan-3-controller.md:17`; (1) `api/server/server.go:55`, `shared/config/config.go:37`; (2) `api/join/run.go:38`; (3) `shared/config/config.go:32,519-521`, `api/state/trust.go:276,337,376` | Entscheidung Thomas · ulh-Zweig, API |
 | U36 | **neu.** `hello` schickt die Lizenzen nacheinander im selben Aufruf; bei N Lizenzen wartet es bis zu N Aufruffristen. Die Warnung bei einem Fehler hat keinen Fall. Beides ist älter als die Naht aus #314 (cd-web-teilfehlt). | `api/server/server.go:842-847` | baubar, klein · API |
+| U38 | **neu.** Nach einem Absturz in `restore-app` kann ein halber Tausch liegen bleiben. Stürzt der Controller mitten in `restore-app` einer **aktiven** App ab, räumt beim nächsten Start `Restore` auf, noch vor den Tunneln: `one` ruft `Recover`. Davor gibt `one` aber `false` zurück, wenn die Lizenz abgelaufen oder nicht lesbar ist oder die Daten gesperrt bleiben. Deaktiviert der Verwalter die App dann und aktiviert sie wieder, bleibt der halbe Tausch, denn `activate` ruft kein `Recover`. Solange die Zeile aktiv bleibt, holt es der nächste Start oder eine Verlängerung nach (`Licenses.Start` ruft `one`). Gelesen von cd-ctl bei der Prüfung von #346, nicht gefahren. **Warum unter 3:** Es braucht drei seltene Dinge zugleich: den Absturz mitten im Tausch, eine Lizenz oder Sperre, die den Start danach verhindert, und gerade dann ein Deaktivieren und Wiederaktivieren. Schließen soll es `install.Deps.Recover` nach `EnsureData` und vor `Create`, nach U37, weil beide `activate.go` ändern. | `ctl/node/run.go:324-328`; `ctl/node/restore.go:172-192`; `ctl/node/run.go:716`; `ctl/install/activate.go:412,518` | baubar, klein · Controller, nach U37 (Plan zuerst) |
 
 ### Nur an der Anlage messbar
 
@@ -213,7 +214,8 @@ mehrere Teile oder eine Vertragsänderung.
   U26 · „ok“ nach einem Fehler des Controllers, U32 (Plan frei) · die erste GRANT ohne Frist, U34
   (nach U32) · `hello` und seine Lizenzen, U36 (nach A32) — alle klein.
 - **Controller:** A22 (2) ist #346, (3) und (4) sind #348, in Prüfung, #348 bringt auch U31 (2) · eine
-  gescheiterte Aktivierung lässt aufgehobene Daten stehen, U37, ist #349, in Prüfung (klein).
+  gescheiterte Aktivierung lässt aufgehobene Daten stehen, U37, ist #349, in Prüfung (klein) · U38
+  nach U37 (klein).
 - **Datenbank:** ein echter 1205 im MariaDB-Job, U7 (klein).
 - **tools:** Schritt 4 von `release-gate.sh` in den Job, U3 (PR-2 von cd-tools; die Skripte sind
   seit #347 sauber, klein) · Stufe 2 der Programmnummern, U10, ist zurückgestellt · die
@@ -227,7 +229,7 @@ mehrere Teile oder eine Vertragsänderung.
 
 **So gemessen.** Grundlage sind die PR-Texte (`gh pr view`), die Läufe auf GitHub (`gh run view`)
 und der Code von `c5b39efb`, für die Nachträge vom 07.12. der von `264c6c20` samt den Anleitungen
-dieses Nachtrags, für U37, U10, S9, U35 und die Bau-Liste oben und für A32, U3, U21, U31, U33 und U36 der von `3af9db58`, für die Zeilenangaben auf
+dieses Nachtrags, für U37, U10, S9, U35 und die Bau-Liste oben und für A32, U3, U21, U31, U33, U36 und U38 der von `3af9db58`, für die Zeilenangaben auf
 `docs/sicherungsziel-einhaengen.md` deren Fassung aus diesem Nachtrag: Jede Pfad- und Zeilenangabe ist dort mit `git grep` oder `sed -n`
 nachgesehen, jeder Testname mit `git grep`. ulh ist nur gelesen (`git log`, `git grep` in
 `Z:\GitHub\unknown-helper`, `gh api`). Was nur der Koordinator weiß, etwa der Plan
