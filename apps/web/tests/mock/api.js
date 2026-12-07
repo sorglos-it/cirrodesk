@@ -391,11 +391,20 @@ function readBody(req, limit) {
   return new Promise((ok, no) => {
     const parts = [];
     let n = 0;
-    req.on("data", (c) => {
+    const take = (c) => {
       n += c.length;
-      if (n > limit) { no(new Error("too large")); req.destroy(); return; }
+      if (n > limit) {
+        // Not req.destroy(): that took the socket, and with it the E_TOOLARGE
+        // the caller answers next (U29). The rest of the body is read and
+        // dropped instead.
+        req.off("data", take);
+        req.resume();
+        no(new Error("too large"));
+        return;
+      }
       parts.push(c);
-    });
+    };
+    req.on("data", take);
     req.on("end", () => ok(new Uint8Array(Buffer.concat(parts))));
     req.on("error", no);
   });
