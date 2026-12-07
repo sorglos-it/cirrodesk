@@ -127,6 +127,24 @@ jobs:
         if: always()
         run: bash tools/ci-count.sh "${{ runner.temp }}/test.json" "Linux, normaler Benutzer (podman da)"
 
+      # The cases in tools/ci-must-run-user.txt skip themselves as root and so
+      # have only this job to run in. They get a run of their own because the
+      # stream of check.sh comes from "go test -v" through test2json and carries
+      # no package (the limit check.sh names), while the list names packages: on
+      # that stream every listed case is "not in the stream at all" (measured on
+      # the first run of #373). Only these cases, in only their packages, with
+      # go test -json: seconds. A skip, a failure, or a case that is not in the
+      # stream is red; the other skips of the job are not this step's business.
+      - name: Muss-Faelle des normalen Benutzers
+        if: always()
+        run: |
+          list=tools/ci-must-run-user.txt
+          pkgs=$(grep -vE '^[[:space:]]*(#|$)' "$list" | awk '{print "./" $1}' | sort -u)
+          names=$(grep -vE '^[[:space:]]*(#|$)' "$list" | awk '{print $2}' | sort -u | paste -sd '|')
+          n=$(grep -cvE '^[[:space:]]*(#|$)' "$list")
+          go test -count=1 -json -run "^($names)\$" $pkgs > "${{ runner.temp }}/must-user.json" || true
+          CD_MUST_RUN=$list CD_COUNT_FLOOR="$n" bash tools/ci-count.sh "${{ runner.temp }}/must-user.json" "Muss-Faelle, normaler Benutzer"
+
       - name: Bericht in die Zusammenfassung
         if: always()
         run: |
@@ -134,6 +152,10 @@ jobs:
             echo '### Linux-Lauf, normaler Benutzer'
             echo '```'
             bash tools/ci-count.sh "${{ runner.temp }}/test.json" "Linux, normaler Benutzer" 2>&1 || true
+            echo '```'
+            echo '### Muss-Faelle, normaler Benutzer'
+            echo '```'
+            CD_MUST_RUN=tools/ci-must-run-user.txt CD_COUNT_FLOOR=1 bash tools/ci-count.sh "${{ runner.temp }}/must-user.json" "Muss-Faelle, normaler Benutzer" 2>&1 || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
