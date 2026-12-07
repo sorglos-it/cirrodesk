@@ -168,6 +168,35 @@
       "action": "activate",
       "node": "ctl-1",
       "result": "ok"
+    },
+    {
+      "id": "000102030405060708090a0b0c0d0e10",
+      "time": 1790000100,
+      "user": "system",
+      "kind": "store",
+      "result": "ok",
+      "detail": "Abgleich mit dem Store"
+    },
+    {
+      "id": "000102030405060708090a0b0c0d0e11",
+      "time": 1790000200,
+      "user": "-",
+      "kind": "channel",
+      "app": "-",
+      "action": "-",
+      "node": "-",
+      "result": "-",
+      "detail": "-"
+    },
+    {
+      "id": "000102030405060708090a0b0c0d0e12",
+      "time": 1790000300,
+      "user": "ISEhISEhISEhISEhISEhIQ",
+      "kind": "channel",
+      "app": "cd.store",
+      "action": "activate",
+      "node": "ctl-1",
+      "result": "E_NEWCODE_2"
     }
   ],
   "cd.users/nodes": [

@@ -14,5 +14,6 @@
   "users.kind.controller": "Controlador",
   "users.kind.api": "Servidor API",
   "users.kind.db": "Base de datos",
-  "users.missing": "Falta una parte: {kind} «{name}» no está accesible desde {when}."
+  "users.missing": "Falta una parte: {kind} «{name}» no está accesible desde {when}.",
+  "users.log.system": "Sistema (automático)"
 }
