@@ -21,7 +21,7 @@ import {
 // true, and the good configuration no longer brought the desktop up: the
 // sign-in cannot check the trust list against an anchor the list was never
 // signed under. The same drift PR #164 found in the PHP check
-// (apps/web/tests/php/config-test.php:297). This case has never run in CI.
+// (apps/web/tests/php/config-test.php, check "anchor of the test files"). This case has never run in CI.
 //
 // The BAD bodies below keep their literals on purpose: they are about the
 // grammar of the field - a hash of 31 bytes, a seq of 0, a seq as a string -

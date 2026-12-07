@@ -117,8 +117,21 @@ printf("%-9s %d cases\n", 'robust', count($nasty) * 4);
 
 // --- Config against real files -------------------------------------------
 
-$tmp = sys_get_temp_dir() . '/cd-web-config-test';
-@mkdir($tmp, 0700, true);
+// A folder of this run's own: check.sh runs in several sessions at once, and
+// one fixed path let a run delete or overwrite the files another was reading.
+// A folder that cannot be made ends the run here, so it never writes into one
+// that is not its own.
+$tmp = sys_get_temp_dir() . '/cd-web-config-test-' . bin2hex(random_bytes(8));
+if (!mkdir($tmp, 0700)) {
+    fwrite(STDERR, "config-test: cannot make $tmp\n");
+    exit(1);
+}
+// Cleared on every way out, an uncaught throw included, and only this run's.
+register_shutdown_function(static function () use ($tmp): void {
+    @unlink($tmp . '/web.json');
+    @unlink($tmp . '/anchor.json');
+    @rmdir($tmp);
+});
 
 /**
  * Writes the two files and reports whether Config::load accepts them:
@@ -343,10 +356,6 @@ foreach (['de', 'en', 'es', 'fr', 'it'] as $l) {
         check('lang', $k . ' in ' . $l, true, Page::sentence($k, $l) !== '');
     }
 }
-
-@unlink($tmp . '/web.json');
-@unlink($tmp . '/anchor.json');
-@rmdir($tmp);
 
 printf("\n%d passed, %d failed\n", $passed, $failed);
 exit($failed === 0 ? 0 : 1);

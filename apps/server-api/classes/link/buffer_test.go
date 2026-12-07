@@ -97,6 +97,19 @@ func TestHangupWakesEveryWaiter(t *testing.T) {
 	}
 }
 
+// TestGoneIsTheHangup: Gone says no until Hangup and yes after it, and nothing
+// else sets it -- a pushed licence stops on it (P356-1).
+func TestGoneIsTheHangup(t *testing.T) {
+	tb := NewTable(4, false)
+	if tb.Gone() {
+		t.Fatal("a new table is gone")
+	}
+	tb.Hangup()
+	if !tb.Gone() {
+		t.Fatal("a table after Hangup is not gone")
+	}
+}
+
 // TestFramesDeliveredBeforeTheHangupAreStillRead: a hangup ends the waiting,
 // not what already arrived. Otherwise a channel whose last DATA and EOF came
 // in the same instant as the link's end would lose them.

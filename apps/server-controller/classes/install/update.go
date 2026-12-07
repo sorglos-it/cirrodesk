@@ -199,7 +199,7 @@ func (m *Manager) Update(ctx context.Context, in AppUpdate) error {
 	// The store comes out of the old row, which is the one place that says it.
 	set := appSetup{app: in.App, version: in.Version, store: old.Store,
 		sha256: in.SHA256, grants: mf.Needs, files: files}
-	// installed = true, always: this is an update of a row that names a
+	// existed = true, always: this is an update of a row that names a
 	// version, so the user of the app and its encrypted data directory are
 	// never taken away by a failure of this call.
 	//
