@@ -4,9 +4,11 @@ import (
 	"bytes"
 	"context"
 	"errors"
+	"log/slog"
 	"os"
 	"path/filepath"
 	"runtime"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -36,11 +38,16 @@ func (a apps) App(_ context.Context, id string) (dbapi.App, error) {
 	return x, nil
 }
 
+// inactive is installed and not active: a boot leaves its data locked.
+const inactive = "org.sorglos.off"
+
 type stand struct {
-	n       *Node
-	data    string
-	stopped []string
-	started []string
+	n        *Node
+	data     string
+	stopped  []string
+	started  []string
+	unlocked []string
+	locked   error // what Unlock answers; nil unlocks
 }
 
 func newNode(t *testing.T, version string) *stand {
@@ -62,14 +69,31 @@ func newNode(t *testing.T, version string) *stand {
 	s.n = &Node{
 		Store: st, Node: func() string { return "ctl-1" }, Program: "cd-controller 1.2.3",
 		Apps: apps{app: {ID: app, Version: version, Active: true},
-			"org.sorglos.off": {ID: "org.sorglos.off", Version: "1.0.0"},
-			"cd.users":        {ID: "cd.users", Version: "1.0.0", Active: true}},
+			inactive:   {ID: inactive, Version: "1.0.0"},
+			"cd.users": {ID: "cd.users", Version: "1.0.0", Active: true}},
 		StateBackup: func(target string) error { return os.WriteFile(target, []byte("state"), 0o600) },
 		IDs:         func(string) (IDs, error) { return IDs{1001, 1001, 524288, 524288}, nil },
 		DataDir:     func(a string) string { return filepath.Join(s.data, a) },
 		Stop:        func(_ context.Context, a string) error { s.stopped = append(s.stopped, a); return nil },
 		Start:       func(_ context.Context, a dbapi.App) { s.started = append(s.started, a.ID) },
-		Locks:       &Locks{}, Tmp: filepath.Join(base, "tmp"), DataRoot: base,
+		// Locked, the data of an app shows nothing (fscrypt): here its folder
+		// is there only once it was unlocked, so a pack before the unlock
+		// finds no data.
+		Unlock: func(_ context.Context, a string) error {
+			s.unlocked = append(s.unlocked, a)
+			if s.locked != nil {
+				return s.locked
+			}
+			dir := filepath.Join(s.data, a)
+			if _, err := os.Stat(dir); !os.IsNotExist(err) {
+				return err
+			}
+			if err := os.MkdirAll(dir, 0o700); err != nil {
+				return err
+			}
+			return os.WriteFile(filepath.Join(dir, "off.txt"), []byte("aus"), 0o600)
+		},
+		Locks: &Locks{}, Tmp: filepath.Join(base, "tmp"), DataRoot: base,
 		Now: func() time.Time { clock = clock.Add(time.Second); return clock },
 	}
 	write(t, filepath.Join(s.data, app, "notes.txt"), "alt")
@@ -111,9 +135,15 @@ func TestBackupAndRestoreAnApp(t *testing.T) {
 	for _, p := range l.Runs[0].Parts {
 		parts = append(parts, p.Part)
 	}
-	// The inactive app and the core app are not in it.
-	if len(parts) != 2 || parts[0] != backup.PartState || parts[1] != backup.AppPart(app) {
-		t.Fatalf("parts %v", parts)
+	// The inactive app is in it, unlocked first; the core app is not.
+	slices.Sort(parts)
+	want := []string{backup.PartState, backup.AppPart(app), backup.AppPart(inactive)}
+	slices.Sort(want)
+	if !slices.Equal(parts, want) {
+		t.Fatalf("parts %v, want %v", parts, want)
+	}
+	if !slices.Equal(s.unlocked, []string{inactive}) {
+		t.Fatalf("unlocked %v, want only %s", s.unlocked, inactive)
 	}
 	if _, err := os.Stat(filepath.Join(s.n.Store.Dir(), run, backup.ReadmeFile)); err != nil {
 		t.Fatal(err)
@@ -145,8 +175,8 @@ func TestBackupAndRestoreAnApp(t *testing.T) {
 	}
 	got := content(t, filepath.Join(s.data, app))
 	same(t, "restored", got, map[string]string{"notes.txt": "alt"})
-	if len(s.stopped) != 1 || len(s.started) != 1 {
-		t.Fatalf("stopped %v, started %v", s.stopped, s.started)
+	if len(s.stopped) != 1 || len(s.started) != 1 || len(s.unlocked) != 1 {
+		t.Fatalf("stopped %v, started %v, unlocked %v", s.stopped, s.started, s.unlocked)
 	}
 	if release, ok := s.n.Locks.Try(app); !ok {
 		t.Fatal("the app is still held")
@@ -298,5 +328,87 @@ func TestARunSaysWhatItRemovedAndWarns(t *testing.T) {
 	}
 	if _, msg, err = s.n.Run(ctx); err != nil || !strings.HasSuffix(msg, ". "+backup.OpenText) {
 		t.Fatalf("an open folder: %q, %v", msg, err)
+	}
+}
+
+// An inactive app is in a run and comes back like an active one: unlocked
+// before anything is stopped or swapped, and never started.
+func TestAnInactiveAppIsBackedUpAndRestored(t *testing.T) {
+	s := newNode(t, "1.0.0")
+	ctx := context.Background()
+	run, err := s.n.Backup(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if j := wait(t, s.n); j.State != core.JobOK || strings.Contains(j.Message, "nicht gesichert") {
+		t.Fatalf("%+v", j)
+	}
+	write(t, filepath.Join(s.data, inactive, "off.txt"), "kaputt")
+	before := len(s.unlocked)
+	s.n.Stop = func(_ context.Context, a string) error {
+		if len(s.unlocked) == before {
+			t.Errorf("%s was stopped before it was unlocked", a)
+		}
+		s.stopped = append(s.stopped, a)
+		return nil
+	}
+	if err := s.n.RestoreApp(ctx, run, inactive); err != nil {
+		t.Fatal(err)
+	}
+	if j := wait(t, s.n); j.State != core.JobOK {
+		t.Fatalf("%+v", j)
+	}
+	same(t, "restored", content(t, filepath.Join(s.data, inactive)), map[string]string{"off.txt": "aus"})
+	if !slices.Equal(s.unlocked, []string{inactive, inactive}) {
+		t.Fatalf("unlocked %v, want %s by the run and by the restore", s.unlocked, inactive)
+	}
+	if len(s.started) != 0 {
+		t.Fatalf("an inactive app was started: %v", s.started)
+	}
+}
+
+// An inactive app whose data stays locked: the run goes on without it, names
+// it and warns; a restore of it fails before anything is stopped or written.
+func TestALockedInactiveApp(t *testing.T) {
+	s := newNode(t, "1.0.0")
+	ctx := context.Background()
+	run, err := s.n.Backup(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	wait(t, s.n)
+	var log bytes.Buffer
+	old := slog.Default()
+	slog.SetDefault(slog.New(slog.NewTextHandler(&log, nil)))
+	t.Cleanup(func() { slog.SetDefault(old) })
+
+	s.locked = errors.New("kein Schlüssel")
+	second, err := s.n.Backup(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	j := wait(t, s.n)
+	if j.State != core.JobOK || !strings.Contains(j.Message, ", inaktive App "+inactive+" nicht gesichert: kein Schlüssel") {
+		t.Fatalf("a run with a locked inactive app: %+v", j)
+	}
+	if !strings.Contains(log.String(), "level=WARN") || !strings.Contains(log.String(), "app="+inactive) {
+		t.Fatalf("no warning: %q", log.String())
+	}
+	l, _ := s.n.List(ctx)
+	i := slices.IndexFunc(l.Runs, func(r core.BackupRun) bool { return r.Run == second })
+	if i < 0 || len(l.Runs[i].Parts) != 2 {
+		t.Fatalf("runs %+v: want %s with state.db and %s only", l.Runs, second, app)
+	}
+
+	write(t, filepath.Join(s.data, inactive, "off.txt"), "kaputt")
+	if err := s.n.RestoreApp(ctx, run, inactive); err != nil {
+		t.Fatal(err)
+	}
+	if j := wait(t, s.n); j.State != core.JobError || !strings.Contains(j.Message, "kein Schlüssel") {
+		t.Fatalf("a restore that cannot unlock: %+v", j)
+	}
+	same(t, "left", content(t, filepath.Join(s.data, inactive)), map[string]string{"off.txt": "kaputt"})
+	if len(s.stopped) != 0 || len(s.started) != 0 {
+		t.Fatalf("stopped %v, started %v", s.stopped, s.started)
 	}
 }

@@ -14,7 +14,7 @@ func readme(run, node, program string, mariadb bool) string {
 
 Was hier liegt (inhalt.json nennt jeden Teil):
 - state.cdb: die Datenbank dieses Controllers.
-- app-<app>.cdb: die Daten jeder aktiven App (ihr Datenordner).
+- app-<app>.cdb: die Daten jeder installierten App (ihr Datenordner).
 - mariadb.cdb: nur auf einem Datenbankknoten.
 
 Schlüssel: Jede .cdb-Datei ist verschlüsselt und gegen Änderung geschützt. Der
@@ -28,7 +28,8 @@ Grenzen:
   ihre letzten Änderungen.
 - Podmans Container-Lager wird nicht gesichert. Auf einer neuen Maschine ist die
   App danach in der Oberfläche erneut zu aktivieren: das Abbild kommt nicht mit.
-- Eine deaktivierte App wird nicht gesichert: ihre Daten sind gesperrt.
+- Eine deaktivierte App wird mitgesichert. Lassen sich ihre Daten nicht
+  entsperren, fehlt sie in diesem Lauf, und die Meldung des Laufs nennt sie.
 
 Daten einer App zurückholen: in der Oberfläche, Fenster „Sicherung“.
 
