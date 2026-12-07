@@ -70,6 +70,10 @@ type Node struct {
 	// (node.RestoreConfig.one), with its licence asked again.
 	Stop  func(ctx context.Context, app string) error
 	Start func(ctx context.Context, a dbapi.App)
+	// Unlock puts the key of an app's data back into the kernel
+	// (runtime.UnlockData). A boot unlocks only the active apps, so the data of
+	// an inactive one is locked after a restart until this runs.
+	Unlock func(ctx context.Context, app string) error
 	// Chown is set where this runs as root on Linux: restored files get the
 	// owners of this machine (Mapper).
 	Chown    bool
@@ -155,12 +159,12 @@ func (n *Node) begin(ctx context.Context) (run string, apps []dbapi.App, unlock 
 	return run, apps, unlock, nil
 }
 
-// backedUp are the apps whose data goes into a run: installed and active. The
-// data of an inactive app is locked (fscrypt) until it runs again.
+// backedUp are the apps whose data goes into a run: every installed one,
+// active or not. write unlocks an inactive one first.
 func (n *Node) backedUp(apps []dbapi.App) []dbapi.App {
 	var out []dbapi.App
 	for _, a := range apps {
-		if !wire.CoreApp(a.ID) && a.Version != "" && a.Active {
+		if !wire.CoreApp(a.ID) && a.Version != "" {
 			out = append(out, a)
 		}
 	}
@@ -195,7 +199,18 @@ func (n *Node) write(ctx context.Context, run string, apps []dbapi.App) (msg str
 	}
 	os.Remove(file)
 	parts := 1
+	var skipped string
 	for _, a := range n.backedUp(apps) {
+		if !a.Active {
+			// A data folder that stays locked is not the run's fault: the
+			// others are still worth a backup, and the message names it.
+			if err := n.Unlock(ctx, a.ID); err != nil {
+				slog.Warn("an inactive app could not be unlocked and is not in this backup",
+					"app", a.ID, "run", run, "err", err)
+				skipped += fmt.Sprintf(", inaktive App %s nicht gesichert: %v", a.ID, err)
+				continue
+			}
+		}
 		ids, err := n.IDs(a.ID)
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", a.ID, err)
@@ -234,7 +249,7 @@ func (n *Node) write(ctx context.Context, run string, apps []dbapi.App) (msg str
 	if len(gone) > 0 {
 		msg += fmt.Sprintf(", %d ältere Sicherungen gelöscht", len(gone))
 	}
-	return msg, nil
+	return msg + skipped, nil
 }
 
 func copyOf(file string) func(io.Writer) error {
@@ -371,6 +386,13 @@ func (n *Node) restorable(ctx context.Context, run, app string) (dbapi.App, back
 }
 
 func (n *Node) restore(ctx context.Context, run, node string, a dbapi.App, p backup.Part) error {
+	// Unlike a run, a restore that cannot unlock fails: into a locked folder
+	// nothing can be swapped.
+	if !a.Active {
+		if err := n.Unlock(ctx, a.ID); err != nil {
+			return err
+		}
+	}
 	if err := n.Stop(ctx, a.ID); err != nil {
 		return err
 	}
