@@ -1057,7 +1057,8 @@ test("\"Jetzt nachsehen\" asks the API to fetch the stores, and then draws again
 // only turns it off, delete-data takes away a row that has no version - what
 // an uninstall with keepData left - and refuses an installed app.
 
-// The row the stand-in has by default carries no size (nobody measures it); the
+// The row the stand-in has by default carries no size (0: not measured, or
+// nothing kept; the controller measures it on uninstall with keepData); the
 // knob gives one to the cases that want a size in the question.
 const SIZED = { keptData: 3 * 1024 * 1024 };
 const installedTab = async (page, world = {}) => {
