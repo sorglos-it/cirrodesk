@@ -113,13 +113,13 @@ func TestCheckStatement(t *testing.T) {
 		"a table name with a dollar sign": "CREATE TABLE cd_blob$x (kind {{key}} NOT NULL){{opts}}",
 		"a table name outside ASCII":      "CREATE TABLE cd_blobä (kind {{key}} NOT NULL){{opts}}",
 		// Whatever follows the form is something no rule has read.
-		"a column added the MySQL way":   "ALTER TABLE cd_app ADD COLUMN node {{key}} AFTER id",
+		"a column added the MySQL way":   "ALTER TABLE cd_app ADD node {{key}} AFTER id",
 		"an index without columns":       "CREATE INDEX cd_blob_x ON cd_blob",
 		"an index with a way of its own": "CREATE INDEX cd_blob_x ON cd_blob (kind) USING BTREE",
 		// MariaDB runs what stands in /*! ... */ and reads it as SQL.
 		"a comment MariaDB runs": "CREATE INDEX cd_blob_x ON cd_blob (kind) /*!*/",
 		// SQLite takes one ADD in a statement, so the form takes one.
-		"two columns added at once": "ALTER TABLE cd_app ADD COLUMN node {{key}}, ADD COLUMN id {{key}}",
+		"two columns added at once": "ALTER TABLE cd_app ADD node {{key}}, ADD id {{key}}",
 		// A table written in another case is another table: MariaDB on Linux
 		// tells cd_blob and CD_BLOB apart.
 		"a table in upper case": "CREATE TABLE CD_BLOB (kind {{key}} NOT NULL){{opts}}",

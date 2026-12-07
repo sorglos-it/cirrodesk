@@ -65,12 +65,12 @@ var errOnlyAdd = errors.New("a migration may only add: no DROP, RENAME or TRUNCA
 // fills in a default of its own. So the same migration would go green in a
 // test on an empty database and break the real upgrade - the very split this
 // guard is built against.
+var errAddedNullable = errors.New("a column added later is nullable: NOT NULL does not belong in an ALTER TABLE, " +
+	"because SQLite refuses it on a table that holds rows and MariaDB fills in a default of its own")
+
 // errAddColumn is the third: ADD COLUMN is MariaDB, MySQL and SQLite, while
 // MSSQL and Oracle know only ADD, and ADD alone all five take.
 var errAddColumn = errors.New("a column is added with ADD alone: MSSQL and Oracle do not know the word COLUMN there")
-
-var errAddedNullable = errors.New("a column added later is nullable: NOT NULL does not belong in an ALTER TABLE, " +
-	"because SQLite refuses it on a table that holds rows and MariaDB fills in a default of its own")
 
 // checkStatement checks one statement of a migration and gives back the form
 // it runs in: the pieces it was measured in, written back with one space
