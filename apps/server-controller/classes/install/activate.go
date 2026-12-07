@@ -386,13 +386,19 @@ type undo struct {
 // finished (U42 on the API's side says the same of a sealed frame).
 //
 // The number is not measured. It is there only so that a podman that hangs
-// cannot keep the undos after it from running - the row, the data and the user
-// are taken back last - and it is long so that it never cuts a slow machine
-// short: stability before speed. The one bound of an undo this tree knows is
+// cannot keep the undos after it from running - the row goes first, as the
+// last step taken, and the data and the user go last - and it is long so that
+// it never cuts a slow machine short: stability before speed. The one bound of an undo this tree knows is
 // the stop of the container, runtime.StopGrace (10 s) and a kill after it;
 // rm and rmi have none of their own (runtime.Podman.run). One per undo and not
 // one for all of them, so one that hangs costs only its own.
 const undoWait = 2 * time.Minute
+
+// undoContext is the context of one undo: undoWait long, with the values of
+// ctx, and not ended when ctx ends.
+func undoContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), undoWait)
+}
 
 // setUp changes this machine, and takes every step back that it took if a
 // later one fails.
@@ -414,7 +420,7 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 		// In reverse: the runtime directory before the data directory before
 		// the user, because the later ones were made on top of the earlier.
 		for i := len(undos) - 1; i >= 0; i-- {
-			uctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), undoWait)
+			uctx, cancel := undoContext(ctx)
 			undos[i].run(uctx)
 			cancel()
 		}
@@ -532,8 +538,11 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 	if loaded != ref {
 		// The engine answers with the reference it read out of the tar itself,
 		// so the two can only differ if the engine read another tar than this
-		// call named. Nothing is believed about it: the image goes out again.
-		_ = m.d.Engine.RemoveImage(ctx, u.Name, loaded)
+		// call named. Nothing is believed about it: the image goes out again,
+		// and that is an undo like the others (undoContext).
+		rctx, cancel := undoContext(ctx)
+		_ = m.d.Engine.RemoveImage(rctx, u.Name, loaded)
+		cancel()
 		return m.why(p.app, stepImage, ErrVerify)
 	}
 	undos = append(undos, undo{"image", func(ctx context.Context) { _ = m.d.Engine.RemoveImage(ctx, u.Name, ref) }})

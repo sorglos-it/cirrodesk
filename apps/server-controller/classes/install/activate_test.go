@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/access"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/runtime"
@@ -1164,11 +1166,22 @@ func TestAFailedStepAfterTheRowOfAnAppWithoutServicesPutsItBack(t *testing.T) {
 // heedEngine, heedSys and heedApps stand in front of the stand-ins the undos go
 // through and answer a call on an ended context with that context's error, as
 // podman, the kernel and SQLite do: such a call never reaches the stand-in and
-// is not written down. onStart runs as Start is called, for a case that ends
-// the context there.
+// is not written down. onStart runs as Start is called and onLoad after
+// LoadImage came back, for a case that ends the context there; with hang,
+// RemoveImage waits until its context ends, as a podman that hangs does.
 type heedEngine struct {
 	*engine
 	onStart func()
+	onLoad  func()
+	hang    bool
+}
+
+func (h heedEngine) LoadImage(ctx context.Context, user, tarPath string) (string, error) {
+	ref, err := h.engine.LoadImage(ctx, user, tarPath)
+	if h.onLoad != nil {
+		h.onLoad()
+	}
+	return ref, err
 }
 
 func (h heedEngine) Start(ctx context.Context, name string, l runtime.Limits) error {
@@ -1196,6 +1209,9 @@ func (h heedEngine) Remove(ctx context.Context, name string) error {
 }
 
 func (h heedEngine) RemoveImage(ctx context.Context, user, ref string) error {
+	if h.hang {
+		<-ctx.Done()
+	}
 	if err := ctx.Err(); err != nil {
 		return err
 	}
@@ -1315,6 +1331,54 @@ func TestTheUndosOfAnUpdateOutliveAChannelThatBrokeOff(t *testing.T) {
 	undone(t, u.s)
 	if got := u.row().Version; got != testVer {
 		t.Errorf("the row says %q, want the old version %q", got, testVer)
+	}
+}
+
+// EACH UNDO HAS A DEADLINE OF ITS OWN. A podman that hangs in one undo - here
+// the removal of the image - costs that undo its undoWait and nothing more:
+// the runtime directory, the data and the user after it are still taken back.
+// Without a deadline the undos would hang for ever (synctest reports the
+// bubble as stuck); with one deadline for all of them, the ones after the
+// image would meet a context that has ended.
+func TestEachUndoHasADeadlineOfItsOwn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newStand(t)
+		s.keptErr = errors.New("the floor could not be written")
+		heed(s, nil)
+		s.deps.Engine = heedEngine{engine: s.eng, hang: true}
+		start := time.Now()
+		if _, err := s.activate(); err == nil {
+			t.Fatal("Activate came off although the floor failed")
+		}
+		if got := time.Since(start); got != undoWait {
+			t.Errorf("the undos took %v, want the one undoWait of the image that hung", got)
+		}
+		for _, want := range []string{"DropRun", "DropData", "DropUser"} {
+			if !slices.Contains(s.sys.calls, want) {
+				t.Errorf("%s did not run after the image hung: %v", want, s.sys.calls)
+			}
+		}
+		if row, there := s.apps.rows[testApp]; there {
+			t.Errorf("a row stands after a failed first activation: %+v", row)
+		}
+	})
+}
+
+// An image the engine loaded under another name goes out again, and that is
+// an undo too: it runs past the end of the channel like the others.
+func TestAnImageUnderAnotherNameGoesWhenTheChannelEnded(t *testing.T) {
+	const other = "localhost/cd/other:9.9.9"
+	s := newStand(t)
+	s.eng.loaded = other
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	heed(s, nil)
+	s.deps.Engine = heedEngine{engine: s.eng, onLoad: cancel}
+	if _, err := New(s.deps).Activate(ctx, s.decision(s.params()), bytes.NewReader(s.f.stream())); !errors.Is(err, ErrVerify) {
+		t.Fatalf("Activate = %v, want ErrVerify", err)
+	}
+	if !slices.Contains(s.eng.removedImg, other) {
+		t.Errorf("the image under another name stayed: removed %v", s.eng.removedImg)
 	}
 }
 
