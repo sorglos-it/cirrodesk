@@ -1,14 +1,13 @@
-import { test, expect, signIn, expectDesktop, skipWithoutLogin, desktopWorld, sendNotice }
+import { test, expect, signIn, expectDesktop, skipWithoutLogin, enterDesktop, sendNotice }
   from "../fixtures/page.js";
 
 // The desktop: windows, taskbar, start menu, light and dark.
 //
 // SINCE TASK 18 the beforeEach really does log anna in: the mask, the client
 // certificate, the proof by her password key, the cookie of the mock API and
-// the Noise session. That is the "four lines of the brief" this file was
-// waiting for, and nothing else here changed - the apps still come from the
-// stand-in in shell/fake-link.js, because the desktop's own data path is this
-// task's and the next ones', not the login's.
+// the Noise session. SINCE A31 the apps come from that session too - the mock
+// answers with the desktop's app list and sends notices down the link - for
+// every case but the few named below.
 // STILL ON THE STAND-IN, by name (A31). The rest of this file runs on the real
 // session. These need what the mock cannot answer yet: a signed interface for
 // the Terminal's window (step 5 - without it the frame's own refusal is a
@@ -20,23 +19,13 @@ const STAND_IN = new Set([
   "a message that tries to be markup is text in the window too",
 ]);
 
-test.beforeEach(async ({ shell }, info) => {
+test.beforeEach(async ({ shell }) => {
   // shell/main.js needs Ed25519 and X25519 before it builds anything, and the
   // WebKit Playwright brings has neither. There is no desktop to test there,
   // and faking the two keys would test a shell nobody runs. What WebKit does
   // instead is asserted by shell/boot.spec.js, which runs everywhere.
   await skipWithoutLogin(shell);
-  // The real session (A31): the mock answers this login with the desktop's
-  // app list, and notices arrive the way the API sends them.
-  if (STAND_IN.has(info.title)) {
-    await signIn(shell);
-  } else {
-    await desktopWorld(shell);
-    await signIn(shell, { standIn: false });
-    // The app list comes over the link a moment after the band stands; see
-    // enter() in desktop-look.spec.js for the measurement.
-    await expect(shell.locator('#dock .dapp[data-app="org.sorglos.terminal"]')).toBeVisible();
-  }
+  await enterDesktop(shell, STAND_IN);
   await expectDesktop(shell);
 });
 
