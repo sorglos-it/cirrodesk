@@ -122,7 +122,7 @@ func sameObject(stmt string, stored []string) bool {
 		got := norm(s)
 		switch {
 		case strings.HasPrefix(want, "ALTER TABLE "):
-			// "ALTER TABLE <name> ADD COLUMN <definition>": the table is
+			// "ALTER TABLE <name> ADD <definition>": the table is
 			// named by the statement, the piece looked for is what follows.
 			name, def, ok := alterParts(want)
 			if !ok {
@@ -224,14 +224,14 @@ func hasPiece(body, want string) bool {
 
 // alterParts takes the table and the column definition out of a normalized
 // ALTER TABLE. The form is the one the rules of lint.go let through, and
-// nothing else ever reaches here: ADD with or without the word COLUMN, which
-// lint.go takes both (MSSQL and Oracle know only the form without).
+// nothing else ever reaches here: ADD without the word COLUMN, which MSSQL and
+// Oracle do not know there (errAddColumn).
 func alterParts(s string) (name, def string, ok bool) {
+	const add = " ADD "
 	rest := strings.TrimPrefix(s, "ALTER TABLE ")
-	for _, add := range []string{" ADD COLUMN ", " ADD "} {
-		if i := strings.Index(rest, add); i >= 0 {
-			return rest[:i], strings.TrimSpace(rest[i+len(add):]), true
-		}
+	i := strings.Index(rest, add)
+	if i < 0 {
+		return "", "", false
 	}
-	return "", "", false
+	return rest[:i], strings.TrimSpace(rest[i+len(add):]), true
 }
