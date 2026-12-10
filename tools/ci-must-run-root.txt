@@ -40,3 +40,8 @@ classes/runtime TestAttackAppRunsAProgramOutOfData
 # A22: the files of an app from a backup of another machine get the owners of
 # this one (Mapper). Needs root for chown; nothing else.
 classes/backup TestUnpackOwnsWithOtherNumbers
+
+# U47: a task that ignores SIGTERM outlives TermCgroup and is ended by
+# KillCgroup after it, on the real cgroup tree. Needs root for a cgroup of
+# its own; no podman, no user.
+classes/runtime TestTermCgroupThenKillCgroupEndATaskThatIgnoresTheSignal
