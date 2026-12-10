@@ -31,10 +31,12 @@ const lockWaitTimeout = 1205
 const busyFor = 30 * time.Second
 
 // busyAtLeast is the least it may take, so a store that gives up after too
-// few tries fails here. Measured on MariaDB 11.8 in WSL with a lock wait of
-// one second (cd-db and cd-dbknoten, 10.12.2026): a try costs a little over
-// 1 s (maxTries 4 took 4.1 s, 5 took 5.2 s), the eight tries 8.58 to 10.2 s.
-// 6 s catches one to five tries and stays 2.5 s below the fastest eight.
+// few tries fails here. Each try waits out the lock wait of one second, so
+// eight tries cannot give up in less than 8 s; a slow machine only adds.
+// Measured on MariaDB 11.8 in WSL (cd-db and cd-dbknoten, 10.12.2026): with
+// eight tries the whole test took 8.5 to 10.2 s; with four and five tries the
+// store gave up after 4.1 s and 5.2 s. 6 s catches one to five tries and
+// stays 2 s below the least eight can take.
 // It is a fixed number on purpose and not derived from maxTries, which is
 // not exported, so it does not move down when the tries do.
 const busyAtLeast = 6 * time.Second
