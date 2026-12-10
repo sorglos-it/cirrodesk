@@ -137,6 +137,10 @@ test("a message that does not come from the frame is ignored", async ({ shell })
   await expect(frame.getByRole("textbox", { name: "Eingabe" })).toBeEnabled();
   const token = await frame.locator("script[data-token]").getAttribute("data-token");
   expect(token, "the frame's document carries the word the bridge asks for").toBeTruthy();
+  // And the mock has counted that channel: on webkit the field was enabled
+  // before its OPEN was counted, and the count then moved inside the window
+  // below without the message having opened anything (measured: 1 of 8).
+  await expect.poll(async () => Number(await askMock(shell, "channels"))).toBe(1);
   const before = Number(await askMock(shell, "channels"));
   await shell.evaluate(async (t) => {
     window.postMessage(
