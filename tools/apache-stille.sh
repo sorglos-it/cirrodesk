@@ -7,7 +7,11 @@
 # /etc/hosts and the sites of Apache, stops and restarts apache2, and runs for
 # about 6 minutes. It needs go, apache2 (from the distribution), openssl and sudo.
 #
-#   OUT=/tmp/apache-stille bash tools/apache-stille.sh
+#   CD_THROWAWAY=1 OUT=/tmp/apache-stille bash tools/apache-stille.sh
+#
+# WITHOUT CD_THROWAWAY=1 IT STOPS AT ONCE (exit 2) and touches nothing: on a real
+# CirroDesk server it would stop apache2 and replace its site, and the web
+# interface would be gone.
 #
 # The web side is the shipped apps/web/templates/apache-vhost.conf with the steps
 # of its head, the balancer file is what apache.Render writes from
@@ -24,6 +28,17 @@
 # the repo root (the module and its vendor/ must be above them) and removed
 # again when the script ends.
 set -euo pipefail
+
+# The lock comes before anything is written. The script appends to /etc/hosts,
+# overwrites /etc/apache2/sites-available/cd-web.conf and /etc/cd/, enables
+# modules and stops and restarts apache2: on a real CirroDesk server that ends
+# the web interface. Only whoever says the machine is a throwaway gets past.
+if [ "${CD_THROWAWAY:-}" != 1 ]; then
+  echo "apache-stille.sh: refused. This script rewrites /etc/hosts, /etc/cd/ and the Apache sites and stops apache2;" >&2
+  echo "on a real CirroDesk server the web interface would be gone. Run it only on a machine you can throw away" >&2
+  echo "(a CI runner) and say so with CD_THROWAWAY=1." >&2
+  exit 2
+fi
 
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${OUT:-/tmp/apache-stille}

@@ -5,6 +5,15 @@ Erscheinung: Eine Shell, in der niemand tippt und die nichts ausgibt, wird nach 
 beendet. Gemessen am 07.12.2026 in der CI, auf einem frischen Runner je Version, mit dem Skript
 `tools/apache-stille.sh` (die Zahlen unten sind dessen Ausgabe).
 
+Das Skript schreibt `/etc/hosts`, `/etc/cd/` und die Apache-Sites und hält `apache2` an. Auf einem
+echten CirroDesk-Server wäre die Weboberfläche danach weg; darum bricht es ohne Schalter sofort mit
+Code 2 ab und rührt nichts an. Aufruf nur auf einem Wegwerf-Rechner (einem CI-Läufer), vom Stamm des
+Repos:
+
+```sh
+CD_THROWAWAY=1 OUT=/tmp/apache-stille bash tools/apache-stille.sh
+```
+
 ## Erwartungen, aufgeschrieben VOR der Messung
 
 - E1: Apache gibt eine weitergereichte WebSocket-Verbindung, auf der in beiden Richtungen kein
