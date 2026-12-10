@@ -248,6 +248,8 @@ func jsonPost(path, body string) *http.Request {
 type peer struct {
 	ws *websocket.Conn
 	tr *noisep.Transport
+	// cookie is the value of the session cookie this peer logged in with.
+	cookie string
 }
 
 // dialSession logs in, opens the socket and runs the Noise handshake as
@@ -316,7 +318,7 @@ func dialOrigin(t *testing.T, h *harness, origin string) (*peer, error) {
 	if err != nil {
 		t.Fatalf("read message 2: %v", err)
 	}
-	p := &peer{ws: ws, tr: noisep.NewTransport(true, cs1, cs2)}
+	p := &peer{ws: ws, tr: noisep.NewTransport(true, cs1, cs2), cookie: cookie}
 	t.Cleanup(p.close)
 	return p, nil
 }
