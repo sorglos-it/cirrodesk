@@ -217,8 +217,13 @@ func (s *Server) ensure(ctx context.Context, app, name string, l runtime.Limits)
 	// stop. Taken before the runtime directory, so that a channel of an app
 	// that is gone makes none either.
 	if s.d.Guard != nil {
-		release, ok := s.d.Guard(app)
+		release, ok := s.hold(ctx, app)
 		if !ok {
+			// The channel ended while it waited: a removal hung it up, or the
+			// shell went. Its CLOSE is out already; this is only the line.
+			if ctx.Err() != nil {
+				return refuse(wire.CodeBusy), ReasonCut
+			}
 			// Held, not broken: E_BUSY, as for activate and remove (U52), and
 			// to every peer (P8, decision of 06.12.2026).
 			return refuse(wire.CodeBusy), ReasonHeld
@@ -274,6 +279,59 @@ func (s *Server) ensure(ctx context.Context, app, name string, l runtime.Limits)
 		return refuse(wire.CodeUnreachable), ReasonContainer
 	}
 	return nil, ""
+}
+
+// chanWait is how long an app channel waits for the guard of its app before
+// it ends E_BUSY (U55). The usual holder is another channel of the same app
+// in the instant it asks podman whether the container runs (about 1.2 s for
+// one podman ps, measured on 10.12.2026 in WSL with podman 5.4.2) or starts
+// it: two terminals opened one right after the other met that before, and
+// the second ended busy. A restore, an activation, a removal or a licence
+// round hold the app for minutes; for them the wait ends in E_BUSY all the
+// same, only later.
+//
+// Not measured; long enough for a cold start of a container, short of
+// relay.GrantWait (25 s), and a length no other clock on the way of a channel
+// has (relay.go asks for lengths that differ, so an end can be told by its
+// length). Only app channels wait: activate, the removals, a restore and the
+// licence round take the guard once (install.take, backup.Locks.Try) and are
+// E_BUSY at once, since what holds them holds for minutes.
+//
+// A var and not a const for one reason: TestAHeldAppIsNotStarted runs over a
+// real tunnel, where synctest cannot stand in for the clock, and sets it
+// short. The wait itself is held to this length in TestAChannelWaitsNoLonger-
+// ThanChanWait, which leaves it alone.
+var chanWait = 12 * time.Second
+
+// chanPoll is the time between two tries for the guard while a channel waits.
+const chanPoll = 50 * time.Millisecond
+
+// hold takes the guard of app for this channel, and waits up to chanWait for
+// it while somebody else has it. It gives up at once when ctx ends: a channel
+// a removal hung up (Server.hangup) waits for nothing. The wait is this
+// channel's own - every channel runs in a goroutine of its own
+// (link/channel.go, go c.run) - so no other channel of the tunnel waits with
+// it.
+func (s *Server) hold(ctx context.Context, app string) (func(), bool) {
+	if release, ok := s.d.Guard(app); ok {
+		return release, true
+	}
+	limit := time.NewTimer(chanWait)
+	defer limit.Stop()
+	tick := time.NewTicker(chanPoll)
+	defer tick.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return nil, false
+		case <-limit.C:
+			return nil, false
+		case <-tick.C:
+			if release, ok := s.d.Guard(app); ok {
+				return release, true
+			}
+		}
+	}
 }
 
 // runApp runs the service of the app behind a handshake that stands.
