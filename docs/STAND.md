@@ -140,7 +140,7 @@ das Blatt gibt den Stand vom 24.10. wieder und nennt dort noch `Updater: nil`.
    Den Fall berichtigt #339, Meldung und Eingabe zeigt `tools/ci-fuzz.sh` seit #338; der Lauf
    47732072200 auf `01a43354` war mit allen vier Fuzz-Teilen grün.
 4. **Offen:** U51 (#396), der API-Teil von U49 (#397), KLEIN395-1 (#398) und U55 (#399).
-   **Danach:** K384-1 (cd-db); A31 Schritt 5 (cd-u19). Seit der
+   **Danach:** K384-1, ist #401 (cd-db); A31 Schritt 5 (cd-u19). Seit der
    Fassung vor `25eb0635` in `main`: U38 (#357), U24, U25 und S12 (#354), A22 (3)
    und (4) samt U31 (2) (#348), U41 (#361), U39 (#359), U26 (#363), die letzte Prüfung in `pin.sh` (#364),
    A31 Schritt 2b (#360), das HTML-Verbot (#367), U42 (#358), U36 und U45 (#356), der Temp-Ordner für
