@@ -354,6 +354,9 @@ const ACT_CONFIRM = "needsconfirm";
 // one and opens again (net/world.js, signedRetry), and this is the only service
 // in this world where that second open can be reached at all.
 const ACT_TASK = "needstask";
+// What a session's totp channels opened with, for the door's `ask=sent`: at
+// most this many, so a case that needed more would see the list stop growing.
+const MAX_SENT = 32;
 // What the two that DO start do once they have started. Each is kicked onto the
 // channel's own chain, so it waits for credit like every other answer.
 // ACT_CONFIRM is not in here: it never starts at all.
@@ -896,15 +899,20 @@ class Conn {
   // and a factor switched on here would ask the next case's login for a code.
   // Answers true where it answered.
   async totp(ch, key) {
-    const f = this.state.factor ??= { on: false, begun: null, fails: 0 };
+    const f = this.state.factor;
     const of = (name) => `${core.APP_DESKTOP}/${core.SERVICE_API}/${name}`;
+    const params = new TextDecoder().decode(ch.open.params ?? new Uint8Array(0));
     const said = () => {
       try {
-        return JSON.parse(new TextDecoder().decode(ch.open.params ?? new Uint8Array(0))).code;
+        return JSON.parse(params).code;
       } catch {
         return "";
       }
     };
+    if ([core.ACT_TOTP_BEGIN, core.ACT_TOTP_CONFIRM, core.ACT_TOTP_OFF].some((a) => key === of(a))
+      && this.state.sent.length < MAX_SENT) {
+      this.state.sent.push(ch.open.action + (params === "" ? "" : " " + params));
+    }
     const answer = async (value) => {
       const body = utf8(JSON.stringify(value));
       core.parseResult(ch.action, body);
@@ -915,9 +923,12 @@ class Conn {
     const secret = "JBSWY3DPEHPK3PXPJBSWY3DP";
     switch (key) {
       case of(core.ACT_ME):
+        if (this.state.meDown) { await ch.fail(wire.CODES.UNREACHABLE); return true; }
         await answer({ ...JSON.parse(new TextDecoder().decode(this.world.results.get(key))), totp: f.on });
         return true;
       case of(core.ACT_TOTP_BEGIN):
+        if (this.state.begin === "E_LIMIT") { await ch.fail(wire.CODES.LIMIT); return true; }
+        if (this.state.begin === "hold") await new Promise((go) => { this.state.go = go; });
         if (f.on) { await ch.fail(wire.CODES.FORBIDDEN); return true; }
         f.begun = secret;
         await answer({ secret, uri: `otpauth://totp/CirroDesk:anna?secret=${secret}&issuer=CirroDesk` });
@@ -1078,6 +1089,14 @@ export async function startMockAPI({ world, port, phpPort }) {
   // onto something the case owns first.
   let appsNext = "";
   const APPS_WORDS = ["desktop"];
+  // The second factor of the NEXT login (A31, the knobs shell/fake-link.js
+  // had for totp.spec): `totp=on` starts it switched on, `begin=hold` holds
+  // every totp-begin until the door says `go=1` or the link ends, and
+  // `begin=E_LIMIT` refuses it the way the API does when too many people set
+  // one up. The same rule as appsNext: taken by the next login, then empty.
+  let factorNext = false;
+  let beginNext = "";
+  const BEGIN_WORDS = ["hold", "E_LIMIT"];
   // A notice the door sends down a session (`notice=1`, the body is the
   // notice): at most this many bytes each and this many per session.
   const MAX_NOTICE_BODY = 1024;
@@ -1213,6 +1232,8 @@ export async function startMockAPI({ world, port, phpPort }) {
   let setupOffers = 0;
 
   function restoreWorld() {
+    factorNext = false;
+    beginNext = "";
     if (saved === null) return;
     w.list = saved.list;
     w.installation = saved.installation;
@@ -1424,6 +1445,22 @@ export async function startMockAPI({ world, port, phpPort }) {
         }
         const apps = url.searchParams.get("apps");
         if (apps !== null) appsNext = APPS_WORDS.includes(apps) ? apps : "";
+        const totp = url.searchParams.get("totp");
+        if (totp !== null) factorNext = totp === "on";
+        const begin = url.searchParams.get("begin");
+        if (begin !== null) beginNext = BEGIN_WORDS.includes(begin) ? begin : "";
+        // These three steer the session that is already standing, so they
+        // need one: the factor itself, "who am I" failing, and a held begin
+        // let go.
+        const factor = url.searchParams.get("factor");
+        const medown = url.searchParams.get("medown");
+        const go = url.searchParams.get("go");
+        if (factor !== null || medown !== null || go !== null) {
+          if (state === undefined) { sendError(res, wire.CODES.NOTFOUND); return; }
+          if (factor !== null) state.factor.on = factor === "on";
+          if (medown !== null) state.meDown = medown === "1";
+          if (go === "1") state.go?.();
+        }
         // The lock needs no session: it is what the NEXT login runs into, and
         // there is no session before a login.
         const lock = url.searchParams.get("lock");
@@ -1503,6 +1540,10 @@ export async function startMockAPI({ world, port, phpPort }) {
       // refused for want of a signed task, how often one came WITH a task, and
       // how often a confirmation came with that task. Three numbers separated
       // by a space, so the asking side has almost nothing to parse.
+      // The second factor of this session, as a word, and what its totp
+      // channels opened with: one line each, "name params", as JSON.
+      if (url.searchParams.get("ask") === "factor") { res.end(state?.factor.on === true ? "on" : "off"); return; }
+      if (url.searchParams.get("ask") === "sent") { res.end(JSON.stringify(state?.sent ?? [])); return; }
       if (url.searchParams.get("ask") === "task") {
         res.end([state?.taskAsked ?? 0, state?.taskSeen ?? 0, state?.confirmSeen ?? 0].join(" "));
         return;
@@ -1755,8 +1796,12 @@ export async function startMockAPI({ world, port, phpPort }) {
       clientDH, apiKeys: { privateKey: pair.privateKey, pub: apiDH },
       sawPlaintext: false, behaviour: null,
       apps: appsNext, notices: 0, conn: null,
+      factor: { on: factorNext, begun: null, fails: 0 }, begin: beginNext,
+      meDown: false, sent: [], go: null,
     });
     appsNext = "";
+    factorNext = false;
+    beginNext = "";
     return { token, body: out };
   }
 
@@ -1856,7 +1901,8 @@ export async function startMockAPI({ world, port, phpPort }) {
       try { reader.push(c); } catch { conn.stop(); }
     });
     socket.on("error", () => conn.stop());
-    socket.on("close", () => { conn.dead = true; });
+    // A held totp-begin ends with its link too, so no case leaves one waiting.
+    socket.on("close", () => { conn.dead = true; state.go?.(); });
   }
 
   await new Promise((ok) => server.listen(port, "127.0.0.1", ok));
