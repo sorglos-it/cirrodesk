@@ -219,7 +219,9 @@ func (s *Server) ensure(ctx context.Context, app, name string, l runtime.Limits)
 	if s.d.Guard != nil {
 		release, ok := s.d.Guard(app)
 		if !ok {
-			return refuse(wire.CodeUnreachable), ReasonRestoring
+			// Held, not broken: E_BUSY, as for activate and remove (U52), and
+			// to every peer (P8, decision of 06.12.2026).
+			return refuse(wire.CodeBusy), ReasonHeld
 		}
 		defer release()
 	}

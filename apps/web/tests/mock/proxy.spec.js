@@ -176,18 +176,52 @@ test("an answer the client gave up on leaves exactly one line, a whole one none"
 });
 
 // The filter is as narrow as it says: only the font's own folder is spared.
-// A language file (what a green run still writes) and a .woff2 outside that
-// folder each leave their line. Shown by order again: the marker comes last,
-// so once its line is here, the two before it are here too or never come.
-test("only the font's folder is spared: a language file and another .woff2 leave their line", async () => {
-  await giveUp("/assets/lang/de-desk.json?never");
-  await giveUp("/fonts/other.woff2?never");
+// A language file (what a green run still writes), a module of
+// /assets/vendor/ (noble-hashes is imported on demand, the kind of load the
+// U28 hangs were) and a .woff2 outside the font's folder each leave their
+// line. Shown by order again: the marker comes last, so once its line is
+// here, the ones before it are here too or never come.
+const SPARED_NOT = ["/assets/lang/de-desk.json", "/assets/vendor/noble-hashes/_blake.js", "/fonts/other.woff2"];
+test("only the font's folder is spared: a language file, a vendor module and another .woff2 leave their line", async () => {
+  for (const path of SPARED_NOT) await giveUp(`${path}?never`);
   expect(await get(mock.port, "/ok")).toBe("200 ok");
   const mark = lineFor("/mark");
   await giveUp("/mark?never");
   await mark;
   const lines = stderr.split("\n");
-  for (const path of ["/assets/lang/de-desk.json", "/fonts/other.woff2"]) {
+  for (const path of SPARED_NOT) {
     expect(lines.filter((l) => l.includes(` GET ${path} `)), path).toHaveLength(1);
+  }
+});
+
+// post sends `size` bytes to path and gives back the status and the code of
+// the CLOSE JSON, or "" where the answer has none.
+function post(path, size) {
+  return new Promise((done, fail) => {
+    const r = request({ host: "127.0.0.1", port: mock.port, path, method: "POST",
+      headers: { "Content-Type": "application/json" } }, (res) => {
+      let body = "";
+      res.on("data", (c) => { body += c; });
+      res.on("end", () => {
+        let code = "";
+        try { code = JSON.parse(body).code ?? ""; } catch { /* no JSON: no code */ }
+        done({ status: res.statusCode, code });
+      });
+    });
+    r.on("error", fail);
+    r.end(Buffer.alloc(size, 0x20));
+  });
+}
+
+// K377-1: a body over session.MaxRequest is E_TOOLARGE with 413 at the setup
+// and at both login steps, which is what the API's httpapi.Body answers there
+// - not the E_INTERNAL of a failure the mock could not name. The test door
+// makes the installation fresh first, or the setup would be 404 before it
+// ever read a byte.
+test("a body over MaxRequest is E_TOOLARGE at the setup and at both login steps", async () => {
+  expect((await post("/api/v1/mock?setup=1", 0)).status).toBeLessThan(300);
+  const MAX_REQUEST = 64 << 10;
+  for (const path of ["/api/v1/setup", "/api/v1/login/start", "/api/v1/login/finish"]) {
+    expect(await post(path, MAX_REQUEST + 1), path).toEqual({ status: 413, code: "E_TOOLARGE" });
   }
 });

@@ -58,14 +58,16 @@ const (
 	ReasonInternal  = "Die Verbindung konnte serverseitig nicht geführt werden."
 	ReasonLicense   = "Die Lizenz der App ist abgelaufen oder nicht gültig."
 	ReasonLicenseIO = "Die Lizenz der App konnte nicht gelesen werden."
-	ReasonRestoring = "Die Daten der App werden gerade aus einer Sicherung zurückgeholt."
-	ReasonGone      = "Die App ist auf diesem Server nicht mehr aktiv."
+	// ReasonHeld names no one step: the lock is the one per app (appGuard),
+	// and whoever holds it is not known here (U52).
+	ReasonHeld = "Ein anderer Schritt hält die App gerade, etwa ein Aktivieren, Entfernen oder eine Rücksicherung."
+	ReasonGone = "Die App ist auf diesem Server nicht mehr aktiv."
 )
 
 // reasons is the whole list, so a case can show that nothing else ever reaches
 // an administrator (TestEveryReasonIsFromTheClosedList).
 var reasons = []string{ReasonPlan, ReasonRunDir, ReasonContainer, ReasonTooLarge, ReasonCut,
-	ReasonService, ReasonInternal, ReasonLicense, ReasonLicenseIO, ReasonRestoring,
+	ReasonService, ReasonInternal, ReasonLicense, ReasonLicenseIO, ReasonHeld,
 	ReasonGone}
 
 // once is the ONE line a channel may leave. It belongs to one app channel and

@@ -382,6 +382,9 @@ func (d *Dispatcher) totpConfirm(ctx context.Context, rq *Call) ([]byte, error) 
 	case errors.Is(err, dbapi.ErrNotFound):
 		return nil, failWhy(wire.CodeNotFound, reason.UserUnknown)
 	case err != nil:
+		// CheckTOTP has spent the time step already, so after E_BUSY here
+		// the same code is refused as used and the user needs the next one.
+		// E_UNREACHABLE did the same; nothing opens that should not.
 		return nil, failDB(err)
 	}
 	return result(struct{}{})
@@ -432,6 +435,9 @@ func (d *Dispatcher) totpOff(ctx context.Context, rq *Call) ([]byte, error) {
 	case errors.Is(err, dbapi.ErrNotFound):
 		return nil, failWhy(wire.CodeNotFound, reason.UserUnknown)
 	case err != nil:
+		// CheckTOTP has spent the time step already, so after E_BUSY here
+		// the same code is refused as used and the user needs the next one.
+		// E_UNREACHABLE did the same; nothing opens that should not.
 		return nil, failDB(err)
 	}
 	return result(struct{}{})

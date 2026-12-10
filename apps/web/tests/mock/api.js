@@ -251,11 +251,11 @@ function withAssetWalls(url, headers) {
 // Several times a WebKit page.goto got not one byte of the head back, while
 // php -S had taken the request and closed it within a millisecond; the logs
 // could not tell whether the answer stopped before proxy() had it, inside
-// res, or after the socket. So an answer to the browser that closes without "finish" writes
-// one line to stderr - which Playwright puts into the job log next to the
-// [WebServer] lines of PHP. It is a diagnosis and changes nothing the proxy
-// does. bytesWritten counts the whole browser connection, earlier answers
-// on it included.
+// res, or after the socket. So an answer to the browser that closes without
+// "finish" writes one line to stderr - which Playwright puts into the job log
+// next to the [WebServer] lines of PHP. It is a diagnosis and changes nothing
+// the proxy does. bytesWritten counts the whole browser connection, earlier
+// answers on it included.
 function stamp() {
   return new Date().toISOString().slice(11, 23);
 }
@@ -402,7 +402,7 @@ function readBody(req, limit) {
         // dropped instead.
         req.off("data", take);
         req.resume();
-        no(new Error("too large"));
+        no(Object.assign(new Error("too large"), { tooLarge: true }));
         return;
       }
       parts.push(c);
@@ -1424,8 +1424,10 @@ export async function startMockAPI({ world, port, phpPort }) {
   };
 
   const server = createServer((req, res) => {
-    route(req, res).catch(() => {
-      if (!res.headersSent) sendError(res, wire.CODES.INTERNAL);
+    route(req, res).catch((e) => {
+      // A body over its bound is E_TOOLARGE wherever it is read, as the real
+      // API's httpapi.Body answers it for setup and both login steps (K377-1).
+      if (!res.headersSent) sendError(res, e?.tooLarge === true ? wire.CODES.TOOLARGE : wire.CODES.INTERNAL);
       else res.end();
     });
   });
