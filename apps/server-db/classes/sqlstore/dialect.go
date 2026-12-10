@@ -24,8 +24,9 @@ type Dialect interface {
 	// back, so the caller may run the whole operation again unchanged: a
 	// Galera certification conflict, a lock that waited too long, SQLite's
 	// "busy". It is meant to be never true for an error that may have
-	// committed; for MariaDB that holds for 1047 and 1205 and has one
-	// remainder for 1213, both told at mariaDialect.Retry.
+	// committed. For SQLite it holds (sqliteDialect.Retry); for MariaDB it
+	// holds for 1047 and 1205 and has one remainder for 1213, both told at
+	// mariaDialect.Retry.
 	Retry(err error) bool
 	// Duplicate reports whether err is a broken primary key or unique index.
 	Duplicate(err error) bool
@@ -161,6 +162,11 @@ func (sqliteDialect) Type(p string) string {
 	return ""
 }
 
+// Retry repeats BUSY and LOCKED, and neither can have committed: a COMMIT
+// that fails while the transaction is still open is rolled back by the
+// driver (vendor/github.com/ncruces/go-sqlite3/driver/driver.go, conn.Commit),
+// and with _txlock=immediate under WAL (classes/sqlite) the write lock is
+// taken at BEGIN, before anything is written.
 func (sqliteDialect) Retry(err error) bool {
 	return errors.Is(err, sqlite3.BUSY) || errors.Is(err, sqlite3.LOCKED)
 }

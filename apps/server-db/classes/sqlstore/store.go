@@ -155,7 +155,8 @@ func (s *store) Close() error {
 //
 // One remainder: MariaDB's 1213 can stand for a commit whose outcome is
 // unknown (mariaDialect.Retry). Repeating it never applies a change twice,
-// because every write here sets values and none counts up. At worst a
+// because every write here sets values or inserts under a key the caller
+// chose, and none counts up. At worst a
 // success comes back as an error: ErrUsed from LogAdd, OnceCreate, OnceUse
 // and UserSetTOTP, which is the safe side. A connection that breaks in the
 // middle of COMMIT leaves the same limit, without any repeat.
