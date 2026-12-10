@@ -80,7 +80,9 @@ func TestAChannelWaitsWhileAnotherStartsTheContainer(t *testing.T) {
 	envHere(t)
 	w := newWorld(t)
 	g := &testGuard{}
-	eng := &slowEngine{appEngine: &appEngine{}, take: 3 * time.Second}
+	// 3.02 s and not a round number, so the free guard falls between two polls
+	// and a poll that came late would show.
+	eng := &slowEngine{appEngine: &appEngine{}, take: 3*time.Second + 20*time.Millisecond}
 	w.rebuild(func(d *Deps) {
 		d.Guard = g.try
 		d.Engine = eng
@@ -90,10 +92,18 @@ func TestAChannelWaitsWhileAnotherStartsTheContainer(t *testing.T) {
 		first := ensureAt(t.Context(), w.srv, begin)
 		synctest.Wait()
 		second := ensureAt(t.Context(), w.srv, begin)
-		for _, r := range []ensured{<-first, <-second} {
+		one, two := <-first, <-second
+		for _, r := range []ensured{one, two} {
 			if r.cl != nil {
 				t.Errorf("ensure = %v (%q), want the container", r.cl, r.reason)
 			}
+		}
+		// The point of U55: the second window opens right after the start of
+		// the first, and not at the end of chanWait (P399-1). 100 ms is two
+		// polls; a fixed number, so that a slower poll shows here too.
+		if two.at < eng.take || two.at > eng.take+100*time.Millisecond {
+			t.Errorf("the second channel came back after %v, want within 100ms of the first start (%v)",
+				two.at, eng.take)
 		}
 		if n := eng.starts.Load(); n != 1 {
 			t.Errorf("the container was started %d times, want once", n)
@@ -131,6 +141,11 @@ func TestAChannelWaitsNoLongerThanChanWait(t *testing.T) {
 		}
 		if r.at != chanWait {
 			t.Errorf("ensure came back after %v, want %v", r.at, chanWait)
+		}
+		// The length is the contract's (shared/README.md, "Belegt"), and it is
+		// held here so that a change of it shows in a test as well.
+		if chanWait != 12*time.Second {
+			t.Errorf("chanWait = %v, but the contract says 12 s", chanWait)
 		}
 		if r.cl == nil || r.cl.Code != wire.CodeBusy || r.reason != ReasonHeld {
 			t.Errorf("ensure = %v (%q), want %s with %q", r.cl, r.reason, wire.CodeBusy, ReasonHeld)
@@ -203,44 +218,65 @@ func (e *hangEngine) Start(ctx context.Context, name string, l runtime.Limits) e
 // of a removal have (install.StepWait): a podman that hangs ends the channel
 // E_UNREACHABLE after it and gives the app back, instead of holding it, and
 // every activation, removal and restore of it, for as long as the channel
-// lives (U55).
+// lives (U55). The channel's own context stays in: one that ends - a removal
+// hung it up, the shell went - cuts the call short and starts nothing
+// (P399-2).
 func TestAHangingPodmanGivesTheAppBackAfterStepWait(t *testing.T) {
 	for _, hang := range []string{"Running", "Start"} {
-		t.Run(hang, func(t *testing.T) {
-			envHere(t)
-			w := newWorld(t)
-			g := &testGuard{}
-			w.rebuild(func(d *Deps) {
-				d.Guard = g.try
-				d.Engine = &hangEngine{appEngine: &appEngine{}, hang: hang}
+		for _, end := range []struct {
+			name string
+			at   time.Duration // when the channel ends; 0 for never
+			want time.Duration
+		}{
+			{"after StepWait", 0, install.StepWait},
+			{"when the channel ends", time.Second, time.Second},
+		} {
+			t.Run(hang+" "+end.name, func(t *testing.T) {
+				envHere(t)
+				w := newWorld(t)
+				g := &testGuard{}
+				eng := &hangEngine{appEngine: &appEngine{}, hang: hang}
+				w.rebuild(func(d *Deps) {
+					d.Guard = g.try
+					d.Engine = eng
+				})
+				synctest.Test(t, func(t *testing.T) {
+					ctx, cancel := context.WithCancel(t.Context())
+					defer cancel()
+					got := ensureAt(ctx, w.srv, time.Now())
+					if end.at > 0 {
+						time.Sleep(end.at)
+						cancel()
+					} else {
+						time.Sleep(install.StepWait)
+					}
+					time.Sleep(time.Millisecond)
+					synctest.Wait()
+					var r ensured
+					select {
+					case r = <-got:
+					default:
+						cancel()
+						r = <-got
+						t.Fatalf("ensure still hung after %v; came back after %v", end.want, r.at)
+					}
+					if r.at != end.want {
+						t.Errorf("ensure came back after %v, want %v", r.at, end.want)
+					}
+					if r.cl == nil || r.cl.Code != wire.CodeUnreachable || r.reason != ReasonContainer {
+						t.Errorf("ensure = %v (%q), want %s with %q", r.cl, r.reason,
+							wire.CodeUnreachable, ReasonContainer)
+					}
+					if n := eng.starts.Load(); n != 0 {
+						t.Errorf("the container was started %d times", n)
+					}
+					if release, ok := g.try(testApp); !ok {
+						t.Error("the guard is still held after ensure came back")
+					} else {
+						release()
+					}
+				})
 			})
-			synctest.Test(t, func(t *testing.T) {
-				ctx, cancel := context.WithCancel(t.Context())
-				defer cancel()
-				got := ensureAt(ctx, w.srv, time.Now())
-				time.Sleep(install.StepWait + time.Millisecond)
-				synctest.Wait()
-				var r ensured
-				select {
-				case r = <-got:
-				default:
-					cancel()
-					r = <-got
-					t.Fatalf("ensure still hung after install.StepWait (%v)", install.StepWait)
-				}
-				if r.at != install.StepWait {
-					t.Errorf("ensure came back after %v, want %v", r.at, install.StepWait)
-				}
-				if r.cl == nil || r.cl.Code != wire.CodeUnreachable || r.reason != ReasonContainer {
-					t.Errorf("ensure = %v (%q), want %s with %q", r.cl, r.reason,
-						wire.CodeUnreachable, ReasonContainer)
-				}
-				if release, ok := g.try(testApp); !ok {
-					t.Error("the guard is still held after ensure came back")
-				} else {
-					release()
-				}
-			})
-		})
+		}
 	}
 }
