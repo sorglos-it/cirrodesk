@@ -1,6 +1,7 @@
 package coreapp
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -237,4 +238,32 @@ func TestEveryStoreSiteAnswersBusy(t *testing.T) {
 			t.Fatalf("close %s %q", cl.Code, cl.Message)
 		}
 	})
+}
+
+// busyRows answers Rows of the updates with err.
+type busyRows struct {
+	*fakeUpdates
+	err error
+}
+
+func (b *busyRows) Rows(context.Context) ([]core.UpdateInfo, error) { return nil, b.err }
+
+// TestBusyUpdateRowsAreBusy is the one failDB site the table above cannot
+// reach through the store: cd.store/updates asks package updates, which the
+// fixture stands in for.
+func TestBusyUpdateRowsAreBusy(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want wire.Code
+	}{
+		{fmt.Errorf("x: %w", dbapi.ErrBusy), wire.CodeBusy},
+		{errors.New("x"), wire.CodeUnreachable},
+	} {
+		fx := newFixtureWith(t, func(_ *harness, d *Deps) { d.Updates = &busyRows{&fakeUpdates{}, c.err} })
+		cl := fx.Open(t, wire.Open{App: core.AppStore, Service: core.ServiceAPI,
+			Action: core.ActUpdates, Window: wire.MinWindow}).closed(t)
+		if cl.Code != c.want || cl.Message != string(reason.DB) {
+			t.Errorf("%v: close %s %q, want %s %q", c.err, cl.Code, cl.Message, c.want, reason.DB)
+		}
+	}
 }
