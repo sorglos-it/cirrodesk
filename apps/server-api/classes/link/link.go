@@ -12,6 +12,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"path"
 	"strings"
@@ -288,6 +289,13 @@ type Link struct {
 	// stops the ping loop with it. Nil for a link that never pings.
 	live context.Context
 	stop context.CancelFunc
+
+	// writing counts the writers that are inside Write (queued for the lock or
+	// writing), wrote is when the last one finished, in Unix nanoseconds. The
+	// ping loop reads both and leaves a link alone that carries bytes of ours:
+	// Apache sees those, and a ping behind a stalled write could only fail.
+	writing atomic.Int32
+	wrote   atomic.Int64
 }
 
 // Accept upgrades the request and runs the Noise handshake as responder.
@@ -354,9 +362,15 @@ func Accept(w http.ResponseWriter, r *http.Request, o Options) (*Link, error) {
 
 // keepAlive pings the peer every `every` until the link ends. One ping at a
 // time: the loop waits for the pong (at most WriteWait, the clock that already
-// judges a link dead) before the next tick is taken. A ping that fails while
-// the link still stands ends it without a close frame, exactly like a failed
-// read: nobody is left to read one.
+// judges a link dead) before the next tick is taken.
+//
+// A link that is writing, or wrote within the last interval, gets no ping: its
+// bytes keep Apache's clock going, and a ping behind a write that the peer is
+// slow to take could only fail -- the library gives a ping five seconds of its
+// own (writeControl), far short of WriteWait, and a write that stalls past them
+// closes the whole connection (setupWriteTimeout). A ping must never be what
+// ends a link that WriteWait would still have held. What is left is the window
+// between this check and a writer that starts just after it.
 func (l *Link) keepAlive(every time.Duration) {
 	defer func() { _ = guard.Hit(recover(), "link.keepAlive", 0) }()
 	t := time.NewTicker(every)
@@ -367,17 +381,47 @@ func (l *Link) keepAlive(every time.Duration) {
 			return
 		case <-t.C:
 		}
-		pctx, cancel := context.WithTimeout(l.live, l.wait)
-		err := l.conn.Ping(pctx)
-		cancel()
-		if err != nil {
-			// A cancelled live context is the link ending on its own way.
-			if l.live.Err() == nil {
-				l.drop()
-			}
+		if !l.quiet(every) {
+			continue
+		}
+		if l.ping() {
 			return
 		}
 	}
+}
+
+// quiet says that no writer is inside Write and none finished within `every`:
+// only then does the link need a ping to carry a byte.
+func (l *Link) quiet(every time.Duration) bool {
+	return l.writing.Load() == 0 && time.Since(time.Unix(0, l.wrote.Load())) >= every
+}
+
+// ping sends one ping and waits for the pong, and says whether the loop is over.
+//
+// Only a pong that stays out for WriteWait ends the link (without a close frame,
+// exactly like a failed read: nobody is left to read one). A ping that could not
+// be WRITTEN proves nothing: the wait for the write lock behind a stalled writer
+// ran out, and the link still stands until WriteWait says otherwise -- the next
+// tick tries again. A link the library has closed is over without our help:
+// its reader says so, and calling drop on a link that Close is ending would
+// wait for that close.
+func (l *Link) ping() (done bool) {
+	pctx, cancel := context.WithTimeout(l.live, l.wait)
+	defer cancel()
+	err := l.conn.Ping(pctx)
+	switch {
+	case err == nil:
+		return false
+	case l.live.Err() != nil:
+		// The link is ending on its own way.
+		return true
+	case errors.Is(err, net.ErrClosed):
+		return true
+	case pctx.Err() != nil:
+		l.drop()
+		return true
+	}
+	return false
 }
 
 // halt stops the ping loop; the link has ended or is ending.
@@ -454,6 +498,11 @@ func (l *Link) Write(ctx context.Context, f wire.Frame) error {
 	if err != nil {
 		return err
 	}
+	l.writing.Add(1)
+	defer func() {
+		l.wrote.Store(time.Now().UnixNano())
+		l.writing.Add(-1)
+	}()
 	l.wmu.Lock()
 	defer l.wmu.Unlock()
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), l.wait)
@@ -477,7 +526,10 @@ func (l *Link) Write(ctx context.Context, f wire.Frame) error {
 // close finds closing already swapped and waits in waitGoroutines for the
 // goroutine of the first.
 func (l *Link) Close(code websocket.StatusCode, reason string) error {
-	l.halt()
+	// After the close, not before: a ping that is in the middle of its write
+	// would be cut off by halt and the library would drop the connection hard,
+	// and the close frame with its code and reason would never go out.
+	defer l.halt()
 	if l.ended.Load() {
 		return nil
 	}
@@ -487,7 +539,7 @@ func (l *Link) Close(code websocket.StatusCode, reason string) error {
 // fail ends the link on a broken message; the reason is fixed text, never
 // anything from the message.
 func (l *Link) fail(reason string) {
-	l.halt()
+	defer l.halt() // after the close frame, see Close
 	if l.ended.Swap(true) {
 		return
 	}

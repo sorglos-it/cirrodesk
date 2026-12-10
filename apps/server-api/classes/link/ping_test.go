@@ -217,3 +217,95 @@ func TestPingIntervalStaysInsideItsBounds(t *testing.T) {
 		}
 	}
 }
+
+// stalledLink returns a link whose peer takes nothing: frames of the largest
+// size go out until the socket buffers are full and the writer is stuck inside
+// Write holding the write lock of the library -- a browser that takes a large
+// output slowly, over Apache. The caller gets it once the writer has stood still
+// for half a second.
+func stalledLink(t *testing.T, o Options) *Link {
+	t.Helper()
+	l, _, _, _, done := dialFull(t, o, true, nil)
+	t.Cleanup(done)
+	var sent atomic.Int64
+	go func() {
+		f := wire.Frame{Type: wire.TypeData, Channel: 1, Payload: make([]byte, 60000)}
+		for {
+			if err := l.Write(ctx, f); err != nil {
+				return
+			}
+			sent.Add(1)
+		}
+	}()
+	last, since := int64(-1), time.Now()
+	for deadline := time.Now().Add(30 * time.Second); time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+		if n := sent.Load(); n != last {
+			last, since = n, time.Now()
+		} else if time.Since(since) > 500*time.Millisecond && n > 0 {
+			return l
+		}
+	}
+	t.Fatal("the writer never stalled: the socket buffers did not fill")
+	return nil
+}
+
+// TestAPingDoesNotEndALinkThatIsStuckInAWrite holds the finding of the review of
+// U50 (Z1). The library gives every ping five seconds of its own, so a ping that
+// waits behind a stalled write fails after five seconds -- and a link whose
+// ping failed was dropped, long before WriteWait would have said so. Without
+// the ping the link stood the whole time.
+func TestAPingDoesNotEndALinkThatIsStuckInAWrite(t *testing.T) {
+	t.Parallel()
+	l := stalledLink(t, Options{PingEvery: 100 * time.Millisecond, WriteWait: time.Minute})
+	time.Sleep(6500 * time.Millisecond)
+	if l.ended.Load() {
+		t.Fatal("a link stuck in a write was ended by its ping, long before WriteWait")
+	}
+}
+
+// TestAPingThatCannotBeWrittenIsNoProofOfADeadLink holds the second half: even
+// where a ping does get behind a stalled writer (the window between the check
+// of the loop and a writer that starts after it), the failure to write it is not
+// the ending of the link. Only a pong that stays out for WriteWait is.
+func TestAPingThatCannotBeWrittenIsNoProofOfADeadLink(t *testing.T) {
+	t.Parallel()
+	// An hour between ticks: only the direct call below pings.
+	l := stalledLink(t, Options{PingEvery: time.Hour, WriteWait: time.Minute})
+	start := time.Now()
+	if l.ping() {
+		t.Fatal("a ping that could not be written ended the loop")
+	}
+	if took := time.Since(start); took < 4*time.Second {
+		t.Fatalf("the ping failed after %v: it did not wait behind the stalled writer", took)
+	}
+	if l.ended.Load() {
+		t.Fatal("a ping that could not be written ended the link")
+	}
+}
+
+// TestALinkThatWritesNeedsNoPing holds the first half of the fix for Z1: the
+// loop pings a link only when it is quiet, and a writer that is stuck, or one
+// that has just finished, is not quiet.
+func TestALinkThatWritesNeedsNoPing(t *testing.T) {
+	t.Parallel()
+	l, _, _, _, done := dialFull(t, Options{PingEvery: time.Hour}, true, nil)
+	defer done()
+	if !l.quiet(50 * time.Millisecond) {
+		t.Fatal("a link that never wrote is not quiet")
+	}
+	if err := l.Write(ctx, wire.Frame{Type: wire.TypeData, Channel: 1, Payload: []byte("x")}); err != nil {
+		t.Fatalf("write: %v", err)
+	}
+	if l.quiet(time.Hour) {
+		t.Fatal("a link that has just written is quiet")
+	}
+	time.Sleep(80 * time.Millisecond)
+	if !l.quiet(50 * time.Millisecond) {
+		t.Fatal("a link that wrote 80 ms ago is not quiet for 50 ms")
+	}
+
+	s := stalledLink(t, Options{PingEvery: time.Hour, WriteWait: time.Minute})
+	if s.quiet(time.Nanosecond) {
+		t.Fatal("a link whose writer is stuck is quiet")
+	}
+}
