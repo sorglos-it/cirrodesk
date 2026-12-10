@@ -52,6 +52,7 @@ func fakePodman(t *testing.T) *fake {
 		"printf 'podman said something\\n' >&2\n" +
 		"if [ -f " + q("out") + " ]; then cat " + q("out") + "; fi\n" +
 		"if [ -f " + q("sleep") + " ]; then sleep 30; fi\n" +
+		"if [ -f " + q("sleep") + "\"$1\" ]; then sleep 30; fi\n" +
 		"if [ -f " + q("signal") + " ]; then kill -TERM $$; sleep 5; fi\n" +
 		"if [ -f " + q("fail") + "\"$1\" ]; then exit 7; fi\n" +
 		"exit 0\n"
@@ -156,6 +157,10 @@ func (f *fake) failsOn(t *testing.T, sub string) { f.touch(t, "fail"+sub) }
 
 // sleeps makes the next call hang until something ends it.
 func (f *fake) sleeps(t *testing.T) { f.touch(t, "sleep") }
+
+// sleepsOn makes the calls whose first argument is sub hang until something
+// ends them.
+func (f *fake) sleepsOn(t *testing.T, sub string) { f.touch(t, "sleep"+sub) }
 
 // diesOfASignal makes the next call end by a signal instead of by a status.
 func (f *fake) diesOfASignal(t *testing.T) { f.touch(t, "signal") }
@@ -910,6 +915,51 @@ func TestStopKillsOnlyWhenStoppingFailed(t *testing.T) {
 	f.failsOn(t, "kill")
 	if err := NewPodman(f.bin).Stop(context.Background(), name); err == nil {
 		t.Fatal("a container that neither stops nor dies counts as stopped")
+	}
+}
+
+// S1 of U47: a stop that hangs until the caller's context is over is still
+// followed by the kill. Before, the kill ran on that same context and failed
+// at once, and the container lived on.
+func TestStopKillsAfterAStopThatHungUntilTheContextEnded(t *testing.T) {
+	name := anApp(t).name
+	f := fakePodman(t)
+	f.sleepsOn(t, "stop")
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	if err := NewPodman(f.bin).Stop(ctx, name); err != nil {
+		t.Fatalf("Stop = %v, want the kill to have ended the container", err)
+	}
+	want := []string{"stop", "--time", "10", name, "kill", name}
+	if args := f.args(t); !slices.Equal(args, want) {
+		t.Fatalf("args = %q, want %q: the kill did not run after the context ended", args, want)
+	}
+}
+
+// S2 of U47: a kill that hangs as well ends at its own deadline (killTimeout),
+// not at the 30 s of the stand-in and not never.
+func TestStopKillHasADeadlineOfItsOwn(t *testing.T) {
+	name := anApp(t).name
+	f := fakePodman(t)
+	f.sleepsOn(t, "stop")
+	f.sleepsOn(t, "kill")
+	was := killTimeout
+	t.Cleanup(func() { killTimeout = was })
+	killTimeout = 300 * time.Millisecond
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	start := time.Now()
+	err := NewPodman(f.bin).Stop(ctx, name)
+	if err == nil {
+		t.Fatal("a container that neither stops nor dies counts as stopped")
+	}
+	// ctx + killTimeout + twice the waitDelay is about 1.6 s; the stand-in
+	// sleeps 30.
+	if took := time.Since(start); took > 5*time.Second {
+		t.Fatalf("Stop took %v, want it bounded by the context and killTimeout", took)
+	}
+	if args := f.args(t); !slices.Contains(args, "kill") {
+		t.Fatalf("args = %q, want the kill to have been tried", args)
 	}
 }
 

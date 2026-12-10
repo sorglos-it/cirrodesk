@@ -306,15 +306,37 @@ func (m *Manager) hangup(app string) {
 // Stop first, because it gives the services their grace to write out what
 // they hold (runtime.StopGrace); the cgroup after it, because it ends what
 // podman does not know of - the orphans of an earlier life of this
-// controller (runtime.KillCgroup) - and takes the directory away. A Running
-// that cannot answer (after a boot the runtime directory is gone and podman
-// with it) skips the stop and leaves the end to the cgroup, which needs
-// nobody's answer.
+// controller (runtime.KillCgroup) - and takes the directory away.
+//
+// Where podman did not stop the app - a Stop that failed, a Running that
+// could not answer (after a boot the runtime directory is gone and podman
+// with it) - the cgroup gives the grace instead (U47): SIGTERM to its tasks
+// and a wait of up to runtime.StopGrace (runtime.TermCgroup), and then the
+// kill. None of it needs an answer of podman: the cgroup is a directory of
+// this program. Before U47 a failed Stop was the answer and the cgroup was
+// left alone, because a kill without grace can cost an app its data. With
+// the grace over the cgroup that reason is gone, and a podman that hangs no
+// longer leaves the processes of an app the admin took back running. Only an
+// EndCgroup that fails - a task that survives cgroup.kill - stops the removal.
+// The warning comes only where tasks were there: the cgroup after a boot is
+// empty, and that is said by nobody.
+//
+// Known and not handled here: after a cgroup.kill podman's own record says
+// running until its next stop, which fails (125, "conmon exited
+// prematurely") and only then sets it to exited. So the rm of an uninstall
+// right after this fails once, and so does the Stop of the next Activate; a
+// second try goes through. Tasks that go on SIGTERM leave podman's record
+// right. Measured on 07.12.2026 in WSL with podman 5.4.2.
 func (m *Manager) halt(ctx context.Context, app string) error {
 	name := runtime.UserName(app)
-	if running, err := m.d.Engine.Running(ctx, name); err == nil && running {
-		if err := m.d.Engine.Stop(ctx, name); err != nil {
-			return err
+	running, err := m.d.Engine.Running(ctx, name)
+	if err == nil && running {
+		err = m.d.Engine.Stop(ctx, name)
+	}
+	if err != nil {
+		if n, terr := m.d.Sys.TermCgroup(name); n > 0 || terr != nil {
+			m.log().Warn("podman did not stop the app; its tasks got SIGTERM over its cgroup, and what stayed is killed",
+				"app", app, "tasks", n, "reason", reasonFor(errors.Join(err, terr)))
 		}
 	}
 	return m.d.Sys.EndCgroup(name)
