@@ -30,6 +30,12 @@ const lockWaitTimeout = 1205
 // of one second each and the pauses between them, with room to spare.
 const busyFor = 30 * time.Second
 
+// busyAtLeast is the least it may take: a store that gave up after one or
+// two tries is not the one that repeats. Measured on MariaDB 11.8 with a
+// lock wait of one second, the eight tries took 8.6 to 10.2 s and one try
+// about 1 s; the floor sits well between, so it does not flutter.
+const busyAtLeast = 4 * time.Second
+
 // envDB reads the access the way TestConformance in this directory does, and
 // skips under the same condition, so the job that runs one runs both. It is
 // a copy because that one lives in package mariadb_test and this case needs
@@ -136,6 +142,9 @@ func TestALockHeldPastTheTriesIsBusy(t *testing.T) {
 	}
 	if took > busyFor {
 		t.Errorf("giving up took %v, more than %v", took, busyFor)
+	}
+	if took < busyAtLeast {
+		t.Errorf("giving up took %v, less than %v: the store did not repeat", took, busyAtLeast)
 	}
 
 	if err := tx.Rollback(); err != nil {
