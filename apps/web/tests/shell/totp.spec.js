@@ -101,8 +101,10 @@ test("a begin that answers after the window closed leaves no key behind", async 
   // document, and only this reference shows what the late answer did to it.
   await win.evaluate((el) => { window.__cdTOTPPanel = el; });
   await win.getByRole("button", { name: "Einschalten" }).click();
-  // The mock holds begin from here on; it says so by having seen it.
+  // The mock has seen begin and holds its answer: no key may stand yet, or
+  // the case below would measure an answer that came BEFORE the close.
   await expect.poll(() => sent(page)).toContain("totp-begin");
+  await expect(win.locator(".totpkey")).toHaveCount(0);
   await page.locator(".win", { has: win }).getByRole("button", { name: "Schließen", exact: true }).click();
   await expect(win).toHaveCount(0);
   await tellMock(page, "go=1");
