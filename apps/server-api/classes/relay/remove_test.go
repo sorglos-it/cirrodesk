@@ -9,9 +9,7 @@ import (
 	"time"
 
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/audit"
-	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/controllers"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/dbwait"
-	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/link"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/reason"
 	"github.com/sorglos-it/cirrodesk/shared/core"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
@@ -131,15 +129,30 @@ func TestEveryOtherCallKeepsTheCallTimeout(t *testing.T) {
 	}
 }
 
-// TestTheRemoveMarginIsAClockOfItsOwn: two clocks of one length make two codes
-// a race (see the constants).
-func TestTheRemoveMarginIsAClockOfItsOwn(t *testing.T) {
-	for _, other := range []time.Duration{GrantWait, CloseDrain, CallTimeout, FirstGrantWait,
-		wire.E2EFirstTimeout * time.Second, link.FirstFrameTimeout, controllers.IdleTimeout} {
-		if removeMargin == other {
-			t.Errorf("removeMargin is %v, the length of another clock", other)
+// TestARemovalWhoseSessionEndedStillEndsAtItsBound: the admin left, so the
+// caller cut the call loose from the session (appstore,
+// context.WithoutCancel), and the controller never answers. The call ends all
+// the same, at RemoveWait + removeMargin: no wait of the API runs without a
+// clock.
+func TestARemovalWhoseSessionEndedStillEndsAtItsBound(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		rl, hop := newRelay(), newHop(wire.MaxTunnelChannels)
+		go func() {
+			hop.await(t, "open")
+			hop.send(grant(wire.MaxWindow, nil))
+		}()
+		session, leave := context.WithCancel(context.Background())
+		leave()
+		start := time.Now()
+		_, code := rl.CallAs(context.WithoutCancel(session), hop, core.AppStore, core.ServiceController,
+			core.ActUninstall, json.RawMessage(`{"app":"vendor.app"}`), nil, nil, nil, nil)
+		if code != wire.CodeTimeout {
+			t.Fatalf("code %q, want %q", code, wire.CodeTimeout)
 		}
-	}
+		if took, want := time.Since(start), core.RemoveWait+removeMargin+rl.Drain; took != want {
+			t.Fatalf("the call ended after %v, want %v", took, want)
+		}
+	})
 }
 
 // doneStore refuses to write on a context that has ended, as a real database

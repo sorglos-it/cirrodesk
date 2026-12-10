@@ -83,11 +83,12 @@ const (
 	// that would end it, so it is the only thing that ends it.
 	CallTimeout = 50 * time.Second
 
-	// removeMargin is what a removal (callWait) waits beyond core.RemoveWait:
-	// the way back through the tunnel, the row the controller writes after its
-	// last step, and the CLOSE. It is small because RemoveWait already holds
-	// more than 5 min over the controller's own deadlines. Not measured. 20 s
-	// because none of the clocks here or named above has that length.
+	// removeMargin is what a removal (callWait) waits beyond core.RemoveWait.
+	// It is no clock of its own: the clock is RemoveWait + removeMargin, and
+	// the margin covers the way back through the tunnel, the row the
+	// controller writes after its last step, and the CLOSE. It is small
+	// because RemoveWait already holds more than 5 min over the controller's
+	// own deadlines. Not measured.
 	removeMargin = 20 * time.Second
 
 	// FirstGrantWait bounds the wait for the controller's first GRANT on a
