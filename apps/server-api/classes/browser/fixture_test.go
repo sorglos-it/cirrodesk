@@ -11,6 +11,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"runtime/debug"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -85,6 +86,8 @@ type harness struct {
 	// the window of the OPEN, which is what a core app does; a case that wants
 	// to grant by hand sets it to nothing.
 	Grant func(ctx context.Context, s *Session, c *link.Channel, o wire.Open)
+	// Pings counts the WebSocket pings the peers of dialOrigin receive.
+	Pings atomic.Int32
 }
 
 // OpenChannel is the dispatcher of the harness: package coreapp's part, cut
@@ -283,6 +286,10 @@ func dialOrigin(t *testing.T, h *harness, origin string) (*peer, error) {
 			Subprotocols: []string{session.Subprotocol},
 			HTTPClient:   testClient,
 			HTTPHeader:   hdr,
+			OnPingReceived: func(context.Context, []byte) bool {
+				h.Pings.Add(1)
+				return true
+			},
 		})
 	if err != nil {
 		return nil, err

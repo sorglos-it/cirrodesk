@@ -115,6 +115,17 @@ type Server struct {
 	Login    *login.Handler
 	Open     Opener
 	Sessions *Registry
+	// PingEvery is the time between the WebSocket pings of a session link; zero
+	// means link.PingInterval. Only a test sets it, to milliseconds.
+	PingEvery time.Duration
+}
+
+// pingEvery is the time between two pings of this server's session links.
+func (srv *Server) pingEvery() time.Duration {
+	if srv.PingEvery <= 0 {
+		return link.PingInterval
+	}
+	return srv.PingEvery
 }
 
 // Socket upgrades a request with a session to a link and runs it.
@@ -148,6 +159,9 @@ func (srv *Server) Socket(w http.ResponseWriter, r *http.Request) {
 		Static:      noise.DHKey{Private: live.APIKey, Public: pub},
 		Peer:        live.Verified.Cert().DH,
 		Origins:     origins(live.Trust.List),
+		// Apache ends a quiet proxied connection (link.PingInterval has the
+		// measurement), and a shell that is left alone is quiet by nature.
+		PingEvery: srv.pingEvery(),
 	})
 	if err != nil {
 		// Accept answered the request itself wherever it could; a list of

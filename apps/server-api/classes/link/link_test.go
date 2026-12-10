@@ -74,6 +74,13 @@ func dialRaw(t *testing.T, o Options) (*Link, *noisep.Transport, *websocket.Conn
 // FuzzLinkMessage ran the machine out of ephemeral ports without it.
 func dialRawLinger(t *testing.T, o Options, linger bool) (*Link, *noisep.Transport, *websocket.Conn, net.Conn, func()) {
 	t.Helper()
+	return dialFull(t, o, linger, nil)
+}
+
+// dialFull is dialRawLinger with a hook on the options the peer dials with, for
+// the cases that watch the pings it receives.
+func dialFull(t *testing.T, o Options, linger bool, tweak func(*websocket.DialOptions)) (*Link, *noisep.Transport, *websocket.Conn, net.Conn, func()) {
+	t.Helper()
 	server, err := noisep.Keypair(fixedReader{1})
 	if err != nil {
 		t.Fatalf("server keys: %v", err)
@@ -102,8 +109,11 @@ func dialRawLinger(t *testing.T, o Options, linger bool) (*Link, *noisep.Transpo
 			return c, err
 		},
 	}}
-	conn, _, err := websocket.Dial(ctx, "ws"+srv.URL[len("http"):],
-		&websocket.DialOptions{Subprotocols: []string{"cd.test.v1"}, HTTPClient: hc})
+	dopts := &websocket.DialOptions{Subprotocols: []string{"cd.test.v1"}, HTTPClient: hc}
+	if tweak != nil {
+		tweak(dopts)
+	}
+	conn, _, err := websocket.Dial(ctx, "ws"+srv.URL[len("http"):], dopts)
 	if err != nil {
 		t.Fatalf("dial: %v", err)
 	}
