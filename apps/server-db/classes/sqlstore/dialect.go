@@ -23,7 +23,9 @@ type Dialect interface {
 	// Retry reports whether err is a conflict that rolled the statement
 	// back, so the caller may run the whole operation again unchanged: a
 	// Galera certification conflict, a lock that waited too long, SQLite's
-	// "busy". It is never true for an error that may have committed.
+	// "busy". It is meant to be never true for an error that may have
+	// committed; for MariaDB that holds for 1047 and 1205 and has one
+	// remainder for 1213, both told at mariaDialect.Retry.
 	Retry(err error) bool
 	// Duplicate reports whether err is a broken primary key or unique index.
 	Duplicate(err error) bool
@@ -94,6 +96,30 @@ func mysqlNumber(err error) uint16 {
 	return 0
 }
 
+// Retry holds the three numbers that mean "rolled back". Read in the sources,
+// not measured: MariaDB 11.8, and wsrep-lib and Galera on their main branches,
+// not at the commits 11.8 pins.
+//
+// 1047 is sent only before anything runs: in dispatch_command and in
+// mysql_execute_command before the statement (sql_parse.cc:1409, :3764), and
+// when TOI starts, which is DDL (wsrep_mysqld.cc:3270). Galera sends the
+// writeset only inside COMMIT, so a COMMIT refused with 1047 sent nothing.
+// A failure while replicating is mapped by wsrep_override_error
+// (wsrep_thd.h:248-311) to 1180 and others, never to 1047; 1180 is in
+// neither Retry nor Gone, so that unclear case goes up and is not repeated.
+// 1205 comes from InnoDB's lock wait, or from wsrep only out of sync_wait and
+// TOI (client_state.cpp:654, :795, :884, :954), never from a commit of rows.
+//
+// 1213 has one remainder that may have committed. When a node loses the
+// primary component after it sent the writeset and before its own copy came
+// back, the waiter is woken without delivery (gcs.cpp:1444-1462), replicate
+// answers CONN_FAIL whether it had sent or not (replicator_smm.cpp:705-731,
+// :660-668), and wsrep-lib turns that into 1213 instead of 1180 when the
+// transaction was BF-aborted meanwhile (transaction.cpp:1937). Whether the
+// rest of the cluster ordered that writeset is decided in gcomm, which was
+// not read. The number and the text are those of a plain certification
+// conflict, so the remainder cannot be told apart, and 1213 stays: without it
+// no two nodes can write at once. What repeating then does is at write.
 func (mariaDialect) Retry(err error) bool {
 	n := mysqlNumber(err)
 	return n == errDeadlock || n == errLockWait || n == errWsrepAborted
