@@ -164,7 +164,8 @@ func (st *Stores) rowFor(ctx context.Context, c Carried, app string) (dbapi.App,
 //
 // The call itself runs on context.WithoutCancel(ctx) for the same reason, and
 // its bound is the Sender's (relay.callWait). rowFor before it stays on ctx:
-// whoever left before the call went out starts nothing.
+// whoever left before rowFor starts nothing. Whoever leaves after it has
+// signed the removal, and it runs.
 func afterRemoval(ctx context.Context) (context.Context, context.CancelFunc) {
 	return dbwait.Round(context.WithoutCancel(ctx))
 }
