@@ -385,7 +385,7 @@ func TestEveryReasonIsFromTheClosedList(t *testing.T) {
 	// the code and not to the list falls here; the cases above are what says
 	// that the right one of them reaches the journal.
 	for _, r := range []string{ReasonPlan, ReasonRunDir, ReasonContainer, ReasonTooLarge,
-		ReasonCut, ReasonService, ReasonInternal, ReasonLicense, ReasonLicenseIO, ReasonRestoring,
+		ReasonCut, ReasonService, ReasonInternal, ReasonLicense, ReasonLicenseIO, ReasonHeld,
 		ReasonGone} {
 		if !slices.Contains(reasons, r) {
 			t.Errorf("the reason %q is used but not in the list", r)
@@ -439,8 +439,9 @@ func TestAnAppWithoutALicenceReachesNoContainer(t *testing.T) {
 	}
 }
 
-// While a restore holds the data of an app, a channel to it starts nothing:
-// the container would run on the data being swapped (classes/backup, swap.go).
+// While another step holds an app (appGuard: a restore, an activation, a
+// removal ...), a channel to it starts nothing: the container would run on
+// data being swapped or come back after a stop. It ends E_BUSY (U52).
 func TestAHeldAppIsNotStarted(t *testing.T) {
 	envHere(t)
 	w := newWorld(t)
@@ -454,7 +455,7 @@ func TestAHeldAppIsNotStarted(t *testing.T) {
 		sh := start(t, a, 1, payload, hs)
 		sh.inner(wire.E2EEnd, nil)
 		_, end := sh.out()
-		wantCode(t, end, wire.CodeUnreachable)
+		wantCode(t, end, wire.CodeBusy)
 		wantOK(t, sh.rest(), "the CLOSE of the channel")
 		a.shut(1)
 		a.bye()
@@ -465,7 +466,7 @@ func TestAHeldAppIsNotStarted(t *testing.T) {
 	if n := w.eng.starts.Load(); n != 0 {
 		t.Errorf("the container was started %d times while held", n)
 	}
-	if r := onlyCut(t, l); r["grund"] != ReasonRestoring {
-		t.Errorf("grund = %q, want %q", r["grund"], ReasonRestoring)
+	if r := onlyCut(t, l); r["grund"] != ReasonHeld {
+		t.Errorf("grund = %q, want %q", r["grund"], ReasonHeld)
 	}
 }
