@@ -124,6 +124,31 @@ func TestInputBeyondMaxInCloses(t *testing.T) {
 	}
 }
 
+// TestAnInputWhoseSessionEndsIsNoAnswer is the E_TIMEOUT of browser/input.go
+// (X3 of U51): the session goes away in the middle of an upload, the input's
+// wait ends with it, and the line names nobody -- not "not connected", not "too
+// much", only that no answer came in time.
+func TestAnInputWhoseSessionEndsIsNoAnswer(t *testing.T) {
+	fx := newFixture(t)
+	fx.D.Register(core.AppUsers, core.ServiceAPI, core.ActTrust,
+		func(_ context.Context, rq *Call) ([]byte, error) {
+			if _, err := io.ReadAll(rq.In); err != nil {
+				return nil, err
+			}
+			return []byte(`{}`), nil
+		})
+	c := fx.OpenAdmin(t, wire.Open{App: core.AppUsers, Service: core.ServiceAPI, Action: core.ActTrust,
+		Window: wire.MinWindow})
+	if f := c.read(t); f.Type != wire.TypeGrant {
+		t.Fatalf("first frame %+v", f)
+	}
+	_ = fx.peer.ws.CloseNow()
+	e := fx.waitEntry(t, core.AppUsers, core.ActTrust)
+	if e.Result != string(wire.CodeTimeout) || e.Detail != string(reason.NoAnswer) {
+		t.Fatalf("log entry %q %q, want %s %q", e.Result, e.Detail, wire.CodeTimeout, reason.NoAnswer)
+	}
+}
+
 // TestABrokenInputIsNotCalledTooLarge is the case of U51: every break of the
 // input used to be logged as "over the bound of the action", so a browser that
 // gave its upload up in the middle read like one that sent too much. Only
