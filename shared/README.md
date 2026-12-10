@@ -485,9 +485,9 @@ noch auf. Abwägung: `docs/superpowers/specs/2026-12-06-u19-pruefwerte.md`.
   Dienst hat sich beendet, weil zu lange nichts kam oder ging. Daraus wird `E_IDLE` („Nach langer
   Untätigkeit beendet.“, ohne `exitCode`), kein Absturz. Jeder andere Exit 1 bis 255 ist `E_EXIT`
   mit `exitCode`, ein abgelaufenes Zeitlimit `E_TIMEOUT`, ein Dienst, der nicht startet,
-  `E_UNREACHABLE`, einer, dessen App ein anderer Schritt hält, `E_BUSY` (U52). Eine App, die die Codes ihrer Shell durchreicht, bildet deren eigenes 123 auf
-  einen anderen Fehler ab (das Terminal auf 1). Die Shell zeigt `E_IDLE` nur als Text. Gilt ab
-  Vertragsfassung 1.3 (P8).
+  `E_UNREACHABLE`, einer, dessen App ein anderer Schritt hält, `E_BUSY` (U52). Eine App, die die
+  Codes ihrer Shell durchreicht, bildet deren eigenes 123 auf einen anderen Fehler ab (das Terminal
+  auf 1). Die Shell zeigt `E_IDLE` nur als Text. Gilt ab Vertragsfassung 1.3 (P8).
 - **Belegt** (`E_BUSY`, „Gerade belegt. Bitte in einem Moment erneut versuchen.“): Ein Schritt
   traf auf eine gehaltene Sperre – die Frist der API lief ab (`dbwait.ErrBusy`), der Speicher hat
   seine Wiederholungen bei einem Konflikt verbraucht (`dbapi.ErrBusy`, der Treiberfehler bleibt in
