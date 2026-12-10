@@ -248,10 +248,10 @@ function withAssetWalls(url, headers) {
 }
 
 // A TRACE FOR THE ONE HANG NOBODY COULD PLACE (U28 in docs/was-fehlt.md).
-// Twice a WebKit page.goto got not one byte of the head back, while php -S had
-// taken the request and closed it within a millisecond; the logs could not
-// tell whether the answer stopped before proxy() had it, inside res, or after
-// the socket. So an answer to the browser that closes without "finish" writes
+// Several times a WebKit page.goto got not one byte of the head back, while
+// php -S had taken the request and closed it within a millisecond; the logs
+// could not tell whether the answer stopped before proxy() had it, inside
+// res, or after the socket. So an answer to the browser that closes without "finish" writes
 // one line to stderr - which Playwright puts into the job log next to the
 // [WebServer] lines of PHP. It is a diagnosis and changes nothing the proxy
 // does. bytesWritten counts the whole browser connection, earlier answers
@@ -391,11 +391,20 @@ function readBody(req, limit) {
   return new Promise((ok, no) => {
     const parts = [];
     let n = 0;
-    req.on("data", (c) => {
+    const take = (c) => {
       n += c.length;
-      if (n > limit) { no(new Error("too large")); req.destroy(); return; }
+      if (n > limit) {
+        // Not req.destroy(): that took the socket, and with it the E_TOOLARGE
+        // the caller answers next (U29). The rest of the body is read and
+        // dropped instead.
+        req.off("data", take);
+        req.resume();
+        no(new Error("too large"));
+        return;
+      }
       parts.push(c);
-    });
+    };
+    req.on("data", take);
     req.on("end", () => ok(new Uint8Array(Buffer.concat(parts))));
     req.on("error", no);
   });

@@ -871,8 +871,8 @@ func (s *Server) hello(ctx context.Context, t *controllers.Tunnel) {
 	}
 }
 
-// notice carries a controller's notice to every open shell, and writes a line
-// where none could take it.
+// notice carries a controller's notice to the open shells it is for, and
+// writes a line where none could take it.
 //
 // The line is the half this seam was missing: a notice that reaches no shell
 // is exactly the case an administrator has to hear about ("my service has
@@ -887,13 +887,14 @@ func (s *Server) hello(ctx context.Context, t *controllers.Tunnel) {
 // itself is the shell's business, and a controller that put a secret in it must
 // not get it written down here.
 //
-// NOT decided here, and named rather than left to be found: the notice goes to
-// EVERY open shell, including the shells of users who have no right to the app
-// it names. The shell is what sorts notices today (web: appframe.js), and a
-// filter by right would need the rights of every session inside the tunnel's
-// reader. Whether a notice of one app may be seen by a user who may not use it
-// is a question of the design, not of this seam -- it belongs on the list of
-// open points.
+// Who sees it is decided (07.12.2026): a notice that names an app goes to the
+// shells of admins alone, one without an app to every open shell
+// (browser.Registry.NotifyAll). A notice of an app tells that the app exists,
+// and a user without a right to it is told that nowhere else. The test is the
+// admin role in the session's own trust list and not the right to the one app,
+// because the rights are rows of the database and this runs in the tunnel's
+// reader. So a notice of an app that finds no admin logged in leaves the line
+// below, as one that finds nobody at all does.
 //
 // It runs IN LINE in the tunnel's single reader (controllers.Server.control),
 // like OnReport, so it has to be short: one pass over the open sessions, each

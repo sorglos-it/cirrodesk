@@ -86,10 +86,12 @@ type System interface {
 	DropData(ctx context.Context, app string) error
 	EnsureRun(ctx context.Context, u runtime.User) (string, error)
 	DropRun(name string) error
-	// KeptSize and EndCgroup are a removal's (remove.go): what an uninstall
-	// that keeps the data writes into the row and answers, and the end of
+	// KeptSize, TermCgroup and EndCgroup are a removal's (remove.go): what
+	// an uninstall that keeps the data writes into the row and answers, the
+	// grace over the cgroup where podman did not stop the app, and the end of
 	// everything of an app that still runs in its cgroup.
 	KeptSize(ctx context.Context, app string) (int64, error)
+	TermCgroup(name string) (int, error)
 	EndCgroup(name string) error
 }
 
@@ -113,6 +115,7 @@ func (h Host) DropRun(name string) error { return runtime.DropRun(name) }
 func (h Host) KeptSize(ctx context.Context, app string) (int64, error) {
 	return runtime.KeptSize(ctx, app)
 }
+func (h Host) TermCgroup(name string) (int, error) { return runtime.TermCgroup(name) }
 
 // EndCgroup kills what is left in the cgroup of the app and takes the cgroup
 // away. KillCgroup writes into cgroup.kill, which a cgroup that is not there -

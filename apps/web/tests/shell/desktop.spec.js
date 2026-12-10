@@ -296,6 +296,15 @@ test("the mock sends at most 32 notices down one session", async ({ shell }) => 
   await expect(shell.getByRole("status")).toHaveText("Hinweis 32");
 });
 
+// The door's other bound: a notice over 1024 bytes is refused, and the refusal
+// has to ARRIVE. Until U29 the mock dropped the socket on the oversized body,
+// and the caller got a network error instead of E_TOOLARGE.
+test("the mock refuses a notice over 1024 bytes with E_TOOLARGE", async ({ shell }) => {
+  expect(await sendNotice(shell, "info", "x".repeat(1100))).toEqual({ ok: false, code: "E_TOOLARGE" });
+  expect(await sendNotice(shell, "info", "Danach")).toEqual({ ok: true, code: "" });
+  await expect(shell.getByRole("status")).toHaveText("Danach");
+});
+
 test("a minimized window comes back up for a message of its own", async ({ shell }) => {
   // A popup inside a window that is not on the screen is a message nobody
   // reads. The person is being told something about this app.

@@ -29,6 +29,7 @@ func (a *apps) DeleteApp(_ context.Context, id string) error {
 }
 func (s *sys) KeptSize(context.Context, string) (int64, error) { return 0, s.did("KeptSize") }
 func (s *sys) EndCgroup(_ string) error                        { return s.did("EndCgroup") }
+func (s *sys) TermCgroup(_ string) (int, error)                { return 0, s.did("TermCgroup") }
 
 // box is this machine and this controller's store in one, for the removals:
 // one trail of every call in the order it came, because what these cases hold
@@ -42,6 +43,10 @@ type box struct {
 	// that is set.
 	fail     string
 	failWith error
+	// alsoFail names a second call that fails with errBox.
+	alsoFail string
+	// tasks is what TermCgroup found in the cgroup.
+	tasks int
 	// running and runErr are what Running answers.
 	running bool
 	runErr  error
@@ -64,6 +69,9 @@ func newBox() *box {
 
 func (b *box) did(call string) error {
 	b.trail = append(b.trail, call)
+	if b.alsoFail == call {
+		return errBox
+	}
 	if b.fail == call {
 		if b.failWith != nil {
 			return b.failWith
@@ -119,6 +127,12 @@ func (b *box) KeptSize(ctx context.Context, _ string) (int64, error) {
 	return b.size, nil
 }
 func (b *box) EndCgroup(string) error { return b.did("EndCgroup") }
+func (b *box) TermCgroup(string) (int, error) {
+	if err := b.did("TermCgroup"); err != nil {
+		return 0, err
+	}
+	return b.tasks, nil
+}
 
 // Apps.
 func (b *box) App(_ context.Context, id string) (dbapi.App, error) {
@@ -302,30 +316,82 @@ func TestADeactivationWhoseRowFailedStopsNothing(t *testing.T) {
 	wantTrail(t, b, "PutApp")
 }
 
-func TestAStopThatFailsIsTheAnswer(t *testing.T) {
+// A stop that fails is no longer the answer (U47). Until then this case held
+// the opposite: no cgroup kill behind a failed stop, because the kill would
+// have come without grace and an app could lose what it had not written out,
+// and the price was that the processes of an app the admin took back kept
+// running for as long as podman hung. Now the cgroup gives the grace itself -
+// SIGTERM and runtime.StopGrace (TermCgroup) - and only then kills
+// (EndCgroup), so both hold: the grace, and an end. Deactivation and
+// uninstall go on, and the journal says that podman did not stop the app.
+func TestAStopThatFailsGivesTheGraceOverTheCgroup(t *testing.T) {
+	for _, c := range []struct {
+		act   string
+		trail []string
+	}{
+		{core.ActDeactivate, []string{"PutApp", "Hangup", "Running", "Stop", "TermCgroup", "EndCgroup"}},
+		{core.ActUninstall, []string{"PutApp", "Hangup", "Running", "Stop", "TermCgroup", "EndCgroup",
+			"Remove", "RemoveImage", "DropRun", "DropData", "DeleteApp", "DropUser"}},
+	} {
+		t.Run(c.act, func(t *testing.T) {
+			b := newBox()
+			b.rows[testApp], b.running, b.fail, b.tasks = installed(), true, "Stop", 2
+			var buf bytes.Buffer
+			d := b.deps()
+			d.Log = slog.New(slog.NewTextHandler(&buf, nil))
+			if _, err := removeWith(t, d, c.act, false); err != nil {
+				t.Fatalf("got %v, want the removal to go on after the cgroup ended the app", err)
+			}
+			if row, ok := b.rows[testApp]; ok && row.Active {
+				t.Fatal("the row says active")
+			}
+			wantTrail(t, b, c.trail...)
+			if got := buf.String(); !strings.Contains(got, "level=WARN") || !strings.Contains(got, "app="+testApp) ||
+				!strings.Contains(got, "tasks=2") || !strings.Contains(got, "did not stop") {
+				t.Fatalf("journal %q", got)
+			}
+		})
+	}
+}
+
+// And a cgroup that does not end - a task that survives cgroup.kill - stops
+// the removal at the step container: nothing after it runs, the row stays,
+// and the same task again goes on from there.
+func TestAStopAndACgroupThatBothFailStopTheRemoval(t *testing.T) {
 	b := newBox()
-	b.rows[testApp], b.running, b.fail = installed(), true, "Stop"
-	if err := run(t, b, core.ActDeactivate, false); !errors.Is(err, errBox) {
-		t.Fatalf("got %v", err)
+	b.rows[testApp], b.running, b.fail, b.alsoFail, b.tasks = installed(), true, "Stop", "EndCgroup", 1
+	var buf bytes.Buffer
+	d := b.deps()
+	d.Log = slog.New(slog.NewTextHandler(&buf, nil))
+	if _, err := removeWith(t, d, core.ActUninstall, false); !errors.Is(err, errBox) {
+		t.Fatalf("got %v, want the failed EndCgroup", err)
 	}
-	if b.rows[testApp].Active {
-		t.Fatal("the row says active after a stop that failed")
+	wantTrail(t, b, "PutApp", "Hangup", "Running", "Stop", "TermCgroup", "EndCgroup")
+	if _, ok := b.rows[testApp]; !ok {
+		t.Fatal("the row went although the app's tasks may still run")
 	}
-	if slices.Contains(b.trail, "EndCgroup") {
-		t.Fatal("the cgroup was killed behind a stop that failed: the grace was not given")
+	if got := buf.String(); !strings.Contains(got, "step=container") {
+		t.Fatalf("journal %q", got)
 	}
 }
 
 // After a boot podman cannot answer for an app no channel opened yet (its
 // runtime directory is a tmpfs). That must not hold a deactivation up: the
-// cgroup needs nobody's answer.
+// cgroup needs nobody's answer. Its cgroup is empty then, so TermCgroup finds
+// nothing, nothing waits, and nothing is said.
 func TestARunningThatCannotAnswerLeavesTheEndToTheCgroup(t *testing.T) {
 	b := newBox()
 	b.rows[testApp], b.runErr = installed(), errBox
-	if err := run(t, b, core.ActDeactivate, false); err != nil {
+	var buf bytes.Buffer
+	d := b.deps()
+	d.Log = slog.New(slog.NewTextHandler(&buf, nil))
+	if _, err := removeWith(t, d, core.ActDeactivate, false); err != nil {
 		t.Fatal(err)
 	}
-	wantTrail(t, b, "PutApp", "Hangup", "Running", "EndCgroup")
+	wantTrail(t, b, "PutApp", "Hangup", "Running", "TermCgroup", "EndCgroup")
+	if got := buf.String(); strings.Contains(got, "level=WARN") {
+		t.Fatalf("an empty cgroup was reported: %q", got)
+	}
 }
 
 func TestUninstallKeepData(t *testing.T) {

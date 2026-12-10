@@ -13,9 +13,9 @@ import { test, expect } from "@playwright/test";
 //   /nobody  announces 500 bytes, sends none, then FIN
 //   /reset   sends the head and a few bytes, then RST
 //   /ok      a whole answer
-//   /never?… and /assets/vendor/inter/InterVariable.woff2?never
-//            take the request and never answer (the second is a real file,
-//            so the mock passes it on instead of answering 404 itself)
+//   /never?… and every path that ends in ?never
+//            take the request and never answer (a path below /assets/ must
+//            be a real file, or the mock answers 404 itself and never asks)
 //
 // MEASURED before the fix: /short and /nobody left the browser's answer open
 // for good (pipe() never ends it once Node has dropped the cut answer without
@@ -39,7 +39,7 @@ function standIn() {
     s.on("error", () => {});
     s.once("data", (chunk) => {
       const path = chunk.toString("latin1").split(" ")[1];
-      if (path.startsWith("/never?") || path === "/assets/vendor/inter/InterVariable.woff2?never") { arrived(); return; }
+      if (path.startsWith("/never?") || path.endsWith("?never")) { arrived(); return; }
       if (path === "/ok") { s.end(HEAD + "Content-Length: 2\r\n\r\nok"); return; }
       s.write(HEAD + "Content-Length: 500\r\n\r\n" + (path === "/nobody" ? "" : "<!doctype html>"));
       setTimeout(() => (path === "/reset" ? s.resetAndDestroy() : s.end()), 50);
@@ -173,4 +173,21 @@ test("an answer the client gave up on leaves exactly one line, a whole one none"
   const never = stderr.slice(from).split("\n").filter((l) => l.includes("/never"));
   expect(never).toHaveLength(1);
   expect(never[0]).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\d\.\d{3}Z proxy: closed without finish GET \/never req \d\d:\d\d:\d\d\.\d{3} php-head - php-end - php-error - bytesWritten \d+$/);
+});
+
+// The filter is as narrow as it says: only the font's own folder is spared.
+// A language file (what a green run still writes) and a .woff2 outside that
+// folder each leave their line. Shown by order again: the marker comes last,
+// so once its line is here, the two before it are here too or never come.
+test("only the font's folder is spared: a language file and another .woff2 leave their line", async () => {
+  await giveUp("/assets/lang/de-desk.json?never");
+  await giveUp("/fonts/other.woff2?never");
+  expect(await get(mock.port, "/ok")).toBe("200 ok");
+  const mark = lineFor("/mark");
+  await giveUp("/mark?never");
+  await mark;
+  const lines = stderr.split("\n");
+  for (const path of ["/assets/lang/de-desk.json", "/fonts/other.woff2"]) {
+    expect(lines.filter((l) => l.includes(` GET ${path} `)), path).toHaveLength(1);
+  }
 });
