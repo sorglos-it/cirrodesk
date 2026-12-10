@@ -150,8 +150,16 @@ func (s *store) Close() error {
 // write runs fn in one transaction and repeats the whole of it while the
 // database says the transaction was rolled back: a Galera certification
 // conflict (two nodes wrote the same row at once), a lock that waited too
-// long, SQLite's "busy". An error that may have been committed is never
+// long, SQLite's "busy". An error that may have been committed is not
 // repeated, because repeating it could turn a success into ErrUsed.
+//
+// One remainder: MariaDB's 1213 can stand for a commit whose outcome is
+// unknown (mariaDialect.Retry). Repeating it never applies a change twice,
+// because every write here sets values or inserts under a key the caller
+// chose, and none counts up. At worst a
+// success comes back as an error: ErrUsed from LogAdd, OnceCreate, OnceUse
+// and UserSetTOTP, which is the safe side. A connection that breaks in the
+// middle of COMMIT leaves the same limit, without any repeat.
 func (s *store) write(ctx context.Context, fn func(tx *sql.Tx) error) error {
 	done, err := s.takeTurn(ctx)
 	if err != nil {
@@ -229,7 +237,8 @@ func cause(ctx context.Context, err error) error {
 
 // exec runs one statement, which needs no transaction of its own, and returns
 // how many rows it matched. It repeats the statement on the same conflicts as
-// write.
+// write, with the same remainder for 1213; every statement given to it is a
+// DELETE or sets values, so a repeat changes nothing a first run did not.
 func (s *store) exec(ctx context.Context, stmt string, args ...any) (int64, error) {
 	done, err := s.takeTurn(ctx)
 	if err != nil {
