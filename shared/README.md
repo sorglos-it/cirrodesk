@@ -586,7 +586,9 @@ aus der Vertrauensliste. Die Shell findet den Controller in `core.DesktopApp` (F
   `core.RemoveWait` (20 min) ist es vorbei. Wird es erst nach dem Ende des Kanals fertig oder
   bleibt es dann an einem Schritt stehen, sagt der Controller das den Verwaltern mit einer Notiz
   (`notify`, Feld `app`). Die Aktion noch einmal auszulösen bringt die Übersicht der API in Ordnung
-  und setzt fort, wo das Entfernen stehen blieb (U46).
+  und setzt fort, wo das Entfernen stehen blieb (U46). Die API wartet auf die Antwort bis
+  `core.RemoveWait` und einen kleinen Rand, auch wenn die Sitzung inzwischen endete, und schreibt
+  danach Zeile und Protokoll mit einer eigenen Frist (U49).
 - **`transfer` mit Aufgabe** (`activate`): Die Shell schickt nach der ersten GRANT sofort EOF und
   keine DATA (sonst `E_PROTOCOL`). Die API schreibt auf der Tunnel-Strecke selbst den Kopf
   `core.Transfer` und die Datei, dann EOF; dort gilt `MaxIn`. Ergebnis und CLOSE des Controllers
