@@ -21,7 +21,7 @@
 // runtime directory that nobody sees, until an admin happens to try again.
 // The task is signed and stands; the 50 s are the patience of the caller,
 // not a no of the admin. Every step that waits on something outside this
-// program has a deadline of its own (stepWait), so a podman that hangs costs
+// program has a deadline of its own (StepWait), so a podman that hangs costs
 // that step and not the ones after it; core.RemoveWait is the sum. What
 // finishes or stops after the channel ended is told to the admins (outlived),
 // since its answer reaches nobody.
@@ -153,7 +153,7 @@ func (m *Manager) Uninstall(ctx context.Context, d access.Decision) (_ []byte, e
 	// The size is a report on what stays, not a step of the removal: one
 	// that cannot be measured is said, and the uninstall stands with 0, not
 	// measured, in the row and in the answer (core.UninstallResult). It needs
-	// no stepWait: runtime.KeptSize bounds itself (15 s).
+	// no StepWait: runtime.KeptSize bounds itself (15 s).
 	size, err := m.d.Sys.KeptSize(ctx, app)
 	if err != nil {
 		m.log().Warn("the size of the data an uninstalled app keeps could not be measured",
@@ -360,7 +360,7 @@ func (m *Manager) hangup(app string) {
 // the stop then finds a container that exited and answers at once; it runs
 // all the same, since TermCgroup cannot say which of the two it was.
 //
-// Every call to podman has a deadline of its own (stepWait): Running, Stop
+// Every call to podman has a deadline of its own (StepWait): Running, Stop
 // and the stop after the kill. Stop bounds its own kill (runtime.Podman.Stop),
 // TermCgroup and EndCgroup bound themselves.
 func (m *Manager) halt(ctx context.Context, app string) error {

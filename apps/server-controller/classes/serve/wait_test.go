@@ -7,6 +7,7 @@ import (
 	"testing/synctest"
 	"time"
 
+	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/install"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/runtime"
 	"github.com/sorglos-it/cirrodesk/shared/wire"
 )
@@ -173,4 +174,73 @@ func TestAChannelThatEndsStopsWaiting(t *testing.T) {
 			t.Errorf("the container was started %d times after the channel ended", n)
 		}
 	})
+}
+
+// hangEngine is a podman that hangs in the call named by hang until its
+// context ends.
+type hangEngine struct {
+	*appEngine
+	hang string
+}
+
+func (e *hangEngine) Running(ctx context.Context, name string) (bool, error) {
+	if e.hang == "Running" {
+		<-ctx.Done()
+		return false, ctx.Err()
+	}
+	return e.appEngine.Running(ctx, name)
+}
+
+func (e *hangEngine) Start(ctx context.Context, name string, l runtime.Limits) error {
+	if e.hang == "Start" {
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	return e.appEngine.Start(ctx, name, l)
+}
+
+// The podman ps and the start under the guard have the bound the same calls
+// of a removal have (install.StepWait): a podman that hangs ends the channel
+// E_UNREACHABLE after it and gives the app back, instead of holding it, and
+// every activation, removal and restore of it, for as long as the channel
+// lives (U55).
+func TestAHangingPodmanGivesTheAppBackAfterStepWait(t *testing.T) {
+	for _, hang := range []string{"Running", "Start"} {
+		t.Run(hang, func(t *testing.T) {
+			envHere(t)
+			w := newWorld(t)
+			g := &testGuard{}
+			w.rebuild(func(d *Deps) {
+				d.Guard = g.try
+				d.Engine = &hangEngine{appEngine: &appEngine{}, hang: hang}
+			})
+			synctest.Test(t, func(t *testing.T) {
+				ctx, cancel := context.WithCancel(t.Context())
+				defer cancel()
+				got := ensureAt(ctx, w.srv, time.Now())
+				time.Sleep(install.StepWait + time.Millisecond)
+				synctest.Wait()
+				var r ensured
+				select {
+				case r = <-got:
+				default:
+					cancel()
+					r = <-got
+					t.Fatalf("ensure still hung after install.StepWait (%v)", install.StepWait)
+				}
+				if r.at != install.StepWait {
+					t.Errorf("ensure came back after %v, want %v", r.at, install.StepWait)
+				}
+				if r.cl == nil || r.cl.Code != wire.CodeUnreachable || r.reason != ReasonContainer {
+					t.Errorf("ensure = %v (%q), want %s with %q", r.cl, r.reason,
+						wire.CodeUnreachable, ReasonContainer)
+				}
+				if release, ok := g.try(testApp); !ok {
+					t.Error("the guard is still held after ensure came back")
+				} else {
+					release()
+				}
+			})
+		})
+	}
 }

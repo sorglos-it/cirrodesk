@@ -31,6 +31,7 @@ import (
 
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/access"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/e2e"
+	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/install"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/link"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/runtime"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
@@ -264,7 +265,11 @@ func (s *Server) ensure(ctx context.Context, app, name string, l runtime.Limits)
 			return refuse(wire.CodeUnreachable), ReasonRunDir
 		}
 	}
-	up, err := s.d.Engine.Running(ctx, name)
+	// The two podman calls under the guard get the bound the same calls of
+	// a removal have (install.StepWait): a podman that hangs would otherwise
+	// hold the app for as long as the channel lives, and every activation,
+	// removal and restore of it with it (U55).
+	up, err := s.running(ctx, name)
 	if err != nil {
 		return refuse(wire.CodeUnreachable), ReasonContainer
 	}
@@ -275,10 +280,24 @@ func (s *Server) ensure(ctx context.Context, app, name string, l runtime.Limits)
 	// an argument and not something Start could look up, because a cgroup does
 	// not survive a restart of the machine and has to be written at every
 	// start (runtime.Engine.Start).
-	if err := s.d.Engine.Start(ctx, name, l); err != nil {
+	if err := s.start(ctx, name, l); err != nil {
 		return refuse(wire.CodeUnreachable), ReasonContainer
 	}
 	return nil, ""
+}
+
+// running is Engine.Running within install.StepWait.
+func (s *Server) running(ctx context.Context, name string) (bool, error) {
+	ctx, cancel := context.WithTimeout(ctx, install.StepWait)
+	defer cancel()
+	return s.d.Engine.Running(ctx, name)
+}
+
+// start is Engine.Start within install.StepWait.
+func (s *Server) start(ctx context.Context, name string, l runtime.Limits) error {
+	ctx, cancel := context.WithTimeout(ctx, install.StepWait)
+	defer cancel()
+	return s.d.Engine.Start(ctx, name, l)
 }
 
 // chanWait is how long an app channel waits for the guard of its app before
