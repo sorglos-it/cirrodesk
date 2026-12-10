@@ -145,6 +145,9 @@ var paths = struct {
 	// the real one opens a handle on it first and reads its uid again through
 	// that handle (surplus_linux.go). nil is never right here.
 	killUID func(pid int, uid uint32) error
+	// termTask sends SIGTERM to ONE task, and only while it is still in the
+	// cgroup rel (surplus_linux.go). nil is never right here.
+	termTask func(pid int, rel string) error
 	// checkData holds the folder that becomes /data against what it has to
 	// be, right before Create mounts it (checkDataSub). A case with a stand-in
 	// for podman has no such folder on its disk and puts its own here; the
@@ -208,7 +211,7 @@ func cgroupWrite(path, value string) error {
 // surplus_other.go calls nothing, so a build on Windows or macOS is green while
 // the only target that matters does not build at all. An init body is outside
 // the cycle check, and the value is in place before any case or any call runs.
-func init() { paths.killTask, paths.killUID = killTask, killUID }
+func init() { paths.killTask, paths.killUID, paths.termTask = killTask, killUID, termTask }
 
 // The sub id ranges of the apps: 65536 ids each, which is what a user namespace
 // of a rootless container needs, and the first range begins at 524288.

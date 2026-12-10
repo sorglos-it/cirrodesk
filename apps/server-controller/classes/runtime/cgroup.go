@@ -431,6 +431,79 @@ func KillCgroup(name string) error {
 		errors.New(dir+" still holds a task after cgroup.kill"))
 }
 
+// termWait is how long TermCgroup waits for the tasks to go after SIGTERM: the
+// grace podman would have given them (StopGrace). StopGrace itself stays a
+// const because OrphanWait is built on it; this is a var so a case can
+// shorten it. termPoll is the time between two looks.
+var termWait = StopGrace
+
+const termPoll = 10 * time.Millisecond
+
+// TermCgroup gives the tasks of an app's cgroup the grace podman could not
+// give them: SIGTERM to every task in its cgroup.procs, then a wait of at most
+// termWait for the cgroup to be empty. It answers how many tasks it found. It
+// kills nothing - that is KillCgroup, which the caller runs next and which
+// ends whatever did not go in time.
+//
+// It is for the one case podman did not stop the app: a stop that failed or
+// a podman that did not answer (install, halt). It needs no answer of podman:
+// the cgroup is a directory of this program (cgroupDirOf), read from the
+// kernel's own files. An empty cgroup - the state after a boot - answers 0 at
+// once and waits for nothing.
+//
+// The signal goes through paths.termTask, which ends THAT process and no
+// other (surplus_linux.go). The wait has no context on purpose: it is wanted
+// most where the caller's context is over.
+func TermCgroup(name string) (int, error) {
+	if !validName.MatchString(name) {
+		return 0, ErrName
+	}
+	b, err := os.ReadFile(cgroupDirOf(name) + "/cgroup.procs")
+	if errors.Is(err, os.ErrNotExist) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, errors.Join(ErrCgroup, err)
+	}
+	tasks := strings.Fields(string(b))
+	if len(tasks) == 0 {
+		return 0, nil
+	}
+	rel := "/" + cgroupParent + "/" + name
+	var errs error
+	for _, f := range tasks {
+		pid, err := strconv.Atoi(f)
+		if err != nil {
+			errs = errors.Join(errs, fmt.Errorf("cgroup.procs: %q is no task", f))
+			continue
+		}
+		if err := paths.termTask(pid, rel); err != nil {
+			errs = errors.Join(errs, fmt.Errorf("task %d: %w", pid, err))
+		}
+	}
+	for waited := time.Duration(0); waited < termWait && HasCgroup(name); waited += termPoll {
+		paths.sleep(termPoll)
+	}
+	return len(tasks), errs
+}
+
+// inCgroupOf says whether a task is a member of the cgroup rel right now, by
+// the kernel's own line for it in /proc/<pid>/cgroup ("0::<path>" on a v2
+// tree). A task that is gone, or that is in another cgroup by now - moved, or
+// a number the kernel handed to somebody else - is not.
+func inCgroupOf(pid int, rel string) bool {
+	b, err := os.ReadFile(paths.procRoot + "/" + strconv.Itoa(pid) + "/cgroup")
+	if err != nil {
+		return false
+	}
+	for _, line := range strings.Split(string(b), "\n") {
+		if line == "0::"+rel {
+			return true
+		}
+	}
+	return false
+}
+
 // DropCgroup takes the cgroup of an app away, after its container is gone.
 //
 // A cgroup that still holds a task cannot be removed, and that is the kernel's

@@ -592,6 +592,15 @@ func (o *ownLines) end() error {
 // container (messen.md: a number lives in one place).
 const StopGrace = 10 * time.Second
 
+// killTimeout bounds the kill Stop sends after a stop that failed. It is its
+// own deadline and not what is left of the caller's: a stop that hung until
+// the caller's context ran out would otherwise leave the kill nothing. The
+// 5 s are not measured - a kill through podman and conmon takes well under a
+// second where podman answers at all, and where it does not, halt in package
+// install ends the processes over their cgroup (TermCgroup, KillCgroup). A
+// var so a case can shorten it.
+var killTimeout = 5 * time.Second
+
 // Stop ends the container.
 func (p *Podman) Stop(ctx context.Context, name string) error {
 	u, err := ofName(name)
@@ -603,10 +612,18 @@ func (p *Podman) Stop(ctx context.Context, name string) error {
 		nil, nil, nil); err == nil {
 		return nil
 	}
-	// The ten seconds were given and this still failed, so the container is
-	// killed now. Only now: a kill behind a stop that worked would take those
-	// ten seconds away from every service that has something to write out.
-	_, err = p.run(ctx, u, nil, []string{"kill", name}, nil, nil, nil)
+	// The stop failed, so the container is killed now. Only now: a kill
+	// behind a stop that worked would take the ten seconds away from every
+	// service that has something to write out. A stop can fail after the
+	// ten seconds were given, or before podman sent any SIGTERM at all - a
+	// lock of its store, a record it cannot read - and then this kill comes
+	// without grace. That is how it was before U47, for every caller of Stop.
+	//
+	// WithoutCancel: the kill is wanted most where the caller's context is
+	// already over, after a stop that hung until it ran out.
+	kctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), killTimeout)
+	defer cancel()
+	_, err = p.run(kctx, u, nil, []string{"kill", name}, nil, nil, nil)
 	return err
 }
 
