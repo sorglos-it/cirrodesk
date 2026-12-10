@@ -54,9 +54,11 @@ var (
 	// action this CirroDesk does not know. None of it can be brought about by a
 	// peer, and a caller maps it to wire.CodeInternal (E_INTERNAL).
 	ErrInternal = errors.New("install: the installer is not wired up")
-	// ErrBusy says a restore holds the data of this app (Deps.Guard). A caller
-	// maps it to wire.CodeLimit (E_LIMIT): it is over when the restore is.
-	ErrBusy = errors.New("install: a restore holds the data of this app")
+	// ErrBusy says another step holds this app (Deps.Guard, the one lock per
+	// app): an activation, update or removal of it, the start of its container,
+	// a licence step or a restore. A caller maps it to wire.CodeBusy (E_BUSY):
+	// it is over when that step is (U48).
+	ErrBusy = errors.New("install: another step holds this app")
 )
 
 // Apps is the part of this controller's local store an activation touches
@@ -196,6 +198,11 @@ type Deps struct {
 	// calls it after the row says the app is inactive (remove.go). nil:
 	// nothing is ended, which is for a case only.
 	Hangup func(app string)
+	// Notify tells the admins something (node.Reporter.Notify): a removal
+	// that finished or stopped after its channel ended says so (remove.go),
+	// since nobody got its answer. level is "info" or "warn", text is German
+	// and only of fixed words. nil: nothing is said.
+	Notify func(level, text, app string)
 	// Recover finishes or takes back a restore of the app's data that stopped
 	// with this controller (classes/backup.Node.RecoverApp), before anything
 	// of the app runs on that data again. nil: nothing, for a case and for a
@@ -378,31 +385,39 @@ type appSetup struct {
 }
 
 // undo is one step of the setup taken back. run gets a context of its own
-// (undoWait) and not the one of the call.
+// (stepWait) and not the one of the call.
 type undo struct {
 	what string
 	run  func(ctx context.Context)
 }
 
-// undoWait bounds each undo on its own, on a context the caller can no longer
-// end: a channel that broke off - the browser of the admin went away - is the
-// likeliest reason a step failed at all, and with that context the undos
-// would fail as well and leave the half setup standing. What is begun is
-// finished (U42 on the API's side says the same of a sealed frame).
+// stepWait bounds each undo of a setup and each step of a removal (remove.go)
+// on its own, on a context the caller can no longer end: a channel that broke
+// off - the browser of the admin went away, the API gave up after
+// relay.CallTimeout - is the likeliest reason a step failed at all, and with
+// that context the undos would fail as well and leave the half setup
+// standing, and a removal would stop between two steps where nobody sees it.
+// What is begun is finished (U42 on the API's side says the same of a sealed
+// frame).
 //
 // The number is not measured. It is there only so that a podman that hangs
-// cannot keep the undos after it from running - the row goes first, as the
+// cannot keep the steps after it from running - the row goes first, as the
 // last step taken, and the data and the user go last - and it is long so that
-// it never cuts a slow machine short: stability before speed. The one bound of an undo this tree knows is
-// the stop of the container, runtime.StopGrace (10 s) and a kill after it;
-// rm and rmi have none of their own (runtime.Podman.run). One per undo and not
-// one for all of them, so one that hangs costs only its own.
-const undoWait = 2 * time.Minute
+// it never cuts a slow machine short: stability before speed. One per step and
+// not one for all of them, so one that hangs costs only its own.
+//
+// The price is the number of the channel: it stays taken until the action
+// comes back, at worst the sum of its steps, and that is the bound. More than
+// one removal or setup of an app cannot run (Deps.Guard), and none runs
+// without a free number (wire.MaxTunnelChannels). How long a removal can take
+// at most is core.RemoveWait, and TestTheDeadlinesOfARemovalStayUnderRemoveWait
+// holds this number under it.
+const stepWait = 2 * time.Minute
 
-// undoContext is the context of one undo: undoWait long, with the values of
+// stepContext is the context of one step: stepWait long, with the values of
 // ctx, and not ended when ctx ends.
-func undoContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.WithoutCancel(ctx), undoWait)
+func stepContext(ctx context.Context) (context.Context, context.CancelFunc) {
+	return context.WithTimeout(context.WithoutCancel(ctx), stepWait)
 }
 
 // setUp changes this machine, and takes every step back that it took if a
@@ -425,7 +440,7 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 		// In reverse: the runtime directory before the data directory before
 		// the user, because the later ones were made on top of the earlier.
 		for i := len(undos) - 1; i >= 0; i-- {
-			uctx, cancel := undoContext(ctx)
+			uctx, cancel := stepContext(ctx)
 			undos[i].run(uctx)
 			cancel()
 		}
@@ -544,8 +559,8 @@ func (m *Manager) setUp(ctx context.Context, p appSetup, mf *store.Manifest,
 		// The engine answers with the reference it read out of the tar itself,
 		// so the two can only differ if the engine read another tar than this
 		// call named. Nothing is believed about it: the image goes out again,
-		// and that is an undo like the others (undoContext).
-		rctx, cancel := undoContext(ctx)
+		// and that is an undo like the others (stepContext).
+		rctx, cancel := stepContext(ctx)
 		_ = m.d.Engine.RemoveImage(rctx, u.Name, loaded)
 		cancel()
 		return m.why(p.app, stepImage, ErrVerify)

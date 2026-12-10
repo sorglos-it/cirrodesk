@@ -206,7 +206,7 @@ func (d *Dispatcher) storeInstallKey(ctx context.Context, rq *Call) ([]byte, err
 func (d *Dispatcher) storeUpdates(ctx context.Context, rq *Call) ([]byte, error) {
 	rows, err := d.Updates.Rows(ctx)
 	if err != nil {
-		return nil, failWhy(wire.CodeUnreachable, reason.DB)
+		return nil, failDB(err)
 	}
 	return result(rows)
 }
@@ -231,7 +231,7 @@ func (d *Dispatcher) storeSetUpdate(ctx context.Context, rq *Call) ([]byte, erro
 	case errors.Is(err, core.ErrParams):
 		return nil, failWhy(wire.CodeForbidden, reason.Params)
 	default:
-		return nil, failWhy(wire.CodeUnreachable, reason.DB)
+		return nil, failDB(err)
 	}
 	return result(struct{}{})
 }

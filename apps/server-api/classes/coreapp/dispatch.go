@@ -44,6 +44,7 @@ import (
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/browser"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/controllers"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/guard"
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/httpapi"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/link"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/login"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/reason"
@@ -276,9 +277,16 @@ func (d *Dispatcher) Serves(app, service, name string) bool {
 // text of an error: the Error method below is what a Go caller sees, and it
 // stays the code alone, so no error text of ours can drift into a log or onto
 // a screen through it.
+//
+// cause is the store's error behind an E_UNREACHABLE, kept for the one
+// reading codeOf makes of it and for nothing else: Error never shows it, and
+// no log line reads it. Compare an errClose by its code and its sentence, never
+// as a whole with == or errors.Is: a cause of a type that is not comparable
+// makes such a comparison panic.
 type errClose struct {
 	code   wire.Code
 	reason reason.Reason
+	cause  error
 }
 
 func (e errClose) Error() string { return string(e.code) }
@@ -288,17 +296,35 @@ func (e errClose) Error() string { return string(e.code) }
 // that knows more than the code says it with failWhy, and the backstop names
 // the layer and that the reason is missing (reason.ForCode), so a gap reads as
 // a gap in the log and not as an explanation.
-func fail(code wire.Code) error { return errClose{code, reason.ForCode(code)} }
+func fail(code wire.Code) error { return errClose{code, reason.ForCode(code), nil} }
 
 // failWhy returns an error that closes the channel with code and names the
 // check that said no.
-func failWhy(code wire.Code, why reason.Reason) error { return errClose{code, why} }
+func failWhy(code wire.Code, why reason.Reason) error { return errClose{code, why, nil} }
+
+// failDB returns an error that closes the channel with E_UNREACHABLE and
+// reason.DB and keeps err for codeOf, which tells a busy store from one that
+// is away. A site whose answer must stay E_UNREACHABLE whatever the store
+// said uses failWhy instead.
+func failDB(err error) error { return errClose{wire.CodeUnreachable, reason.DB, err} }
 
 // codeOf returns the code an error closes with; anything unexpected is
 // E_INTERNAL, and nothing of the error ever reaches the shell.
+//
+// An E_UNREACHABLE whose cause httpapi.IsBusy is E_BUSY: a held lock passes by
+// itself in a moment and a database that is away does not, and only the cause
+// can tell the two apart. It is the same rule as on the HTTP path
+// (httpapi.FailCoded), so a shell hears the same code for the same store on
+// both. E_BUSY goes to every peer without a check of its version: decision P8
+// of 06.12. sends new codes once every part has P10, and the first cd release
+// does. The sentence stays reason.DB for both; the log line tells them apart
+// by the code beside it.
 func codeOf(err error) wire.Code {
 	var e errClose
 	if errors.As(err, &e) {
+		if e.code == wire.CodeUnreachable && e.cause != nil && httpapi.IsBusy(e.cause) {
+			return wire.CodeBusy
+		}
 		return e.code
 	}
 	return wire.CodeInternal
@@ -453,7 +479,7 @@ func (d *Dispatcher) open(ctx context.Context, s *browser.Session, c *link.Chann
 	}
 	granted, admin, err := rights.Of(ctx, d.S.DB, v.List, verified.Cert().User)
 	if err != nil {
-		return wire.CodeUnreachable, node, reason.DB, false
+		return codeOf(failDB(err)), node, reason.DB, false
 	}
 	code, why = d.run(ctx, s, c, o, action, t, h, granted, admin)
 	return code, node, why, false
@@ -474,7 +500,7 @@ func (d *Dispatcher) forward(ctx context.Context, s *browser.Session, c *link.Ch
 		// reason.Screen keeps that sentence off the screen.
 		return wire.CodeForbidden, "", reason.AppUnknown, false
 	case err != nil:
-		return wire.CodeUnreachable, "", reason.DB, false
+		return codeOf(failDB(err)), "", reason.DB, false
 	}
 	m, err := store.ParseManifest(row.Manifest)
 	if err != nil {

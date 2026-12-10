@@ -770,7 +770,7 @@ func wireUp(version string, cfg *config.Controller, key noise.DHKey, st *state.S
 		// The same installer carries out the removals (install/remove.go),
 		// built per channel for the same reason.
 		Remover: installer{cfg: cfg, version: version, state: st, engine: engine,
-			node: nodeID, guard: guard},
+			node: nodeID, guard: guard, report: rep},
 		Licensed: licensed,
 		Backup:   backuper,
 		Guard:    guard,
@@ -885,6 +885,11 @@ type installer struct {
 	// recover is RestoreConfig.Recover, the same one the boot runs
 	// (install.Deps.Recover); nil where this controller serves no cd.backup.
 	recover func(ctx context.Context, app string) error
+	// report says what a removal that outlived its channel came to
+	// (install.Deps.Notify); nil: nothing is said, as for the installer of
+	// activations, which takes its steps back and says nothing after its
+	// channel.
+	report *Reporter
 	// node is the ID of THIS server, asked afresh for every activation
 	// (wireUp.nodeID): out of the verified list by this server's own Noise
 	// key, and only then out of the configuration.
@@ -1016,10 +1021,14 @@ func (i installer) DeleteData(ctx context.Context, list *trust.List, d access.De
 	return install.New(i.removing(ctx, list, hangup)).DeleteData(ctx, d)
 }
 
-// removing is deps with the hangup of the channel's server.
+// removing is deps with the hangup of the channel's server, and the notices
+// of a removal that outlived its channel going out on the tunnel.
 func (i installer) removing(ctx context.Context, list *trust.List, hangup func(string)) install.Deps {
 	d := i.deps(ctx, list)
 	d.Hangup = hangup
+	if i.report != nil {
+		d.Notify = i.report.Notify
+	}
 	return d
 }
 

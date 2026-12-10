@@ -41,7 +41,7 @@ const (
 var (
 	ErrRunExists = errors.New("backup: a run of this name is already there")
 	ErrSpace     = errors.New("backup: not enough free space for the backup")
-	ErrBusy      = errors.New("backup: a backup or a restore is already running on this machine")
+	ErrBusy      = errors.New("backup: another step holds the app or the backups on this machine")
 	// ErrMoved: the folder at the path is no longer the one opened, most often
 	// a NAS or a disk mounted over it after the start. Writing on would fill
 	// the hidden folder on the system disk. Restart the program.

@@ -119,7 +119,10 @@ func activateCode(err error) *wire.Close {
 	case errors.Is(err, install.ErrLicense):
 		return refuse(wire.CodeLicense)
 	case errors.Is(err, install.ErrBusy):
-		return refuse(wire.CodeLimit)
+		// Another step holds the app: nothing is broken, and the same step
+		// works once it is done (U48). E_BUSY goes to every peer, as E_IDLE does: the
+		// first cd release has P10 on every part (P8, decision of 06.12.2026).
+		return refuse(wire.CodeBusy)
 	case errors.Is(err, ctrlrt.ErrNoFscrypt):
 		// THE ONE FAILURE OF THIS SERVER THAT SAYS WHAT TO DO. The code stays
 		// E_INTERNAL with every other one below -- the contract has none for

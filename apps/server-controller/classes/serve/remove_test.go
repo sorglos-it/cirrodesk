@@ -157,7 +157,7 @@ func TestEachRemovalErrorHasItsOwnCode(t *testing.T) {
 		err  error
 		want wire.Code
 	}{
-		"held":           {install.ErrBusy, wire.CodeLimit},
+		"held":           {install.ErrBusy, wire.CodeBusy},
 		"no such app":    {install.ErrNotFound, wire.CodeNotFound},
 		"not allowed":    {install.ErrForbidden, wire.CodeForbidden},
 		"params":         {errors.Join(install.ErrVerify, errors.New("x")), wire.CodeVerify},
@@ -170,7 +170,7 @@ func TestEachRemovalErrorHasItsOwnCode(t *testing.T) {
 	}
 	f := &fakeRemover{err: install.ErrBusy}
 	if _, cl := New(Deps{Remover: f}).acts[deactivateKey](t.Context(), nil, access.Decision{}, nil); cl == nil ||
-		cl.Code != wire.CodeLimit {
+		cl.Code != wire.CodeBusy {
 		t.Fatalf("an error of the remover ends %+v", cl)
 	}
 }

@@ -1,23 +1,58 @@
 import { test, expect } from "@playwright/test";
-import { signIn, expectDesktop, skipWithoutLogin } from "../fixtures/page.js";
+import { signIn, expectDesktop, skipWithoutLogin, enterDesktop } from "../fixtures/page.js";
+import { PASSWORD, TOTP_CODE } from "../fixtures/logins.js";
 
-// The window of the person's own second factor (shell/totp.js), against the
-// stand-in in shell/fake-link.js. It keeps the API's three rules
-// (coreapp/desktop.go): begin refuses while TOTP is on, confirm spends the
-// begun key right or wrong, and off counts wrong codes like a login. Knobs on
-// window.__cdStore, what the shell sent on window.__cdSent, the factor itself
-// on window.__cdFactor and the one code that counts on window.__cdTOTPCode.
+// The window of the person's own second factor (shell/totp.js), against
+// tests/mock/api.js on the real session (A31). The mock keeps the API's three
+// rules (coreapp/desktop.go): begin refuses while TOTP is on, confirm spends
+// the begun key right or wrong, and off counts wrong codes like a login. Its
+// test door sets the knobs, switches the factor and says what the shell sent.
+
+// STILL ON THE STAND-IN, by name (A31). Their role level is read from the
+// verified trust list, and the mock serves only its first version; a second,
+// signed one with anna at level hardcore comes with the keys of step 5.
+const STAND_IN = new Set([
+  "at level hardcore the code travels in a confirmed task",
+  "at level hardcore saying no sends nothing",
+]);
+const onStandIn = () => STAND_IN.has(test.info().title);
+
+async function tellMock(page, query) {
+  const ok = await page.evaluate(async (q) =>
+    (await fetch("/api/v1/mock?" + q, { method: "POST", cache: "no-store" })).ok, query);
+  expect(ok, "the mock took " + query).toBe(true);
+}
+
+async function askMock(page, what) {
+  return page.evaluate(async (w) =>
+    (await fetch("/api/v1/mock?ask=" + w, { cache: "no-store" })).text(), what);
+}
 
 const KEY = "JBSW Y3DP EHPK 3PXP JBSW Y3DP";
+
+// The knobs a case names, as the door's words. One it does not know is an
+// error, so no case runs on a world it did not get.
+const DOOR = {
+  totpOn: (v) => (v === true ? "totp=on" : null),
+  totpBeginHeld: (v) => (v === true ? "begin=hold" : null),
+  totpBeginRefuse: (v) => "begin=" + v,
+};
 
 async function open(page, world = {}) {
   page.on("dialog", (d) => {
     throw new Error("something in the page opened a " + d.type() + ": " + d.message());
   });
-  await page.addInitScript((w) => { window.__cdStore = w; }, world);
+  if (onStandIn()) await page.addInitScript((w) => { window.__cdStore = w; }, world);
   await page.goto("/");
   await skipWithoutLogin(page);
-  await signIn(page);
+  if (!onStandIn()) {
+    for (const [k, v] of Object.entries(world)) {
+      if (DOOR[k] === undefined) throw new Error("no door for the knob " + k);
+      const q = DOOR[k](v);
+      if (q !== null) await tellMock(page, q);
+    }
+  }
+  await enterDesktop(page, STAND_IN);
   await expectDesktop(page);
   await page.getByRole("button", { name: "Start" }).click();
   await page.getByRole("button", { name: "Zweiter Faktor (TOTP)", exact: true }).click();
@@ -26,10 +61,13 @@ async function open(page, world = {}) {
   return win;
 }
 
-const code = (page) => page.evaluate(() => window.__cdTOTPCode);
-const sent = (page) => page.evaluate(() => window.__cdSent
-  .filter((s) => s.app === "cd.desktop" && s.name.startsWith("totp-"))
-  .map((s) => s.name + (s.params ? " " + s.params : "")));
+const code = (page) => (onStandIn() ? page.evaluate(() => window.__cdTOTPCode) : TOTP_CODE);
+const sent = async (page) => (onStandIn()
+  ? page.evaluate(() => window.__cdSent
+    .filter((s) => s.app === "cd.desktop" && s.name.startsWith("totp-"))
+    .map((s) => s.name + (s.params ? " " + s.params : "")))
+  : JSON.parse(await askMock(page, "sent")));
+const factorOn = async (page) => (await askMock(page, "factor")) === "on";
 const codeField = (win) => win.getByLabel("Code aus der App (6 Ziffern)");
 const note = (win) => win.locator(".note");
 
@@ -52,7 +90,7 @@ test("switching on shows the key in fours and the address, and a code switches i
   await expect(win.locator(".totpkey")).toHaveCount(0);
   await expect(page.getByText(KEY)).toHaveCount(0);
   expect(await sent(page)).toEqual(["totp-begin", `totp-confirm {"code":"${await code(page)}"}`]);
-  expect(await page.evaluate(() => window.__cdFactor.on)).toBe(true);
+  expect(await factorOn(page)).toBe(true);
 });
 
 test("a begin that answers after the window closed leaves no key behind", async ({ page }) => {
@@ -63,10 +101,13 @@ test("a begin that answers after the window closed leaves no key behind", async 
   // document, and only this reference shows what the late answer did to it.
   await win.evaluate((el) => { window.__cdTOTPPanel = el; });
   await win.getByRole("button", { name: "Einschalten" }).click();
-  await page.waitForFunction(() => typeof window.__cdTOTPGo === "function");
+  // The mock has seen begin and holds its answer: no key may stand yet, or
+  // the case below would measure an answer that came BEFORE the close.
+  await expect.poll(() => sent(page)).toContain("totp-begin");
+  await expect(win.locator(".totpkey")).toHaveCount(0);
   await page.locator(".win", { has: win }).getByRole("button", { name: "Schließen", exact: true }).click();
   await expect(win).toHaveCount(0);
-  await page.evaluate(() => window.__cdTOTPGo());
+  await tellMock(page, "go=1");
   await page.evaluate(() => new Promise((r) => setTimeout(r, 200)));
   expect(await page.evaluate(() => window.__cdTOTPPanel.textContent)).not.toContain("JBSW");
   await expect(page.getByText(KEY)).toHaveCount(0);
@@ -81,7 +122,7 @@ test("a wrong code at confirm spends the key and starts over", async ({ page }) 
   await expect(note(win)).toHaveText("Der Code stimmt nicht.");
   await expect(win.locator(".totpkey")).toHaveCount(0);
   await expect(win.getByRole("button", { name: "Einschalten" })).toBeVisible();
-  expect(await page.evaluate(() => window.__cdFactor.on)).toBe(false);
+  expect(await factorOn(page)).toBe(false);
 });
 
 // A confirm that lost the race against another session's switching on gets
@@ -91,7 +132,7 @@ test("a confirm that lost the race against an on elsewhere says so and shows it 
   const win = await open(page);
   await win.getByRole("button", { name: "Einschalten" }).click();
   await expect(win.locator(".totpkey")).toHaveText(KEY);
-  await page.evaluate(() => { window.__cdFactor.on = true; });
+  await tellMock(page, "factor=on");
   await codeField(win).fill(await code(page));
   await win.getByRole("button", { name: "Bestätigen" }).click();
   await expect(note(win)).toHaveText("Der zweite Faktor wurde inzwischen anderswo eingeschaltet.");
@@ -106,7 +147,7 @@ test("a confirm refused while me cannot be read stays a wrong code", async ({ pa
   const win = await open(page);
   await win.getByRole("button", { name: "Einschalten" }).click();
   await expect(win.locator(".totpkey")).toHaveText(KEY);
-  await page.evaluate(() => { window.__cdFactor.on = true; window.__cdFactor.meDown = true; });
+  await tellMock(page, "factor=on&medown=1");
   await codeField(win).fill(await code(page));
   await win.getByRole("button", { name: "Bestätigen" }).click();
   await expect(note(win)).toHaveText("Der Code stimmt nicht.");
@@ -138,7 +179,10 @@ test("a code that is no code of six digits sends nothing", async ({ page }) => {
 
 test("begin while the factor came on elsewhere says to switch it off first", async ({ page }) => {
   const win = await open(page);
-  await page.evaluate(() => { window.__cdFactor.on = true; });
+  // The window reads "who am I" as it opens; the factor goes on elsewhere only
+  // after that, or the window would just show it on (measured: webkit, 2 of 10).
+  await expect(win).toContainText("Die Anmeldung in zwei Schritten ist aus.");
+  await tellMock(page, "factor=on");
   await win.getByRole("button", { name: "Einschalten" }).click();
   await expect(note(win)).toHaveText(
     "Der zweite Faktor ist schon eingeschaltet. Zuerst mit einem Code ausschalten, dann neu einrichten.");
@@ -152,7 +196,7 @@ test("a code switches the factor off", async ({ page }) => {
   await win.getByRole("button", { name: "Ausschalten" }).click();
   await expect(note(win)).toHaveText("Der zweite Faktor ist ausgeschaltet.");
   await expect(win.getByRole("button", { name: "Einschalten" })).toBeVisible();
-  expect(await page.evaluate(() => window.__cdFactor.on)).toBe(false);
+  expect(await factorOn(page)).toBe(false);
 });
 
 test("wrong codes at off change nothing, and after three even the right one is locked", async ({ page }) => {
@@ -167,7 +211,7 @@ test("wrong codes at off change nothing, and after three even the right one is l
   await codeField(win).fill(await code(page));
   await win.getByRole("button", { name: "Ausschalten" }).click();
   await expect(note(win)).toHaveText("Zu viele Fehlversuche. Bitte später erneut versuchen.");
-  expect(await page.evaluate(() => window.__cdFactor.on)).toBe(true);
+  expect(await factorOn(page)).toBe(true);
 });
 
 // The API answers an off that lost the race against another session's off
@@ -176,7 +220,7 @@ test("wrong codes at off change nothing, and after three even the right one is l
 test("an off after the factor went off elsewhere says so and shows it off", async ({ page }) => {
   const win = await open(page, { totpOn: true });
   await expect(win).toContainText("Die Anmeldung in zwei Schritten ist an.");
-  await page.evaluate(() => { window.__cdFactor.on = false; });
+  await tellMock(page, "factor=off");
   await codeField(win).fill(await code(page));
   await win.getByRole("button", { name: "Ausschalten" }).click();
   await expect(note(win)).toHaveText("Der zweite Faktor wurde inzwischen anderswo ausgeschaltet.");
@@ -189,7 +233,7 @@ test("an off after the factor went off elsewhere says so and shows it off", asyn
 test("an off refused while me cannot be read stays a wrong code", async ({ page }) => {
   const win = await open(page, { totpOn: true });
   await expect(win).toContainText("Die Anmeldung in zwei Schritten ist an.");
-  await page.evaluate(() => { window.__cdFactor.on = false; window.__cdFactor.meDown = true; });
+  await tellMock(page, "factor=off&medown=1");
   await codeField(win).fill(await code(page));
   await win.getByRole("button", { name: "Ausschalten" }).click();
   await expect(note(win)).toHaveText("Der Code stimmt nicht.");
@@ -199,10 +243,9 @@ test("an off refused while me cannot be read stays a wrong code", async ({ page 
 // answerConfirm types the password into the question and says yes, the same
 // way shell/store.spec.js does it.
 async function answerConfirm(page) {
-  const pw = await page.evaluate(async () => (await import("/assets/js/shell/fake-link.js")).PASSWORD);
   const box = page.getByRole("dialog", { name: "Bitte bestätigen" });
   await expect(box).toBeVisible();
-  await box.locator("input[type=password]").fill(pw);
+  await box.locator("input[type=password]").fill(PASSWORD);
   await box.getByRole("button", { name: "Bestätigen", exact: true }).click();
   await expect(box).toHaveCount(0);
 }
@@ -262,7 +305,6 @@ test("the window speaks all five languages", async ({ page }) => {
 // THE REAL WAY, without the stand-in: net/world.js and net/link.js carry the
 // three actions to tests/mock/api.js, which keeps the same rules per session.
 test("over the real session the factor goes on and off again", async ({ page }) => {
-  const { TOTP_CODE } = await import("../fixtures/logins.js");
   await page.goto("/");
   await skipWithoutLogin(page);
   await signIn(page, { standIn: false });

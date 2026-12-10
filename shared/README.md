@@ -409,6 +409,18 @@ Kurzfassung.
   und Proxys trägt; die Echtheit prüft Noise. Geprüft wird das TLS trotzdem (Regel „TLS intern“):
   Der Browser prüft das Zertifikat des Webservers, Apache und der Controller das der API gegen
   ihren Fingerabdruck.
+- **Ping:** Auf jeder Sitzung schickt die API einen WebSocket-Ping (RFC 6455, 5.5.2, ohne
+  Nutzlast), wenn sie 20 Sekunden (`link.PingInterval`) lang nichts geschrieben hat und gerade
+  nichts schreibt; die Gegenstelle antwortet mit Pong, was jeder Browser von selbst tut. Ping und Pong sind Steuerrahmen der WebSocket-Schicht und keine
+  Nachrichten im Sinn dieser Liste: kein Noise, kein Frame, kein Kanal, und sie zählen nicht als
+  Tätigkeit der Sitzung (`idleTimeout`). Sie halten die Leitung gegen Apache wach, der eine stille
+  weitergereichte Verbindung je nach Version nach dem kleineren (2.4.52) oder dem größeren (2.4.58)
+  Wert von `Timeout` und `timeout=` der Vorlage (65 s) aufgibt. Bleibt das Pong aus, beendet die
+  API die Leitung nicht früher als nach `link.WriteWait`. Lässt sich ein Ping gar nicht
+  schreiben, weil der Browser seit mindestens 20 Sekunden nichts mehr abnimmt, schließt die
+  WebSocket-Bibliothek die Leitung nach ihrer festen Frist von 5 Sekunden. Der Tunnel der
+  Controller hat sein
+  eigenes `ping` auf dem Steuerkanal und bekommt keinen WebSocket-Ping.
 - **Frames:** 1 Byte Typ, 4 Byte Kanal (Big Endian), dann die Nutzlast; zusammen höchstens
   `wire.MaxFrame` (65519) Byte. OPEN (1): JSON, 1 Byte bis `wire.MaxOpenPayload`. DATA (2): Daten.
   EOF (3): leer. CLOSE (4): `wire.Close` als JSON, 1 Byte bis `wire.MaxClosePayload`. GRANT (5):
@@ -479,8 +491,12 @@ noch auf. Abwägung: `docs/superpowers/specs/2026-12-06-u19-pruefwerte.md`.
 - **Belegt** (`E_BUSY`, „Gerade belegt. Bitte in einem Moment erneut versuchen.“): Ein Schritt
   traf auf eine gehaltene Sperre – die Frist der API lief ab (`dbwait.ErrBusy`), der Speicher hat
   seine Wiederholungen bei einem Konflikt verbraucht (`dbapi.ErrBusy`, der Treiberfehler bleibt in
-  der Kette) oder eine andere API hält den Schritt (`state.ErrBusy`). Nichts ist kaputt; dieselbe
-  Anfrage gelingt meist einen Moment später. Vor dem WebSocket 503 mit `Retry-After` in Sekunden.
+  der Kette), eine andere API hält den Schritt (`state.ErrBusy`) oder auf diesem Rechner hält ein
+  anderer Schritt die App oder die Sicherung, wenn sie aktiviert, abgeschaltet, entfernt, gesichert
+  oder zurückgesichert werden soll (als CLOSE, ohne `Retry-After`, U48). Ein voller
+  Sicherungsordner bleibt `E_LIMIT`; ein App-Kanal zu einer gehaltenen App antwortet
+  `E_UNREACHABLE` (U52). Nichts ist kaputt; dieselbe Anfrage gelingt meist einen Moment später.
+  Vor dem WebSocket 503 mit `Retry-After` in Sekunden.
   `Retry-After` trägt nur `E_BUSY` (und `E_LOCKED`), nie `E_UNREACHABLE`; die Shell liest am Code,
   ob belegt ist, und am Header nur die Wartezeit, wenn er da ist. Gilt ab Vertragsfassung 1.3 (P9).
 - **Grenzen:** Eine Nummer zählt, bis sie wieder frei ist, auch beim Schließen: höchstens
@@ -500,8 +516,9 @@ noch auf. Abwägung: `docs/superpowers/specs/2026-12-06-u19-pruefwerte.md`.
   (Ausnahme: `transfer` mit Aufgabe, unten unter „Kern-Apps und Aufgaben“), CLOSE mit demselben
   Code. Die Freigabe führt sie je Strecke selbst und gibt dem Controller nie mehr frei, als sie
   halten kann, bis der Browser es abnimmt. Ihre erste GRANT an den Browser schickt sie erst nach
-  der ersten GRANT des Controllers (oder sie gibt dessen CLOSE weiter); auf Ende-zu-Ende-Kanälen
-  kopiert sie Noise-Nachricht 2 aus dessen GRANT hinein.
+  der ersten GRANT des Controllers (oder sie gibt dessen CLOSE weiter); kommt die erste GRANT des
+  Controllers nicht binnen einer festen Frist, beendet die API den Kanal mit `E_TIMEOUT`. Auf
+  Ende-zu-Ende-Kanälen kopiert sie Noise-Nachricht 2 aus dessen GRANT hinein.
 - **Beim Controller:** `tunnel.VerifyOpen` prüft das OPEN samt Client-Zertifikat
   (`session.VerifyClient`). Der Benutzer eines Kanals ist nur `Opened.Session.Cert().User`; das OPEN
   selbst binden nur der Prolog (Ende zu Ende) und die Unterschrift der Aufgabe. Eine Rolle mit
@@ -564,6 +581,12 @@ aus der Vertrauensliste. Die Shell findet den Controller in `core.DesktopApp` (F
   `deactivate`, `uninstall`, `delete-data`, `install`, `migrate`), diese immer mit Aufgabe
   (`core.ShellOpens`); `stage`, `license` und `cd.users/controller/trust` öffnet nur die API,
   ohne Benutzer, und lehnt ein OPEN der Shell dafür mit `E_FORBIDDEN` ab.
+- **Entfernen läuft zu Ende** (`deactivate`, `uninstall`, `delete-data`): Hält der Controller die
+  App, läuft das Entfernen zu Ende, auch wenn sein Kanal vorher endet, und spätestens nach
+  `core.RemoveWait` (20 min) ist es vorbei. Wird es erst nach dem Ende des Kanals fertig oder
+  bleibt es dann an einem Schritt stehen, sagt der Controller das den Verwaltern mit einer Notiz
+  (`notify`, Feld `app`). Die Aktion noch einmal auszulösen bringt die Übersicht der API in Ordnung
+  und setzt fort, wo das Entfernen stehen blieb (U46).
 - **`transfer` mit Aufgabe** (`activate`): Die Shell schickt nach der ersten GRANT sofort EOF und
   keine DATA (sonst `E_PROTOCOL`). Die API schreibt auf der Tunnel-Strecke selbst den Kopf
   `core.Transfer` und die Datei, dann EOF; dort gilt `MaxIn`. Ergebnis und CLOSE des Controllers

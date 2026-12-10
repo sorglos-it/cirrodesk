@@ -44,12 +44,23 @@ set_error_handler(static function (int $no, string $msg, string $file, int $line
 // THE HANDLER IS MEASURED BEFORE IT IS TRUSTED. A normal run raises no warning,
 // so a handler that counted nothing would leave every case green: this raises
 // one error of each kind on purpose and demands that the counter of failures
-// rose by exactly one, then puts it back. E_USER_* stand for the warnings and the
-// deprecations that E_ALL holds against a php.ini that masks them.
-foreach ([E_USER_WARNING, E_USER_NOTICE, E_USER_DEPRECATED] as $level) {
+// rose by exactly one, then puts it back. E_WARNING and E_DEPRECATED are raised for
+// real, not with trigger_error(): E_USER_WARNING and E_USER_DEPRECATED are bits of
+// their own and count even where a php.ini masks the real ones (Debian's 24575
+// masks E_DEPRECATED but not E_USER_DEPRECATED), so with only those a handler that
+// swallows E_WARNING, or a lost error_reporting(E_ALL), would leave this green.
+$selfTests = [
+    E_USER_WARNING => static function (): void { trigger_error('self-test of the error handler', E_USER_WARNING); },
+    E_USER_NOTICE => static function (): void { trigger_error('self-test of the error handler', E_USER_NOTICE); },
+    E_USER_DEPRECATED => static function (): void { trigger_error('self-test of the error handler', E_USER_DEPRECATED); },
+    E_WARNING => static function (): void { $none = []; $none['self-test of the error handler']; },
+    // Called by array_map, not by this file, so strict_types does not turn the null into a TypeError.
+    E_DEPRECATED => static function (): void { array_map('strlen', [null]); },
+];
+foreach ($selfTests as $level => $raise) {
     $before = $failed;
     $selfTest = true;
-    trigger_error('self-test of the error handler', $level);
+    $raise();
     $selfTest = false;
     $rose = $failed - $before;
     $failed = $before;
