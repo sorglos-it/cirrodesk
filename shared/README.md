@@ -480,10 +480,11 @@ noch auf. Abwägung: `docs/superpowers/specs/2026-12-06-u19-pruefwerte.md`.
   traf auf eine gehaltene Sperre – die Frist der API lief ab (`dbwait.ErrBusy`), der Speicher hat
   seine Wiederholungen bei einem Konflikt verbraucht (`dbapi.ErrBusy`, der Treiberfehler bleibt in
   der Kette), eine andere API hält den Schritt (`state.ErrBusy`) oder auf diesem Rechner hält ein
-  anderer Schritt die App oder die Sicherung (etwa ein Aktivieren, Aktualisieren oder Entfernen
-  derselben App, eine Rücksicherung oder eine laufende Sicherung; als CLOSE, ohne `Retry-After`,
-  U48). Ein voller Sicherungsordner bleibt `E_LIMIT`. Nichts ist kaputt; dieselbe Anfrage gelingt
-  meist einen Moment später. Vor dem WebSocket 503 mit `Retry-After` in Sekunden.
+  anderer Schritt die App oder die Sicherung, wenn sie aktiviert, abgeschaltet, entfernt, gesichert
+  oder zurückgesichert werden soll (als CLOSE, ohne `Retry-After`, U48). Ein voller
+  Sicherungsordner bleibt `E_LIMIT`; ein App-Kanal zu einer gehaltenen App antwortet
+  `E_UNREACHABLE` (U52). Nichts ist kaputt; dieselbe Anfrage gelingt meist einen Moment später.
+  Vor dem WebSocket 503 mit `Retry-After` in Sekunden.
   `Retry-After` trägt nur `E_BUSY` (und `E_LOCKED`), nie `E_UNREACHABLE`; die Shell liest am Code,
   ob belegt ist, und am Header nur die Wartezeit, wenn er da ist. Gilt ab Vertragsfassung 1.3 (P9).
 - **Grenzen:** Eine Nummer zählt, bis sie wieder frei ist, auch beim Schließen: höchstens

@@ -492,10 +492,11 @@ const (
 	// tabs too (P8, v1.3). Send it only to peers that have P10.
 	CodeIdle Code = "E_IDLE"
 	// E_BUSY says the step met a held lock: the database kept it busy past
-	// its retries, another API holds the step, or another step holds the app
-	// or the backup on this machine (an activate, update or removal of the
-	// same app, a restore, a running backup; U48). Nothing is broken and the
-	// same request may work in a moment; the HTTP answer is 503 with
+	// its retries, another API holds the step, or another step on this
+	// machine holds the app or the backup when it is to be activated,
+	// deactivated, removed, backed up or restored (U48); an app channel to a
+	// held app answers E_UNREACHABLE (U52). Nothing is broken and the same
+	// request may work in a moment; the HTTP answer is 503 with
 	// Retry-After, a CLOSE carries none. Before P9 such a step read as
 	// E_UNREACHABLE or E_INTERNAL, so a busy database looked like a dead one
 	// (v1.3). Send it only to peers that have P10.
