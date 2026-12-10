@@ -346,8 +346,9 @@ func (m *Manager) hangup(app string) {
 // the grace over the cgroup that reason is gone, and a podman that hangs no
 // longer leaves the processes of an app the admin took back running. Only an
 // EndCgroup that fails - a task that survives cgroup.kill - stops the removal.
-// The warning comes only where tasks were there: the cgroup after a boot is
-// empty, and that is said by nobody.
+// The warning comes where a Stop failed or tasks were there: a Running that
+// cannot answer after a boot, over an empty cgroup, is the ordinary state and
+// is said by nobody (P382-2).
 //
 // After a cgroup.kill that met tasks, podman's own record still says running
 // until its next stop, which fails (125, "conmon exited prematurely") and only
@@ -369,13 +370,15 @@ func (m *Manager) halt(ctx context.Context, app string) error {
 		running, err = m.d.Engine.Running(ctx, name)
 		return err
 	})
+	var stopErr error
 	if err == nil && running {
-		err = within(ctx, func(ctx context.Context) error { return m.d.Engine.Stop(ctx, name) })
+		stopErr = within(ctx, func(ctx context.Context) error { return m.d.Engine.Stop(ctx, name) })
+		err = stopErr
 	}
 	tasks := 0
 	if err != nil {
 		var terr error
-		if tasks, terr = m.d.Sys.TermCgroup(name); tasks > 0 || terr != nil {
+		if tasks, terr = m.d.Sys.TermCgroup(name); stopErr != nil || tasks > 0 || terr != nil {
 			m.log().Warn("podman did not stop the app; its tasks got SIGTERM over its cgroup, and what stayed is killed",
 				"app", app, "tasks", tasks, "reason", reasonFor(errors.Join(err, terr)))
 		}

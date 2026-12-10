@@ -400,6 +400,25 @@ func TestAStopAndACgroupThatBothFailStopTheRemoval(t *testing.T) {
 	}
 }
 
+// A Stop that fails over a cgroup that holds nothing - the tasks went before
+// the deadline, or never were - is said all the same (P382-2): podman failed,
+// and that is worth a line even where nothing was left to end.
+func TestAStopThatFailsOverAnEmptyCgroupIsSaid(t *testing.T) {
+	b := newBox()
+	b.rows[testApp], b.running, b.fail = installed(), true, "Stop"
+	var buf bytes.Buffer
+	d := b.deps()
+	d.Log = slog.New(slog.NewTextHandler(&buf, nil))
+	if _, err := removeWith(t, d, core.ActDeactivate, false); err != nil {
+		t.Fatal(err)
+	}
+	wantTrail(t, b, "PutApp", "Hangup", "Running", "Stop", "TermCgroup", "EndCgroup")
+	if got := buf.String(); !strings.Contains(got, "level=WARN") || !strings.Contains(got, "did not stop") ||
+		!strings.Contains(got, "tasks=0") {
+		t.Fatalf("journal %q", got)
+	}
+}
+
 // After a boot podman cannot answer for an app no channel opened yet (its
 // runtime directory is a tmpfs). That must not hold a deactivation up: the
 // cgroup needs nobody's answer. Its cgroup is empty then, so TermCgroup finds
