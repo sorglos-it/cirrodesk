@@ -10,14 +10,14 @@ Die Liste vom 20.11.2026 gilt für `d359b96a` (#252). Seitdem kamen 81 Pull Requ
 #335 außer #308 und #314 (beide offen) vom 06.12. bis 01:01 am 07.12.; #322 ging in #329 auf.
 Gemessen ist an `main` `c5b39efb` (Merge von #335, 2035 Commits), an ulh und auf GitHub; jede
 Zeilenangabe unten gilt für diesen Stand. Die Nummern vom 20.11. bleiben, neue Zeilen zählen weiter
-(A31–A34, U20–U52). Die Abschnitte ab „Stand am 20.11.2026" bleiben als Geschichte stehen.
+(A31–A34, U20–U53). Die Abschnitte ab „Stand am 20.11.2026" bleiben als Geschichte stehen.
 
 **Das Wichtigste**
 
 - **Die Liste vom 20.11. ist fast abgearbeitet.** Von ihren 69 Zeilen sind 53 zu (am 20.11.: 22),
   10 teilweise und 6 offen; „zu" heißt wie dort: im Code. Offen sind die vier Zeilen, die nur Thomas
-  schließen kann (S1, S3, S4, S10), A18 (nur an der Anlage) und U18 (gewollt); P9 (U7) ist seit #337 teilweise. Neu sind 37
-  Zeilen: sechs halten auf (A31–A34, U37, U39), 31 stören (U20–U36, U38, U40–U52). U19, am 20.11. nur eine Notiz, steht
+  schließen kann (S1, S3, S4, S10), A18 (nur an der Anlage) und U18 (gewollt); P9 (U7) ist seit #337 teilweise. Neu sind 38
+  Zeilen: sechs halten auf (A31–A34, U37, U39), 32 stören (U20–U36, U38, U40–U53). U19, am 20.11. nur eine Notiz, steht
   jetzt in der Tabelle.
 - **Beim Nutzer ist davon nichts.** Das letzte Release ist 0.2.2 vom 23.10.2026 (`gh release list`),
   und unter `apps/cli-ulh/` ist ulh-`main` seit dem 07.11. unverändert. Alles liegt in `main` und auf
@@ -181,6 +181,7 @@ ulh-Pfade liegen unter `apps/cli-ulh/`; `cdu:` = ulh-Zweig `cd-umbenennung` `0af
 | U50 | **neu.** Untätige Sitzungen fallen vermutlich hinter Apache: Nach dem ersten Rahmen hat eine Sitzung keine Uhr und keinen Ping, und der Balancer gibt eine Verbindung nach seiner Leerlaufgrenze auf (`timeout=65`; welche Zahl wirklich gilt, ist nicht gemessen). Abhilfe: Die API pingt jeden Sitzungslink, unter dem Vertrag; Browser antworten selbst. Vorher wird in der CI mit echtem Apache gemessen. | `api/link/link.go:98-105`; `apps/server-controller/templates/apache-apis.conf.tmpl:14` | Plan offen (cd-web-apache) · API, tools |
 | U51 | **neu.** `ForCode` legt `E_TIMEOUT` und `E_UNREACHABLE` beide auf `NodeAway` („Der Rechner für diese Aktion ist gerade nicht verbunden.“). Ein verbundener Rechner, der nur schweigt, steht dadurch falsch im Audit. Abhilfe: ein eigener Grund für `E_TIMEOUT`, ohne Web-Teil. | `api/reason/reason.go:104,199-200` | cd-zaehler, nach U34 · API |
 | U52 | **neu.** Ein App-Kanal zu einer gehaltenen App antwortet `E_UNREACHABLE` mit `ReasonRestoring` („Die Daten der App werden gerade aus einer Sicherung zurückgeholt.“). Die Sperre ist aber `appGuard`, und auch ein Aktivieren, Aktualisieren oder Entfernen hält sie; dann stimmt der Satz nicht. | `ctl/serve/app.go:219-223`; `ctl/serve/reason.go:61`; `ctl/node/run.go:860-866` | cd-wire, nach U48 · Controller |
+| U53 | **neu.** Nach `cgroup.kill` bleibt der Eintrag der App in podman auf `running`. Das nächste `podman stop` scheitert mit 125 („conmon exited prematurely“), darum scheitert das erste Aktivieren oder das `rm` nach `halt` einmal; der zweite Versuch geht durch. Gemessen von cd-sicherung in #382 (WSL, podman 5.4.2). Ein Rückschritt ist das nicht: Vorher scheiterte das Entfernen bei klemmendem podman jedes Mal. | #382 (Zug 51): `ctl/runtime/cgroup.go`, `ctl/install/remove.go` | cd-ctl, im Plan von U46 · Controller |
 
 ### Nur an der Anlage messbar
 
@@ -234,7 +235,8 @@ mehrere Teile oder eine Vertragsänderung.
   mit echtem Apache messen). Erledigt: A32 (#350), U39 (#359), U26 (#363), U36 und U45 (#356),
   U42 (#358), U32 (#371).
 - **Controller:** in dieser Reihenfolge: `halt` und ein hängendes podman, U47, ist #382 (cd-sicherung), dann Grenzen für
-  die Schritte des Entfernens, U46 (cd-ctl, mit `core.RemoveWait` und der Notiz aus U49) · `E_BUSY` statt `E_LIMIT` bei
+  die Schritte des Entfernens, U46 (cd-ctl, mit `core.RemoveWait`, der Notiz aus U49 und dem
+  zweiten Versuch aus U53) · `E_BUSY` statt `E_LIMIT` bei
   einer gehaltenen Sperre, U48, ist #381 (cd-wire; Controller, Vertrag, API und Web in einem PR), danach der Satz zu
   einer gehaltenen App, U52 (cd-wire). Erledigt: U37 (#349), A22 (3) und (4) samt
   U31 (2) (#348), U38 (#357), U44 (#368), U40 (#369), U23 (#372).
@@ -255,7 +257,7 @@ mehrere Teile oder eine Vertragsänderung.
 und der Code von `c5b39efb`, für die Nachträge vom 07.12. der von `264c6c20` samt den Anleitungen
 dieses Nachtrags, für U37, U10, S9 und U35 und für U21, U31, U33 und U38 der von `3af9db58`, für A22 (2) der von `4a1fdfe4` (Merge von #346; derselbe
 Baum `11d03947` wie Zug 39, dessen Lauf 47746650207 grün war), für die Zeilenangaben auf
-`docs/sicherungsziel-einhaengen.md` deren Fassung aus diesem Nachtrag, für die Züge 40 und 41 (A32, U3, U7, U20 und die Fälle von U37), für U27, U28, U36, U39–U45, das HTML-Verbot, den Temp-Ordner und die Bau-Liste oben der von `fa2579e1` (Merge von #351), für Zug 42 der von `77fccb31` (Merge von #355), für die Züge 43 und 44 (A22, S12, U24–U26, U31, U38, U39, U41), U23, U28, U32, U36, U40, U42, U44, U45, das HTML-Verbot und die Bau-Liste oben der von `65ce39c8` (Merge von #362), für Zug 45 (A31 Schritt 2b, das HTML-Verbot) und U46 der von `15d4a9b3` (Merge von #367), für Zug 46 (A32, U28, U36, U42, U44, U45, den Temp-Ordner, die Mindestzahl) und U47–U49 der von `25eb0635` (Merge von #370), für die Züge 47 und 48 (U23, U40), U34 und U46–U51 der von `f6a3fcd4` (Merge von #374), für Zug 49 (U43) und U52 der von `aac0e52a` (Merge von #373), für Zug 50 (U28, U29, U32), U34, die Spalte „Wer“ und die Bau-Liste der von `a7af0b88` (Merge von #376), dazu `gh pr list` zum Kopf dieses PRs: Jede Pfad- und Zeilenangabe ist dort mit `git grep` oder `sed -n`
+`docs/sicherungsziel-einhaengen.md` deren Fassung aus diesem Nachtrag, für die Züge 40 und 41 (A32, U3, U7, U20 und die Fälle von U37), für U27, U28, U36, U39–U45, das HTML-Verbot, den Temp-Ordner und die Bau-Liste oben der von `fa2579e1` (Merge von #351), für Zug 42 der von `77fccb31` (Merge von #355), für die Züge 43 und 44 (A22, S12, U24–U26, U31, U38, U39, U41), U23, U28, U32, U36, U40, U42, U44, U45, das HTML-Verbot und die Bau-Liste oben der von `65ce39c8` (Merge von #362), für Zug 45 (A31 Schritt 2b, das HTML-Verbot) und U46 der von `15d4a9b3` (Merge von #367), für Zug 46 (A32, U28, U36, U42, U44, U45, den Temp-Ordner, die Mindestzahl) und U47–U49 der von `25eb0635` (Merge von #370), für die Züge 47 und 48 (U23, U40), U34 und U46–U51 der von `f6a3fcd4` (Merge von #374), für Zug 49 (U43) und U52 der von `aac0e52a` (Merge von #373), für Zug 50 (U28, U29, U32), U34, U53, die Spalte „Wer“ und die Bau-Liste der von `a7af0b88` (Merge von #376), dazu `gh pr list` zum Kopf dieses PRs: Jede Pfad- und Zeilenangabe ist dort mit `git grep` oder `sed -n`
 nachgesehen, jeder Testname mit `git grep`. ulh ist nur gelesen (`git log`, `git grep` in
 `Z:\GitHub\unknown-helper`, `gh api`). Was nur der Koordinator weiß, etwa der Plan
 von A31 und die Ursachen von A33 (cd-sicherung) und U32 (cd-zaehler), steht ohne weiteren Beleg da. **Nicht gemessen:** alles an der

@@ -132,7 +132,7 @@ das Blatt gibt den Stand vom 24.10. wieder und nennt dort noch `Updater: nil`.
    47732072200 auf `01a43354` war mit allen vier Fuzz-Teilen grün.
 4. **Offen:** #378, A31
    Schritt 3 (#379), die Notizen mit App nur an Verwalter (#380), U48 (#381) und U47 (#382). **Danach:** im Controller
-   U46 (cd-ctl, mit `core.RemoveWait`, nach U47) und der API-Teil von U49 (cd-dbknoten); U52 (cd-wire, nach U48); der
+   U46 samt U53 (cd-ctl, mit `core.RemoveWait`, nach U47) und der API-Teil von U49 (cd-dbknoten); U52 (cd-wire, nach U48); der
    Rest von U7 (cd-migrate); U34 und danach U51 (cd-zaehler); U50 (Plan, cd-web-apache). Seit der
    Fassung vor `25eb0635` in `main`: U38 (#357), U24, U25 und S12 (#354), A22 (3)
    und (4) samt U31 (2) (#348), U41 (#361), U39 (#359), U26 (#363), die letzte Prüfung in `pin.sh` (#364),
