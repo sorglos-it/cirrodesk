@@ -372,6 +372,57 @@ func TestParseLicenseResult(t *testing.T) {
 	}
 }
 
+func TestParseUninstallResult(t *testing.T) {
+	for _, c := range []struct {
+		body string
+		want int64
+	}{
+		{`{}`, 0}, // a controller that measured nothing, or one from before the member
+		{`{"keptData":5}`, 5},
+		{`{"keptData":0}`, 0},
+		{`{"keptData":9007199254740991}`, enc.MaxSafeInteger},
+		{` { "keptData" : 7 } `, 7},
+	} {
+		if got, err := ParseUninstallResult([]byte(c.body)); err != nil || got.KeptData != c.want {
+			t.Errorf("%s: got %+v, %v", c.body, got, err)
+		}
+	}
+	// Round trip: what Go writes is what it reads back, and 0 is written as {}.
+	for _, want := range []UninstallResult{{}, {KeptData: 3 << 20}} {
+		b, err := json.Marshal(want)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got, err := ParseUninstallResult(b); err != nil || got != want {
+			t.Errorf("%s: got %+v, %v", b, got, err)
+		}
+	}
+	if b, _ := json.Marshal(UninstallResult{}); string(b) != `{}` {
+		t.Errorf("nothing measured is %s, want {}", b)
+	}
+	bad := []struct{ name, body string }{
+		{"negative", `{"keptData":-1}`},
+		{"fraction", `{"keptData":1.5}`},
+		{"exponent", `{"keptData":1e3}`},
+		{"string", `{"keptData":"5"}`},
+		{"over enc.MaxSafeInteger", `{"keptData":9007199254740992}`},
+		{"largest int64", `{"keptData":9223372036854775807}`},
+		{"null", `{"keptData":null}`},
+		{"unknown member", `{"keptData":5,"x":1}`},
+		{"member in other case", `{"KeptData":5}`},
+		{"duplicate member", `{"keptData":5,"keptData":6}`},
+		{"not an object", `[5]`},
+		{"trailing data", `{} {}`},
+		{"empty", ``},
+		{"over MaxUninstallResult", `{"keptData":5}` + strings.Repeat(" ", MaxUninstallResult)},
+	}
+	for _, c := range bad {
+		if _, err := ParseUninstallResult([]byte(c.body)); err != ErrUninstallResult {
+			t.Errorf("%s: got %v, want %v", c.name, err, ErrUninstallResult)
+		}
+	}
+}
+
 func TestLicenseOf(t *testing.T) {
 	const issued = 1790000000
 	l := &store.License{Issued: issued, Expires: issued + 86400, Grace: 3600}
@@ -398,7 +449,7 @@ func TestLicenseOf(t *testing.T) {
 func TestResultsWithoutNull(t *testing.T) {
 	budget := enc.Budget{Size: 1 << 20, Items: map[string]int{"roles": trust.MaxRoles, "actions": 64, "rights": maxRights}}
 	for _, v := range []any{&Me{}, &DesktopApp{}, &UserInfo{}, &RoleRights{}, &LogEntry{}, &Pending{}, &SourceInfo{},
-		&CatalogResult{}, &InstalledApp{}, &UploadResult{}, &LicenseResult{}, &InstallKey{}, &UpdateInfo{},
+		&CatalogResult{}, &InstalledApp{}, &UploadResult{}, &LicenseResult{}, &UninstallResult{}, &InstallKey{}, &UpdateInfo{},
 		&UpdateInfo{Target: trust.AutoAPI, Node: "db-1", Mode: store.ModeSemi, Migrate: true}, &TrustResult{},
 		&PairCodeResult{}, &TOTPBegin{}, &Notice{}, &Transfer{}, &UIProof{}, &PendingAPI{}, &NodeInfo{}} {
 		b, err := json.Marshal(v)
@@ -1208,7 +1259,12 @@ func examples(t testing.TB) map[string]any {
 		"cd.users/pending": []Pending{{Name: "dienste", Key: bytes.Repeat([]byte{0xC1}, 32), Since: 1790000000}},
 		"cd.users/pending-api": []PendingAPI{{Node: "api-2", Noise: apiDH.Public, Sign: enc.Bytes(apiSign.Public().(ed25519.PublicKey)),
 			TLS: apiPin, URL: "wss://api-2.test:7443/tunnel", Since: 1790000000}},
-		"cd.users/log":         []LogEntry{{ID: "000102030405060708090a0b0c0d0e0f", Time: 1790000000, User: "ISEhISEhISEhISEhISEhIQ", Kind: LogTask, App: "cd.store", Action: "activate", Node: "ctl-1", Result: "ok"}},
+		"cd.users/log": []LogEntry{{ID: "000102030405060708090a0b0c0d0e0f", Time: 1790000000, User: "ISEhISEhISEhISEhISEhIQ", Kind: LogTask, App: "cd.store", Action: "activate", Node: "ctl-1", Result: "ok"},
+			// The three kinds of row a reader must not refuse (README, "Zeilen des Protokolls"):
+			// nobody ordered it, the API threw values away, and a code this build does not know.
+			{ID: "000102030405060708090a0b0c0d0e10", Time: 1790000100, User: LogUserSystem, Kind: LogStore, Result: "ok", Detail: "Abgleich mit dem Store"},
+			{ID: "000102030405060708090a0b0c0d0e11", Time: 1790000200, User: LogDropped, Kind: LogChannel, App: LogDropped, Action: LogDropped, Node: LogDropped, Result: LogDropped, Detail: LogDropped},
+			{ID: "000102030405060708090a0b0c0d0e12", Time: 1790000300, User: "ISEhISEhISEhISEhISEhIQ", Kind: LogChannel, App: "cd.store", Action: "activate", Node: "ctl-1", Result: "E_NEWCODE_2"}},
 		"cd.store/sources":     []SourceInfo{{ID: "global", Name: "CirroDesk Store", URL: "https://store.cd.test", Seq: 5, Checked: 1790000000}},
 		"cd.store/refresh":     []SourceInfo{{ID: "global", Name: "CirroDesk Store", URL: "https://store.cd.test", Seq: 5, Checked: 1790000000}},
 		"cd.store/catalog":     CatalogResult{Catalog: *f.catalog(t, uiCatalog(), f.global)},
@@ -1242,6 +1298,15 @@ func TestExamples(t *testing.T) {
 	for _, e := range examples["cd.users/log"].([]LogEntry) {
 		if !ValidLogID(e.ID) {
 			t.Errorf("log entry ID %q", e.ID)
+		}
+		// The grammar of the row, as the README gives it: a value is empty, the
+		// placeholder or what it normally is. The code is judged by the form a
+		// CLOSE has, known to this build or not.
+		one := func(s string, ok bool) bool { return s == "" || s == LogDropped || ok }
+		if !one(e.User, e.User == LogUserSystem || trust.ValidID(e.User)) || !one(e.App, wire.ValidAppID(e.App)) ||
+			!one(e.Action, wire.ValidName(e.Action)) || !one(e.Node, wire.ValidName(e.Node)) ||
+			!(e.Result == "ok" || e.Result == LogDropped || (wire.Close{Status: wire.StatusError, Code: wire.Code(e.Result)}).Validate() == nil) {
+			t.Errorf("log entry %s outside the grammar of the contract: %+v", e.ID, e)
 		}
 	}
 	for _, a := range examples["cd.desktop/apps"].([]DesktopApp) {
@@ -1571,6 +1636,27 @@ func FuzzParseLicenseResult(f *testing.F) {
 		}
 		back, err := ParseLicenseResult(out)
 		if err != nil || back != r {
+			t.Fatalf("%q -> %s: %+v, %v", b, out, back, err)
+		}
+	})
+}
+
+func FuzzParseUninstallResult(f *testing.F) {
+	f.Add([]byte(`{}`))
+	f.Add([]byte(`{"keptData":5}`))
+	f.Add([]byte(`{"keptData":9007199254740991}`))
+	f.Fuzz(func(t *testing.T, b []byte) {
+		r, err := ParseUninstallResult(b)
+		if err != nil {
+			return
+		}
+		// What passes encodes to a result that passes again, unchanged.
+		out, err := json.Marshal(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		back, err := ParseUninstallResult(out)
+		if err != nil || back != r || r.KeptData < 0 {
 			t.Fatalf("%q -> %s: %+v, %v", b, out, back, err)
 		}
 	})

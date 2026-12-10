@@ -42,6 +42,9 @@ func backupNode(version string, cfg *config.Controller, st *state.Store, engine 
 			"dir", cbackup.Dir, "err", err)
 		return nil
 	}
+	if open, err := s.OpenToOthers(); err == nil && open {
+		slog.Warn("the backup folder may be written by its group or others, who could remove or replace runs", "dir", cbackup.Dir)
+	}
 	n := wireBackup(s, version, cfg, st, engine, node, start)
 	if err := n.Clean(); err != nil {
 		slog.Warn("what a stopped backup left could not be removed", "dir", cbackup.Tmp, "err", err)
@@ -71,7 +74,11 @@ func wireBackup(s *sbackup.Store, version string, cfg *config.Controller, st *st
 			}
 			return engine.Stop(ctx, name)
 		},
-		Start:    start,
+		Start: start,
+		// The key a boot gives an active app (RestoreConfig, rc.Unlock).
+		Unlock: func(ctx context.Context, app string) error {
+			return ctrlrt.UnlockData(ctx, app, cfg.DBKey.Bytes())
+		},
 		Chown:    goruntime.GOOS == "linux" && os.Geteuid() == 0,
 		Locks:    &cbackup.Locks{},
 		Tmp:      cbackup.Tmp,

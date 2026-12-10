@@ -95,6 +95,8 @@ f; tpm2_policysigned -S sess.ctx -c stick.ctx -g sha384 -t 0 -x -s real.sig -f e
 f; tpm2_load -C "$P" -u seal.pub -r seal.priv -c seal.ctx >/dev/null
 f; out=$(tpm2_unseal -c seal.ctx -p "session:sess.ctx")
 f; tpm2_flushcontext sess.ctx >/dev/null
+# The echo can fail (stdout closed, EPIPE); the || branch then ran before and still runs.
+# shellcheck disable=SC2015
 [ "$out" = "TEST-DEK" ] && echo "   GEOEFFNET: $out" || { echo "   FEHLER: $out"; exit 1; }
 
 echo "5 Replay: dieselbe Signatur in einer neuen Sitzung"

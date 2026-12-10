@@ -80,13 +80,16 @@ LC_ALL=C
 TZ=UTC
 export LC_ALL TZ
 
-self=$(CDPATH= cd -- "$(dirname -- "$0")" && pwd)
+self=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd)
 
 die() {
 	echo "pack-release: $1" >&2
 	exit 1
 }
 
+# Both are tests (or checks) and the || branch is meant to run when either one fails: it is a guard,
+# not an if/else.
+# shellcheck disable=SC2015
 [ $# -ge 2 ] && [ $# -le 3 ] || die "usage: pack-release.sh <ref> <seq> [outdir]"
 ref=$1
 seq=$2
@@ -164,6 +167,9 @@ gate() {
 		g_patch=${g_patch%%.*}
 		;;
 	esac
+	# Both are tests (or checks) and the || branch is meant to run when either one fails: it is a guard,
+	# not an if/else.
+	# shellcheck disable=SC2015
 	check_part "$g_major" && check_part "$g_minor" && check_part "$g_patch" || badversion "$1" "$2"
 	if [ -n "$g_build" ]; then
 		check_part "$g_build" || badversion "$1" "$2"
@@ -192,7 +198,7 @@ prog_controller=$(program server-controller) || exit 1
 
 out=${3:-dist/release/$version}
 mkdir -p -- "$out" || die "cannot create $out"
-out=$(CDPATH= cd -- "$out" && pwd)
+out=$(CDPATH='' cd -- "$out" && pwd)
 work=$(mktemp -d) || die "mktemp failed"
 trap 'rm -rf -- "$work"' EXIT
 trap 'exit 1' HUP INT TERM

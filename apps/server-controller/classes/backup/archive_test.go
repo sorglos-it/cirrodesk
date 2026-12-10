@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"errors"
 	"io"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -29,6 +30,27 @@ func openRoot(t *testing.T, dir string) *os.Root {
 	}
 	t.Cleanup(func() { r.Close() })
 	return r
+}
+
+// openUp gives every folder under dir its rights back before t.TempDir
+// removes it: Unpack keeps a folder of mode 0o000 as the app had it, and
+// without root nobody can list it to delete what it holds. Call it right
+// after t.TempDir, so that it runs before the removal. WalkDir reads every
+// entry with Lstat, so a link is never followed, and it lists a folder only
+// after the chmod here.
+func openUp(t *testing.T, dir string) {
+	t.Helper()
+	t.Cleanup(func() {
+		filepath.WalkDir(dir, func(p string, d fs.DirEntry, err error) error {
+			if err == nil && d.Type().IsDir() {
+				err = os.Chmod(p, 0o700)
+			}
+			if err != nil && !errors.Is(err, fs.ErrNotExist) {
+				t.Errorf("opening %s up again: %v", p, err)
+			}
+			return nil
+		})
+	})
 }
 
 // entry is one entry of an archive built by hand, as an attacker would.
@@ -156,6 +178,36 @@ func TestUnpackWritesANameOfTheStoreLikeAnyData(t *testing.T) {
 		".local/share/containers/storage/x": "x", ".config/containers/storage.conf": "y"})
 }
 
+// A folder the app left without any right comes back without any right - the
+// app's root in the container still gets in, and the controller swaps it as
+// root - but the special bits never come back: no restore writes a setuid
+// file or folder. Its content is there.
+func TestUnpackKeepsAFolderWithoutRights(t *testing.T) {
+	dst := t.TempDir()
+	openUp(t, dst)
+	dir := entry{h: tar.Header{Name: "a/", Typeflag: tar.TypeDir, Mode: 0o7000}}
+	if err := Unpack(bytes.NewReader(tarOf(t, dir, file("a/b", "Daten"))), openRoot(t, dst), nil, false); err != nil {
+		t.Fatal(err)
+	}
+	st, err := os.Lstat(filepath.Join(dst, "a"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if special := st.Mode() & (fs.ModeSetuid | fs.ModeSetgid | fs.ModeSticky); special != 0 {
+		t.Errorf("a has the special bits %v", special)
+	}
+	if runtime.GOOS != "windows" && st.Mode().Perm() != 0 {
+		t.Errorf("a is %v, want no right at all", st.Mode().Perm())
+	}
+	// Opened up here, so that a test without root can read what is inside.
+	if err := os.Chmod(filepath.Join(dst, "a"), 0o700); err != nil {
+		t.Fatal(err)
+	}
+	if b, err := os.ReadFile(filepath.Join(dst, "a", "b")); err != nil || string(b) != "Daten" {
+		t.Errorf("a/b: %q, %v", b, err)
+	}
+}
+
 func TestMapperWithOtherNumbers(t *testing.T) {
 	from := IDs{UID: 1001, GID: 1002, SubUID: 524288, SubGID: 589824}
 	to := IDs{UID: 2001, GID: 2002, SubUID: 655360, SubGID: 720896}
@@ -180,7 +232,7 @@ func TestMapperWithOtherNumbers(t *testing.T) {
 // whose app user had other numbers; as root they get the numbers of this one.
 func TestUnpackOwnsWithOtherNumbers(t *testing.T) {
 	if runtime.GOOS != "linux" || os.Geteuid() != 0 {
-		t.Skip("chown needs root on Linux; this runs on the servers (CLAUDE.md, Tests)")
+		t.Skip("chown needs root on Linux; the root job of CI must run it (tools/ci-must-run-root.txt)")
 	}
 	from := IDs{UID: 1001, GID: 1001, SubUID: 524288, SubGID: 524288}
 	to := IDs{UID: 2001, GID: 2001, SubUID: 655360, SubGID: 655360}
@@ -218,6 +270,7 @@ func FuzzUnpack(f *testing.F) {
 	f.Add(b.Bytes())
 	f.Fuzz(func(t *testing.T, in []byte) {
 		base := t.TempDir()
+		openUp(t, base)
 		app := filepath.Join(base, "app")
 		if err := os.Mkdir(app, 0o700); err != nil {
 			t.Fatal(err)

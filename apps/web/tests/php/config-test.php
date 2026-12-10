@@ -10,8 +10,10 @@ declare(strict_types=1);
 // It needs nothing but PHP: no npm, no browser, no API.
 
 require_once __DIR__ . '/../../classes/Config.php';
+require_once __DIR__ . '/../../classes/Page.php';
 
 use CirroDesk\Config;
+use CirroDesk\Page;
 use CirroDesk\Url;
 
 $root = dirname(__DIR__, 4);
@@ -115,8 +117,21 @@ printf("%-9s %d cases\n", 'robust', count($nasty) * 4);
 
 // --- Config against real files -------------------------------------------
 
-$tmp = sys_get_temp_dir() . '/cd-web-config-test';
-@mkdir($tmp, 0700, true);
+// A folder of this run's own: check.sh runs in several sessions at once, and
+// one fixed path let a run delete or overwrite the files another was reading.
+// A folder that cannot be made ends the run here, so it never writes into one
+// that is not its own.
+$tmp = sys_get_temp_dir() . '/cd-web-config-test-' . bin2hex(random_bytes(8));
+if (!mkdir($tmp, 0700)) {
+    fwrite(STDERR, "config-test: cannot make $tmp\n");
+    exit(1);
+}
+// Cleared on every way out, an uncaught throw included, and only this run's.
+register_shutdown_function(static function () use ($tmp): void {
+    @unlink($tmp . '/web.json');
+    @unlink($tmp . '/anchor.json');
+    @rmdir($tmp);
+});
 
 /**
  * Writes the two files and reports whether Config::load accepts them:
@@ -296,9 +311,51 @@ check('config', 'rp of the test files', true,
 check('config', 'anchor of the test files', true,
     $c->anchor === ['seq' => 1, 'hash' => 'pRy62CiEG12gvugmTUoTiCgidCSPo4u-4wInAHkFtGc']);
 
-@unlink($tmp . '/web.json');
-@unlink($tmp . '/anchor.json');
-@rmdir($tmp);
+// --- the language of the error pages -------------------------------------
+
+// Page::pickLang reads Accept-Language the way shell/lang.js pick does: the
+// order of weight, the primary subtag, English for what nobody has.
+$langs = [
+    ['', 'en'], ['de', 'de'], ['de-CH', 'de'], ['DE-at', 'de'], ['fr-FR,fr;q=0.9', 'fr'],
+    ['xx, it', 'it'], ['xx', 'en'], ['*', 'en'], ['en;q=0.5, es;q=0.9', 'es'],
+    ['de;q=0, fr', 'fr'], ['de;q=0', 'en'], ['it;q=0.8, es;q=0.8', 'it'],
+    ["de\r\nX: y", 'en'], ['d', 'en'], ['de-', 'en'], ['de;q=2, fr', 'fr'],
+    // The header is a stranger's text and has two limits, 512 bytes and 32
+    // offers: what lies behind either is not read.
+    [str_repeat('x,', 100) . 'fr', 'en'],
+    [str_repeat('x,', 32) . 'fr', 'en'],
+    [str_repeat('x,', 31) . 'fr', 'fr'],
+    ['xx;' . str_repeat('a', 600) . ',fr', 'en'],
+    ['fr' . str_repeat(' ', 600), 'fr'],
+    ['fr' . str_repeat(',', 100000), 'fr'],
+    // Rubbish in, English out, and never a failure.
+    ["\0\xff;;;,,,q=", 'en'], [';q=1,;q=1', 'en'], ['de;q=;', 'en'], ['de;q', 'de'], ['--,..,__', 'en'],
+    ['de;q=0.5;q=1, fr;q=0.9', 'de'], [str_repeat('de;', 200), 'de'],
+];
+foreach ($langs as [$header, $want]) {
+    check('lang', 'Accept-Language ' . json_encode($header), true, Page::pickLang($header) === $want);
+}
+printf("%-9s %d cases\n", 'lang', count($langs));
+
+// fail() is public: a language that did not come out of pickLang must not reach
+// the attribute as it is, or the next caller with a value from outside has an
+// injection point.
+foreach (['"><x', "' onload='x", '<script>', "a\"b"] as $evil) {
+    ob_start();
+    Page::fail(500, 'x', $evil);
+    $out = (string)ob_get_clean();
+    check('lang', 'lang ' . json_encode($evil) . ' is masked in the attribute', true,
+        !str_contains($out, $evil) && str_contains($out, '<html lang="'));
+}
+
+// The sentence the shell shows for the same fault is the one the page shows.
+foreach (['de', 'en', 'es', 'fr', 'it'] as $l) {
+    $file = json_decode((string)file_get_contents(__DIR__ . '/../../public/assets/lang/' . $l . '-shell.json'), true);
+    check('lang', 'boot.notsetup in ' . $l, true, Page::sentence('notsetup', $l) === $file['boot.notsetup']);
+    foreach (['getonly', 'notfound', 'badrequest'] as $k) {
+        check('lang', $k . ' in ' . $l, true, Page::sentence($k, $l) !== '');
+    }
+}
 
 printf("\n%d passed, %d failed\n", $passed, $failed);
 exit($failed === 0 ? 0 : 1);

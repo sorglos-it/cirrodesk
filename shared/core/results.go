@@ -170,9 +170,26 @@ type LogEntry struct {
 	App    string `json:"app,omitempty"`
 	Action string `json:"action,omitempty"`
 	Node   string `json:"node,omitempty"`
-	Result string `json:"result"` // "ok" or a wire.Code
+	Result string `json:"result"` // "ok", LogDropped or a code of the form of a wire.Code, known or not (P10)
 	Detail string `json:"detail,omitempty"`
 }
+
+// Two values stand in a log row that are no ID, name or code, and every reader
+// of the row (the shell above all) has to take them: refusing one refuses the
+// whole page of 50 rows, and the log is the page an administrator opens when
+// something went wrong.
+const (
+	// LogUserSystem is the user of an entry nobody ordered: a store refresh, a
+	// licence that ran out, an automatic update. It is no valid user ID, but a
+	// login name may be spelled the same, which is why the shell shows it in
+	// words of its own.
+	LogUserSystem = "system"
+	// LogDropped stands in User, App, Action, Node, Result or Detail where the API
+	// threw away a value outside the grammar and wrote the row anyway. It is
+	// no valid ID, name or code, so it cannot be taken for a value a caller
+	// really sent.
+	LogDropped = "-"
+)
 
 var logID = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
@@ -250,6 +267,34 @@ func ParseLicenseResult(b []byte) (LicenseResult, error) {
 		return r, nil
 	}
 	return LicenseResult{}, ErrLicenseResult
+}
+
+// UninstallResult answers cd.store/controller/uninstall. KeptData is how
+// many bytes stay on the node with keepData: the whole data directory of the
+// app, what delete-data frees. 0, and so no member at all, means not measured
+// or nothing kept; a controller answers {} without keepData and where the
+// measuring failed. Only the API reads it, into InstalledApp.KeptData.
+type UninstallResult struct {
+	KeptData int64 `json:"keptData,omitzero"`
+}
+
+// MaxUninstallResult bounds an UninstallResult while it is decoded: the
+// largest number (enc.MaxSafeInteger) and its member name take 29 bytes.
+const MaxUninstallResult = 64
+
+// ErrUninstallResult reports a malformed UninstallResult.
+var ErrUninstallResult = errors.New("core: malformed uninstall result")
+
+// ParseUninstallResult checks the answer of cd.store/controller/uninstall: at
+// most MaxUninstallResult bytes of strict JSON (enc.Budget, so KeptData is at
+// most enc.MaxSafeInteger) and KeptData not negative. Every failure is
+// ErrUninstallResult.
+func ParseUninstallResult(b []byte) (UninstallResult, error) {
+	var r UninstallResult
+	if (enc.Budget{Size: MaxUninstallResult}).Decode(b, &r) != nil || r.KeptData < 0 {
+		return UninstallResult{}, ErrUninstallResult
+	}
+	return r, nil
 }
 
 // InstallKey answers cd.store/install-key; the admin gives it to the shop when buying.

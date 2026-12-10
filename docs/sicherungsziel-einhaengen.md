@@ -15,13 +15,16 @@ Alles unten tust du als root auf dem Rechner, den du sichern willst.
 
 ## 1. Vorbereiten: leere Ordner auf der Systemplatte entfernen
 
-Ulh legt `/var/backups/cd/controller` und `/var/backups/cd/api` auf der Systemplatte an. Hängst
-du das Gerät darüber ein, sind sie nur **verdeckt**, nicht weg. Fehlt das NAS später beim Start
-(`nofail`), landet die Sicherung still dort und füllt die Systemplatte; nur die Liste warnt.
-Entferne sie deshalb **vor** dem ersten Einhängen, wenn sie leer sind:
+Ulh legt bei der Installation `/var/backups/cd/controller` auf der Systemplatte an, auf einem
+Rechner, dessen API ihre Datenbank selbst hält (SQLite, `cd-all`), auch `/var/backups/cd/api`. Eine
+API auf MariaDB hat keinen eigenen Ordner: Ihre Daten sichert `cd-controller sicherung` auf den
+Datenbankservern. Hängst du das Gerät darüber ein, sind die Ordner nur **verdeckt**, nicht weg. Fehlt
+das NAS später beim Start (`nofail`), landet die Sicherung still dort und füllt die Systemplatte;
+nur die Liste warnt. Entferne sie deshalb **vor** dem ersten Einhängen, wenn sie leer sind:
 
 ```bash
-rmdir /var/backups/cd/controller /var/backups/cd/api
+rmdir /var/backups/cd/controller
+rmdir /var/backups/cd/api        # nur, wo es ihn gibt
 ```
 
 Dann scheitert ein Lauf ohne NAS laut, statt die Systemplatte zu füllen. (`rmdir` weigert sich bei
@@ -84,8 +87,12 @@ install -d -m 0700 /var/backups/cd/controller
 install -d -m 0700 -o <cd-api-Benutzer> /var/backups/cd/api
 ```
 
-(Nur auf einem Rechner mit API.) **Rechte:** CirroDesk prüft Besitzer und Modus des Ordners nicht;
-es legt darin als der Benutzer des Dienstes an (Lauf-Ordner `0700`, Dateien `0600`). Darum gilt:
+(Die zweite Zeile nur auf einem Rechner, dessen API SQLite hat. `<cd-api-Benutzer>` ist auf cd-all
+heute root: `cd-api` läuft dort ohne `User=`, U35 in `docs/was-fehlt.md`.) **Rechte:** CirroDesk
+prüft den Besitzer des Ordners nicht und lehnt keinen Modus ab. Neuere Fassungen melden
+Schreibrecht für Gruppe oder andere (Maske `0o022`) in einer Logzeile und mit einem Satz in der
+Meldung jedes Laufs; gesichert wird trotzdem. CirroDesk legt darin als der Benutzer des Dienstes an
+(Lauf-Ordner `0700`, Dateien `0600`). Darum gilt:
 Der Benutzer jedes Dienstes braucht Schreibrecht auf **seinem** Unterordner und mindestens `x` auf
 `/var/backups/cd` selbst, sonst kommt er nicht bis dorthin. Sonst darf **niemand** Schreibrecht
 haben; empfohlen ist `0700` je Unterordner und `0755` für `/var/backups/cd`.
@@ -111,7 +118,7 @@ Teste es einmal, bevor du dich darauf verlässt:
 cd-controller sicherung
 ```
 
-Bei einem Rechner mit API zusätzlich `cd-api sicherung`. Danach liegt unter
+Bei einem Rechner, dessen API SQLite hat, zusätzlich `cd-api sicherung`. Danach liegt unter
 `/var/backups/cd/controller/` (bzw. `api/`) ein neuer Ordner mit `LIESMICH.txt`.
 
 ## 4. Prüfen, dass die Warnung weg ist
@@ -147,11 +154,11 @@ richtigen verwahrten Schlüssel findest.
   selbst, sie können die letzten Schreibvorgänge der alten Datenbank enthalten.
 - `cd-api restore <Lauf>`: stellt nur die **eigene SQLite** der API wieder her. Die API muss
   gestoppt sein, und eine schon vorhandene andere Datenbank wird nie überschrieben (wie `state.db`).
-  Liegt neben der fehlenden Datenbank noch eine Journal-Datei (`api.db-wal` oder `api.db-shm`)
-  einer anderen Datenbank, lehnt der Befehl ebenfalls ab, denn SQLite würde sie auf die
-  zurückgelegte anwenden. Sie wird nie gelöscht, weil sie die letzten Schreibvorgänge jener
-  Datenbank enthalten kann: **verschiebe** beide Dateien an einen anderen Ort und rufe den Befehl
-  noch einmal auf.
+  Liegt neben der fehlenden Datenbank noch eine Journal-Datei einer anderen Datenbank (der Pfad
+  aus `db.path` in `/etc/cd/api.json` mit `-wal` oder `-shm` dahinter), lehnt der Befehl ebenfalls
+  ab, denn SQLite würde sie auf die zurückgelegte anwenden. Sie wird nie gelöscht, weil sie die
+  letzten Schreibvorgänge jener Datenbank enthalten kann: **verschiebe** beide Dateien an einen
+  anderen Ort und rufe den Befehl noch einmal auf.
 - `<Lauf>` ist der Ordnername, zum Beispiel `2026-12-06T121000Z`.
 - Container entstehen nicht aus der Sicherung. Nach dem Zurückspielen eines ganzen Rechners
   aktivierst du jede App in der Oberfläche erneut.

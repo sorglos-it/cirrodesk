@@ -1,4 +1,4 @@
-import { test, expect, signIn, expectDesktop, skipWithoutLogin } from "../fixtures/page.js";
+import { test, expect, expectDesktop, skipWithoutLogin, enterDesktop, sendNotice } from "../fixtures/page.js";
 
 // Getting through the desktop with the keyboard alone, and what a screen
 // reader is told. The people this is built for include the ones who never
@@ -9,9 +9,18 @@ import { test, expect, signIn, expectDesktop, skipWithoutLogin } from "../fixtur
 // dropped on the floor whenever the menu closed (W2); the fixing round made
 // the menu do what it says, and the cases at the foot of this file hold it
 // to that.
+// STILL ON THE STAND-IN, by name (A31); every other case runs on the real
+// session. These look INTO the Terminal's frame, which needs a signed
+// interface (step 5) and the terminal's stream (step 6) on the real session.
+const STAND_IN = new Set([
+  "the three buttons of a window are tab stops, and the app is the next one",
+  "everything the keyboard can reach shows a ring while it is there",
+  "starting an app puts the focus in the window it opened",
+]);
+
 test.beforeEach(async ({ shell }) => {
   await skipWithoutLogin(shell);
-  await signIn(shell);
+  await enterDesktop(shell, STAND_IN);
   await expectDesktop(shell);
 });
 
@@ -192,7 +201,9 @@ test("everything the keyboard can reach shows a ring while it is there", async (
 test("every control of the desktop has a name a screen reader can read", async ({ shell }) => {
   await shell.getByRole("button", { name: "Start" }).click();
   await shell.getByRole("menuitem", { name: "Terminal", exact: true }).click();
-  await shell.evaluate(() => window.__cdSendNotice("warn", "Eine Meldung."));
+  expect(await sendNotice(shell, "warn", "Eine Meldung.")).toEqual({ ok: true, code: "" });
+  // The notice comes over the link; its close button has to be there to count.
+  await expect(shell.getByRole("status")).toHaveText("Eine Meldung.");
   await shell.getByRole("button", { name: "Start" }).click();
   const nameless = await shell.evaluate(() => {
     const out = [];
@@ -261,13 +272,10 @@ test("the place a notice appears in can be found before there is a notice", asyn
   })).toEqual({ display: "block", visibility: "visible", height: 0 });
   // And it is the same element that carries the notice a moment later - not
   // a second one built when the news arrives.
-  const mark = await shell.evaluate(() => {
-    document.querySelector(".status").dataset.mark = "one";
-    window.__cdSendNotice("warn", "Eine Meldung.");
-    return document.querySelector(".status").dataset.mark;
-  });
-  expect(mark).toBe("one");
+  await shell.evaluate(() => { document.querySelector(".status").dataset.mark = "one"; });
+  expect(await sendNotice(shell, "warn", "Eine Meldung.")).toEqual({ ok: true, code: "" });
   await expect(shell.getByRole("status")).toHaveText("Eine Meldung.");
+  expect(await shell.evaluate(() => document.querySelector(".status").dataset.mark)).toBe("one");
 });
 
 test("Escape gives the focus back to the button the menu was opened with", async ({ shell }) => {

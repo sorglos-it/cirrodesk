@@ -55,6 +55,7 @@ func (s *Server) license(ctx context.Context, list *trust.List, d access.Decisio
 	if list == nil {
 		return nil, refuse(wire.CodeInternal)
 	}
+	before := s.allowed(ctx, a)
 	res, err := license.Keep(ctx, s.d.State, list, list.Installation, a.ID, a.Store, env, s.now())
 	switch {
 	case errors.Is(err, license.ErrVerify):
@@ -62,5 +63,23 @@ func (s *Server) license(ctx context.Context, list *trust.List, d access.Decisio
 	case err != nil:
 		return nil, refuse(wire.CodeInternal)
 	}
+	// Only the turn from "may not" to "may" is told. The API hands on the
+	// newest licence at every hello, so the same licence arrives again and
+	// again; telling every one of them would start an app that already runs.
+	// A "could not be read" before counts as "may not": telling once too
+	// often costs a look under the guard, telling once too seldom leaves a
+	// paid app off.
+	if !before && s.d.Relicensed != nil && s.allowed(ctx, a) {
+		s.d.Relicensed(a.ID)
+	}
 	return res, nil
+}
+
+// allowed is Deps.Licensed with "could not be read" and "not wired" as no.
+func (s *Server) allowed(ctx context.Context, a dbapi.App) bool {
+	if s.d.Licensed == nil {
+		return false
+	}
+	ok, err := s.d.Licensed(ctx, a)
+	return err == nil && ok
 }

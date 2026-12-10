@@ -149,6 +149,17 @@ func (j *Join) Accept(w http.ResponseWriter, r *http.Request) {
 		// answer about any row, so it runs out alike for a hash that exists
 		// and one that never did. TestAcceptSaysNothingAboutWhetherACodeExists
 		// holds that with the store calls, the headers and the body.
+		//
+		// Since P9 a store that spent its retries (dbapi.ErrBusy) is busy
+		// here too, and that is no oracle either, for the reason login/start
+		// gives at its nonce: busy is a state of the installation, not of the
+		// row. OncePeek is a bare read -- a SELECT without FOR UPDATE, no row
+		// lock taken -- so what holds it is a lock on the file (SQLite) or a
+		// node that is not ready (MariaDB), alike for a hash that names a code
+		// and one that does not. And no MAC is checked yet: whoever asks
+		// learns nothing of a secret. The answer counts no miss either --
+		// once.Miss stands behind the MAC, and this arm returns before it.
+		// TestAcceptAnswersABusyPeekBusyAndCountsNoMiss holds both.
 		if httpapi.IsBusy(err) {
 			httpapi.FailCoded(w, wire.CodeBusy, err)
 			return

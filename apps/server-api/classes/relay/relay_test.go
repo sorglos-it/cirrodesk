@@ -8,7 +8,11 @@ import (
 	"testing"
 	"time"
 
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/audit"
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/link"
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/reason"
 	"github.com/sorglos-it/cirrodesk/shared/core"
+	"github.com/sorglos-it/cirrodesk/shared/dbapi/memstore"
 	"github.com/sorglos-it/cirrodesk/shared/enc"
 	"github.com/sorglos-it/cirrodesk/shared/proof"
 	"github.com/sorglos-it/cirrodesk/shared/session"
@@ -716,6 +720,12 @@ func TestTheShellsCloseTravelsUnchanged(t *testing.T) {
 	// A CLOSE of the shell is passed on as it stands, and a CLOSE with status
 	// ok is the case that catches the obvious shortcut: a relay that carries
 	// only the code has no code to carry here and would invent one.
+	//
+	// The shell gets exactly one CLOSE back, status ok, and its number is free
+	// afterwards. Until U39 this case said the opposite -- "the shell hears
+	// nothing back" -- and the contract asks for an answer to every CLOSE
+	// (shared/README.md, "Schließen"): without it the number stayed taken, and
+	// a session ran out of numbers after wire.MaxSessionChannels windows.
 	for _, want := range []wire.Close{{Status: wire.StatusOK}, wire.Error(wire.CodeExit)} {
 		rl := newRelay()
 		sh, hop := newShell(), newHop(wire.MaxTunnelChannels)
@@ -740,11 +750,100 @@ func TestTheShellsCloseTravelsUnchanged(t *testing.T) {
 		if got != want {
 			t.Errorf("CLOSE on the tunnel %+v, want %+v", got, want)
 		}
-		// The shell said it, so the shell hears nothing back.
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the channel was still running after 5 s")
+		}
+		var answers []ev
 		for _, ev := range sh.events() {
 			if ev.kind == "closecode" || ev.kind == "close" {
-				t.Errorf("the shell was answered with %+v %q", ev.cl, ev.code)
+				answers = append(answers, ev)
 			}
+		}
+		if len(answers) != 1 || answers[0].kind != "close" ||
+			answers[0].cl != (wire.Close{Status: wire.StatusOK}) {
+			t.Errorf("the shell was answered with %+v, want one CLOSE with status ok", answers)
+		}
+		if _, ok := sh.tbl.Get(c.Num); ok {
+			t.Errorf("number %d is still taken in the session table", c.Num)
+		}
+	}
+}
+
+func TestTheShellsCloseIsAnsweredBeforeTheTunnel(t *testing.T) {
+	// The shell first, then the tunnel: the controller here never answers the
+	// CLOSE on the tunnel, so endHop waits the whole drain. The shell's answer
+	// must not wait with it.
+	rl := &Relay{Drain: 10 * time.Second}
+	sh, hop := newShell(), newHop(wire.MaxTunnelChannels)
+	fw := forwarded(t, rawOpen(t, "vendor.app", "main", "run", true), "c1")
+	c := sh.channel(t)
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	done := make(chan wire.Code, 1)
+	go func() { done <- rl.ForwardRaw(ctx, sh, c, hop, fw) }()
+	hop.await(t, "open")
+	hop.send(grant(wire.MinWindow, handshake()))
+	sh.await(t, "grant")
+	payload, err := json.Marshal(wire.Close{Status: wire.StatusOK})
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	sh.send(t, c, wire.Frame{Type: wire.TypeClose, Channel: c.Num, Payload: payload})
+	hop.await(t, "close")
+	// await gives up after 5 s, half the drain: an answer that waits for
+	// endHop is not there by then.
+	if e := sh.await(t, "close"); e.cl != (wire.Close{Status: wire.StatusOK}) {
+		t.Fatalf("the shell was answered with %+v", e.cl)
+	}
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the channel did not end with its context")
+	}
+}
+
+func TestTheShellCanCloseMoreChannelsThanItMayHold(t *testing.T) {
+	// Twice wire.MaxSessionChannels rounds of "open, the shell closes", each
+	// on a number of its own, in one session table. A number the relay never
+	// gives back makes the table refuse round wire.MaxSessionChannels+1 with
+	// ErrLimit -- which in browser.Session ends the whole link, not only the
+	// channel.
+	rl := newRelay()
+	sh, hop := newShell(), newHop(wire.MaxTunnelChannels)
+	fw := forwarded(t, rawOpen(t, "vendor.app", "main", "run", true), "c1")
+	payload, err := json.Marshal(wire.Close{Status: wire.StatusOK})
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	for i := range 2 * wire.MaxSessionChannels {
+		// A fresh recorder per round, because await takes the first event of
+		// a kind it ever saw. The last round's channel has ended (done below),
+		// so nothing writes into the old one any more.
+		sh.recorder, hop.recorder = newRecorder(), newRecorder()
+		c, err := sh.tbl.Open(uint32(i+1), wire.DefaultWindow)
+		if err != nil {
+			t.Fatalf("round %d: the session table refused a number: %v", i+1, err)
+		}
+		done := make(chan wire.Code, 1)
+		go func() { done <- rl.ForwardRaw(context.Background(), sh, c, hop, fw) }()
+		o := hop.await(t, "open")
+		g := grant(wire.MinWindow, handshake())
+		g.Channel = o.num
+		hop.send(g)
+		sh.await(t, "grant")
+		sh.send(t, c, wire.Frame{Type: wire.TypeClose, Channel: c.Num, Payload: payload})
+		hc := hop.await(t, "close")
+		hop.send(wire.Frame{Type: wire.TypeClose, Channel: hc.num, Payload: payload})
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatalf("round %d: the channel was still running after 5 s", i+1)
+		}
+		if _, ok := sh.tbl.Get(c.Num); ok {
+			t.Fatalf("round %d: number %d is still taken", i+1, c.Num)
 		}
 	}
 }
@@ -982,5 +1081,219 @@ func TestACloseReadBeforeTheReaderNotedItFreesTheNumberAtOnce(t *testing.T) {
 	}
 	if n := hop.tbl.Count(); n != 0 {
 		t.Fatalf("tunnel channels %d, want 0", n)
+	}
+}
+
+// lineUser is a user ID of the right form for the audit log.
+const lineUser = "ISEhISEhISEhISEhISEhIQ"
+
+// logged runs one forwarded channel as Forward does -- forwardRaw, then the
+// one line through logChannel -- into a real log on memstore. The function it
+// returns waits for the channel to end and answers that line; it fails unless
+// the log holds exactly one.
+func logged(rl *Relay, sh *fakeShell, c *link.Channel, hop *fakeHop,
+	fw Forwarded) func(*testing.T) core.LogEntry {
+	rl.Log = &audit.Log{DB: memstore.New(), Now: func() int64 { return 1790000000 }}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		_, code, why := rl.forwardRaw(context.Background(), sh, c, hop, fw)
+		rl.logChannel(context.Background(), lineUser, fw.Open.App, fw.Open.Action, fw.Node,
+			code, why)
+	}()
+	return func(t *testing.T) core.LogEntry {
+		t.Helper()
+		select {
+		case <-done:
+		case <-time.After(5 * time.Second):
+			t.Fatal("the channel was still running after 5 s")
+		}
+		rows, err := rl.Log.Query(context.Background(), core.LogQuery{Limit: 10})
+		if err != nil || len(rows) != 1 {
+			t.Fatalf("query: %v, %d lines, want 1: %+v", err, len(rows), rows)
+		}
+		if rows[0].Kind != core.LogChannel {
+			t.Fatalf("line of kind %q, want %q", rows[0].Kind, core.LogChannel)
+		}
+		return rows[0]
+	}
+}
+
+// wantLine compares the result and the detail of a channel's line.
+func wantLine(t *testing.T, e core.LogEntry, result string, why reason.Reason) {
+	t.Helper()
+	if e.Result != result || e.Detail != string(why) {
+		t.Errorf("line result %q detail %q, want %q and %q", e.Result, e.Detail, result, why)
+	}
+}
+
+// closeFrame is a CLOSE on the tunnel hop or on the shell's channel.
+func closeFrame(t *testing.T, num uint32, cl wire.Close) wire.Frame {
+	t.Helper()
+	payload, err := json.Marshal(cl)
+	if err != nil {
+		t.Fatalf("Marshal: %v", err)
+	}
+	return wire.Frame{Type: wire.TypeClose, Channel: num, Payload: payload}
+}
+
+// TestTheLineCarriesTheControllersClose: a CLOSE of the controller is told in
+// the line by its code, with reason.NodeRefused -- a code this build does not
+// know as well (U26) -- and "ok" by "ok" (U32).
+func TestTheLineCarriesTheControllersClose(t *testing.T) {
+	for _, tc := range []struct {
+		cl     wire.Close
+		result string
+		why    reason.Reason
+	}{
+		{wire.Error(wire.CodeForbidden), string(wire.CodeForbidden), reason.NodeRefused},
+		{wire.Error("E_NEWER_CODE"), "E_NEWER_CODE", reason.NodeRefused},
+		{wire.Close{Status: wire.StatusOK}, "ok", reason.None},
+	} {
+		rl := newRelay()
+		sh, hop := newShell(), newHop(wire.MaxTunnelChannels)
+		fw := forwarded(t, rawOpen(t, "vendor.app", "main", "run", true), "c1")
+		c := sh.channel(t)
+		line := logged(rl, sh, c, hop, fw)
+		hop.await(t, "open")
+		hop.send(grant(wire.MinWindow, handshake()))
+		sh.await(t, "grant")
+		hop.send(closeFrame(t, 1, tc.cl))
+		wantLine(t, line(t), tc.result, tc.why)
+	}
+}
+
+// TestTheShellsCodeStaysOutOfTheLine: the shell closes with E_EXIT, gets its
+// one CLOSE ok back (U39), and the line still says "ok" with no reason: the
+// grammar of the result has no room for a code of the shell.
+func TestTheShellsCodeStaysOutOfTheLine(t *testing.T) {
+	rl := newRelay()
+	sh, hop := newShell(), newHop(wire.MaxTunnelChannels)
+	fw := forwarded(t, rawOpen(t, "vendor.app", "main", "run", true), "c1")
+	c := sh.channel(t)
+	line := logged(rl, sh, c, hop, fw)
+	hop.await(t, "open")
+	hop.send(grant(wire.MinWindow, handshake()))
+	sh.await(t, "grant")
+	sh.send(t, c, closeFrame(t, 7, wire.Error(wire.CodeExit)))
+	wantLine(t, line(t), "ok", reason.None)
+	if answers := shellCloses(sh); len(answers) != 1 || answers[0].kind != "close" ||
+		answers[0].cl != (wire.Close{Status: wire.StatusOK}) {
+		t.Errorf("the shell was answered with %+v, want one CLOSE with status ok", answers)
+	}
+}
+
+// TestTheLineOfAFullTunnelIsTheAPIsOwn: a channel the API ends itself carries
+// its own code and the backstop of that code.
+func TestTheLineOfAFullTunnelIsTheAPIsOwn(t *testing.T) {
+	rl := newRelay()
+	sh, hop := newShell(), newHop(0)
+	fw := forwarded(t, rawOpen(t, "vendor.app", "main", "run", true), "c1")
+	line := logged(rl, sh, sh.channel(t), hop, fw)
+	wantLine(t, line(t), string(wire.CodeLimit), reason.ForCode(wire.CodeLimit))
+}
+
+// TestARefusalAfterTheShellClosedIsWhatTheLineSays: the shell closes before
+// the controller's first GRANT, and the controller then refuses. The line
+// carries the first code of the controller or of the API, never one of the
+// shell, so it says E_FORBIDDEN -- the refusal is what happened to the
+// channel, whatever the shell had given up on by then.
+//
+// It holds the path on which the shell closed before the GRANT, and not the
+// order of the switch in openAndPump: the shell's CLOSE is read only after
+// the first GRANT, so passOn is empty here. Two CLOSEs crossing after the
+// GRANT are a race, which no case here measures.
+func TestARefusalAfterTheShellClosedIsWhatTheLineSays(t *testing.T) {
+	rl := newRelay()
+	sh, hop := newShell(), newHop(wire.MaxTunnelChannels)
+	fw := forwarded(t, rawOpen(t, "vendor.app", "main", "run", true), "c1")
+	c := sh.channel(t)
+	line := logged(rl, sh, c, hop, fw)
+	hop.await(t, "open")
+	sh.send(t, c, closeFrame(t, 7, wire.Close{Status: wire.StatusOK}))
+	hop.send(closeFrame(t, 1, wire.Error(wire.CodeForbidden)))
+	wantLine(t, line(t), string(wire.CodeForbidden), reason.NodeRefused)
+}
+
+// TestTheLineOfAChannelTheAPIEndsIsTheAPIsOwn: a channel the API ends after
+// the OPEN went out carries the API's code with the backstop of that code,
+// and not NodeRefused: it was not the controller that said no, and the admin
+// must see which side ended it (review X7). Two ways there: a handshake in a
+// later GRANT, and a result over wire.MaxCallResult.
+func TestTheLineOfAChannelTheAPIEndsIsTheAPIsOwn(t *testing.T) {
+	for _, tc := range []struct {
+		code wire.Code
+		raw  func(*testing.T) []byte
+		hs   []byte
+		then func(*fakeHop)
+	}{
+		{wire.CodeProtocol, func(t *testing.T) []byte { return rawOpen(t, "vendor.app", "main", "run", true) },
+			handshake(), func(hop *fakeHop) { hop.send(grant(wire.MinWindow, handshake())) }},
+		{wire.CodeTooLarge, func(t *testing.T) []byte {
+			return rawOpen(t, core.AppStore, core.ServiceController, core.ActDeactivate, false)
+		}, nil, func(hop *fakeHop) { go feed(hop, wire.MaxCallResult+1) }},
+	} {
+		rl := newRelay()
+		sh, hop := newShell(), newHop(wire.MaxTunnelChannels)
+		sh.noCredit = true
+		fw := forwarded(t, tc.raw(t), "c1")
+		c := sh.channel(t)
+		line := logged(rl, sh, c, hop, fw)
+		hop.await(t, "open")
+		hop.send(grant(wire.MinWindow, tc.hs))
+		sh.await(t, "grant")
+		tc.then(hop)
+		wantLine(t, line(t), string(tc.code), reason.ForCode(tc.code))
+	}
+}
+
+// shellCloses returns every CLOSE the shell got, with or without a code.
+func shellCloses(sh *fakeShell) []ev {
+	var answers []ev
+	for _, e := range sh.events() {
+		if e.kind == "closecode" || e.kind == "close" {
+			answers = append(answers, e)
+		}
+	}
+	return answers
+}
+
+// TestCrossingClosesGiveTheShellOneClose: the shell and the controller close
+// after the GRANT, and the two CLOSEs cross. pump has passed the controller's
+// CLOSE to the shell, and that is its answer: the shell gets exactly one
+// CLOSE (shared/README.md, "Schließen"), and the line tells the refusal
+// (U32). Asking for the shell's CLOSE before the controller's in openAndPump
+// would send it an ok on top -- a second CLOSE, over which the shell may end
+// the whole session (review X2).
+//
+// The crossing is fixed, not timed: the fake puts the shell's CLOSE in while
+// pump is passing the controller's on, and waits until it has ended the other
+// direction (setPass cancels the ctx pump passes on with).
+func TestCrossingClosesGiveTheShellOneClose(t *testing.T) {
+	rl := newRelay()
+	sh, hop := newShell(), newHop(wire.MaxTunnelChannels)
+	fw := forwarded(t, rawOpen(t, "vendor.app", "main", "run", true), "c1")
+	c := sh.channel(t)
+	sh.crossing = func(ctx context.Context) {
+		sh.send(t, c, closeFrame(t, 7, wire.Close{Status: wire.StatusOK}))
+		select {
+		case <-ctx.Done():
+		case <-time.After(5 * time.Second):
+			t.Error("the shell's CLOSE did not end the other direction within 5 s")
+		}
+	}
+	line := logged(rl, sh, c, hop, fw)
+	hop.await(t, "open")
+	hop.send(grant(wire.MinWindow, handshake()))
+	sh.await(t, "grant")
+	refusal := wire.Error(wire.CodeForbidden)
+	hop.send(closeFrame(t, 1, refusal))
+	wantLine(t, line(t), string(wire.CodeForbidden), reason.NodeRefused)
+	if sh.crossing != nil {
+		t.Fatal("the CLOSEs never crossed; the case measured nothing")
+	}
+	if answers := shellCloses(sh); len(answers) != 1 || answers[0].kind != "close" ||
+		answers[0].cl != refusal {
+		t.Errorf("the shell got %+v, want only the controller's CLOSE %+v", answers, refusal)
 	}
 }

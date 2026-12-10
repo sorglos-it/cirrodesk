@@ -6,6 +6,7 @@ import (
 	"errors"
 	"io"
 	"testing"
+	"time"
 
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/audit"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/reason"
@@ -386,4 +387,73 @@ func channelEntry(entries []core.LogEntry, app, action string) (core.LogEntry, b
 		}
 	}
 	return core.LogEntry{}, false
+}
+
+// TestTheShellCanCloseMoreCoreChannelsThanItMayHold is the regression case of
+// U39 for core channels: twice wire.MaxSessionChannels rounds of "open, the
+// shell closes at once", before and after the API's GRANT, each on a number
+// of its own. Every round gets exactly one CLOSE back, status ok, and a
+// number that was never given back would make round
+// wire.MaxSessionChannels+1 end the whole link (browser.Server.channel,
+// ErrLimit) -- which the next read here would see. Measured on main before
+// the change as well: core channels already answered (the result's CLOSE ok);
+// the case keeps it so.
+func TestTheShellCanCloseMoreCoreChannelsThanItMayHold(t *testing.T) {
+	ok, err := json.Marshal(wire.Close{Status: wire.StatusOK})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, afterGrant := range []bool{false, true} {
+		fx := newFixture(t)
+		for i := range 2 * wire.MaxSessionChannels {
+			c := fx.Open(t, wire.Open{App: core.AppDesktop, Service: core.ServiceAPI,
+				Action: core.ActMe, Window: wire.MinWindow})
+			if afterGrant {
+				if f := c.pull(t); f.Type != wire.TypeGrant {
+					t.Fatalf("round %d: first frame %+v", i+1, f)
+				}
+			}
+			fx.peer.write(t, wire.Frame{Type: wire.TypeClose, Channel: c.num, Payload: ok})
+			if cl := c.closed(t); cl != (wire.Close{Status: wire.StatusOK}) {
+				t.Fatalf("round %d (after GRANT %v): answered with %+v", i+1, afterGrant, cl)
+			}
+		}
+	}
+}
+
+// TestAForwardedChannelHasOneLine is case 0 of U32: a channel handed to the
+// relay gets exactly one channel line, and it is the relay's. The fake relay
+// writes the line the real relay.Forward writes; what is measured here is that
+// the dispatcher does not write a second one after it -- on main before U32 it
+// did ("ok", reason.None, after the relay's E_UNREACHABLE). That the real
+// relay writes its line is held by the cases of package relay.
+func TestAForwardedChannelHasOneLine(t *testing.T) {
+	fx := newFixture(t)
+	fx.PutApp(t, appY, true)
+	fx.Grant(t, appY+"/"+core.RightUse, appY+"/"+appAct)
+	fx.Relay.log = fx.Log
+	c := fx.Open(t, wire.Open{App: appY, Service: appSvc, Action: appAct,
+		Window: wire.MinWindow, E2E: make([]byte, wire.HandshakeSize)})
+	fx.Relay.forwarded(t)
+	c.closed(t)
+	// The dispatcher's own line would come right after Forward returns, in
+	// the goroutine of the channel; nothing marks its end, so the case gives
+	// it a moment that is long against microseconds.
+	var lines []core.LogEntry
+	deadline := time.Now().Add(300 * time.Millisecond)
+	for time.Now().Before(deadline) {
+		lines = lines[:0]
+		for _, e := range fx.logEntries(t) {
+			if e.Kind == core.LogChannel && e.App == appY && e.Action == appAct {
+				lines = append(lines, e)
+			}
+		}
+		if len(lines) > 1 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(lines) != 1 || lines[0].Result != string(wire.CodeUnreachable) {
+		t.Fatalf("channel lines %+v, want exactly the relay's one with %s", lines, wire.CodeUnreachable)
+	}
 }

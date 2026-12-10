@@ -1274,6 +1274,67 @@ test("a detail that is markup arrives as its own characters", async ({ page }) =
   expect(await page.evaluate(() => window.__cdXss === undefined)).toBe(true);
 });
 
+// The machine, the placeholder and a code this shell does not know are rows of
+// the log like any other: before, the first of them refused the whole page.
+// A person may be called "system" (a legal login name), so the machine is
+// shown in words no name can spell.
+test("the log shows the machine, the dropped values and an unknown code, and the machine is not a person called system", async ({ page }) => {
+  const row = (n, patch) => ({
+    id: String(n).padStart(32, "0"), time: 1790003600 - n, user: "ISEhISEhISEhISEhISEhIQ",
+    kind: "login", app: "", action: "", node: "", result: "ok", detail: "", ...patch,
+  });
+  await mount(page, { answers: {
+    "cd.users/list": [
+      { id: "ISEhISEhISEhISEhISEhIQ", name: "admin", roles: ["admin"], totp: false, locked: false, lastLogin: 0 },
+      { id: "IyMjIyMjIyMjIyMjIyMjIw", name: "system", roles: ["technik"], totp: false, locked: false, lastLogin: 0 },
+    ],
+    "cd.users/log": [
+      row(1, { user: "system", kind: "store", detail: "Abgleich mit dem Store" }),
+      row(2, { user: "-", kind: "channel", app: "-", action: "-", node: "-", result: "-", detail: "-" }),
+      row(3, { kind: "channel", app: "de.example.fotos", action: "teilen", node: "pi-1", result: "E_NEWCODE_2" }),
+      row(4, { user: "IyMjIyMjIyMjIyMjIyMjIw" }),
+    ],
+  } });
+  await openTab(page, "Protokoll");
+  const rows = app(page).locator(".log .row");
+  await expect(rows).toHaveCount(4);
+  // The page was taken as a whole: a refused page would say why instead.
+  await expect(app(page).locator(".log .note")).toHaveText("Das ist der Anfang des Protokolls.");
+  await expect(rows.nth(0).locator(".user")).toHaveText("System (automatisch)");
+  await expect(rows.nth(0).locator(".detail")).toHaveText("Abgleich mit dem Store");
+  for (const cls of ["user", "app", "action", "node", "result", "detail"]) {
+    await expect(rows.nth(1).locator("." + cls), cls).toHaveText("-");
+  }
+  await expect(rows.nth(2).locator(".result")).toHaveText("E_NEWCODE_2");
+  // The person called system stays what the list names.
+  await expect(rows.nth(3).locator(".user")).toHaveText("system");
+});
+
+// THE RULE "NOTHING FROM OUTSIDE BECOMES HTML" HOLDS FOR EVERY COLUMN of a row
+// of the log, not only for the detail. The other five columns are held by
+// their grammar before they are ever drawn (user, app, action, node, result
+// have no character that is markup), so a value with markup in any of them
+// makes the page a refused one: no row, no element out of the value, nothing
+// that runs. What the grammar lets through is plain text, so a column drawn
+// with innerHTML would show the same on every row it can get: the guard
+// against that is the grammar and this case, and the per-column mutants of
+// the report show the limit of what a test can say about the drawing.
+for (const field of ["user", "app", "action", "node", "result"]) {
+  test(`markup in the ${field} of a log row refuses the page and runs nothing`, async ({ page }) => {
+    const evil = "<img src=x onerror=\"window.__cdXss = true\">";
+    const good = { id: "1".padStart(32, "0"), time: 1790003599, user: "ISEhISEhISEhISEhISEhIQ", kind: "login",
+      app: "", action: "", node: "", result: "ok", detail: "" };
+    await mount(page, { answers: { "cd.users/log": [good, { ...good, id: "2".padStart(32, "0"), [field]: evil }] } });
+    await openTab(page, "Protokoll");
+    await expect(app(page).locator(".log .note")).not.toHaveText("");
+    await expect(app(page).locator(".log .note")).not.toHaveText("Das ist der Anfang des Protokolls.");
+    // The good row of the same page is not shown either: the page is taken whole or not at all.
+    await expect(app(page).locator(".log .row")).toHaveCount(0);
+    expect(await app(page).locator("img").count()).toBe(0);
+    expect(await page.evaluate(() => window.__cdXss === undefined)).toBe(true);
+  });
+}
+
 // ------------------------------------------------------------ users and tabs
 test("the users tab shows every user as text", async ({ page }) => {
   await mount(page);

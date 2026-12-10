@@ -256,13 +256,19 @@ func TestRunStopsCleanly(t *testing.T) {
 	}
 }
 
-// waitUntilServing dials addr until the server answers.
+// waitUntilServing asks addr over HTTP until the server answers, whatever it
+// answers. A bare dial was not enough (U45): the listener is open before serve
+// runs, so a dial gets through the socket's queue while serve has not yet
+// reached s.push.start, and a licence taken then was dropped. http.Server.Serve
+// runs only after everything serve starts first, so any answer means serve is
+// past all of it.
 func waitUntilServing(t *testing.T, addr string) {
 	t.Helper()
+	c := &http.Client{Timeout: time.Second}
 	for i := 0; i < 500; i++ {
-		c, err := net.DialTimeout("tcp", addr, time.Second)
+		r, err := c.Get("http://" + addr + "/")
 		if err == nil {
-			_ = c.Close()
+			_ = r.Body.Close()
 			return
 		}
 		time.Sleep(5 * time.Millisecond)
@@ -397,8 +403,79 @@ func TestTheStoreIsWired(t *testing.T) {
 // hello of a controller, where nothing may fail the hello.
 func TestALicenceForAnAbsentControllerIsNoCrash(t *testing.T) {
 	srv, _, _ := newServer(t)
-	if err := srv.pushLicense("ctl-away", "demo.app", sign.Envelope{}); err == nil {
+	if err := srv.pushLicense(ctx, "ctl-away", "demo.app", sign.Envelope{}); err == nil {
 		t.Fatalf("a licence for a controller that is away went through")
+	}
+}
+
+// TestHelloPushesTheLicencesOfTheArrivingNode: hello hands PushLicenses the
+// node of the tunnel that came up and no other, and Build wires the real one.
+func TestHelloPushesTheLicencesOfTheArrivingNode(t *testing.T) {
+	srv, _, _ := newServer(t)
+	if srv.licences == nil {
+		t.Fatal("Build left licences unset")
+	}
+	var got []string
+	srv.licences = func(c context.Context, node string, send func(context.Context, string, string, sign.Envelope) error) error {
+		// The real sender answers a controller that is away with an error; a
+		// sender that does nothing would leave every licence undelivered.
+		if send == nil {
+			t.Error("hello handed no sender")
+		} else if err := send(c, "ctl-away", "demo.app", sign.Envelope{}); err == nil {
+			t.Error("hello handed a sender that delivered to a controller that is away")
+		}
+		got = append(got, node)
+		return nil
+	}
+	srv.hello(ctx, &controllers.Tunnel{Node: "ctl-1"})
+	if len(got) != 1 || got[0] != "ctl-1" {
+		t.Errorf("hello pushed licences for %q, want exactly [ctl-1]", got)
+	}
+}
+
+// TestHelloPutsNoDeadlineOverItsLicences is U36 (a) as P356-1 left it: the
+// bound of a hello's licences is one call's silence, not their sum, so hello
+// hands them the tunnel's own ctx and no deadline of its own.
+func TestHelloPutsNoDeadlineOverItsLicences(t *testing.T) {
+	srv, _, _ := newServer(t)
+	calls := 0
+	srv.licences = func(c context.Context, _ string, _ func(context.Context, string, string, sign.Envelope) error) error {
+		calls++
+		if dl, ok := c.Deadline(); ok {
+			t.Errorf("hello's licences have a deadline (%v left)", time.Until(dl))
+		}
+		return nil
+	}
+	srv.hello(ctx, &controllers.Tunnel{Node: "ctl-1"})
+	if calls != 1 {
+		t.Fatalf("hello pushed licences %d times, want 1", calls)
+	}
+}
+
+// TestHelloWarnsWhenLicencesFail is U36 (b): a failed push is one warning that
+// names the node, and nothing fails the hello.
+func TestHelloWarnsWhenLicencesFail(t *testing.T) {
+	srv, _, _ := newServer(t)
+	buf := logged(t)
+	srv.licences = func(context.Context, string, func(context.Context, string, string, sign.Envelope) error) error {
+		return errors.New("2 licences for ctl-1 not sent")
+	}
+	srv.hello(ctx, &controllers.Tunnel{Node: "ctl-1"})
+	out := buf.String()
+	if strings.Count(out, "licences could not be pushed") != 1 || !strings.Contains(out, "node=ctl-1") ||
+		!strings.Contains(out, "2 licences for ctl-1 not sent") {
+		t.Errorf("hello logged %q, want one warning with the node and the error", out)
+	}
+}
+
+// TestALicenceIsNotSentOnceItsDeadlineRanOut is U36 (d): pushLicense takes the
+// deadline it is given and sends nothing once that ran out.
+func TestALicenceIsNotSentOnceItsDeadlineRanOut(t *testing.T) {
+	srv, _, _ := newServer(t)
+	c, cancel := context.WithCancel(ctx)
+	cancel()
+	if err := srv.pushLicense(c, "ctl-away", "demo.app", sign.Envelope{}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("a licence after its deadline: got %v, want context.Canceled", err)
 	}
 }
 

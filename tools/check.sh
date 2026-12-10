@@ -51,6 +51,11 @@ gone=$(git diff --name-only --diff-filter=D HEAD | grep -c . || true)
 # how it is written, not an accident that will stop happening.
 bash tools/check-buch.sh
 
+# The rule "nothing from outside is inserted as HTML" (CLAUDE.md, 4.6) is held
+# here by a pattern over the text of apps/web: a slip with innerHTML is red
+# before any browser test has to notice it. Costs about a second.
+bash tools/check-html-senken.sh
+
 files=$(git ls-files '*.go' ':!:vendor/*')
 nfiles=$(printf '%s\n' "$files" | grep -c . || true)
 # An empty list is not "nothing to format", it is a failed listing. git's own
@@ -65,6 +70,8 @@ fmterr=$(mktemp)
 covered=$(mktemp)
 trap 'rm -f "$fmterr" "$covered"' EXIT
 set +e
+# $files is a list of paths and is split on purpose; the paths hold no blank.
+# shellcheck disable=SC2086
 unformatted=$(gofmt -l $files 2>"$fmterr")
 fmtrc=$?
 set -e
@@ -96,6 +103,8 @@ listed() { # $1 = -f template, $2 = build tags (may be empty), rest = environmen
 # with "//go:build darwin" and an undefined call in it passed the whole script
 # ("check: ok", exit 0), because gofmt only judges layout and no target here
 # builds darwin. A file that no target builds is named, not carried along.
+# The $ in the single quotes is meant for the program that receives the text, not for this shell.
+# shellcheck disable=SC2016
 tpl_files='{{$p := .ImportPath}}{{range .GoFiles}}{{$p}}|{{.}}
 {{end}}{{range .CgoFiles}}{{$p}}|{{.}}
 {{end}}{{range .TestGoFiles}}{{$p}}|{{.}}
@@ -142,6 +151,8 @@ n=$(printf '%s\n' "$allimports" | grep -c . || true)
 # state, not a fault - but it is SAID OUT LOUD, because a check that quietly
 # finds nothing to check looks exactly like a check that passed.
 if [ -f tools/modules.go ]; then
+	# The words are Go module paths; they hold no blank and no glob character, so the split is the one wanted.
+	# shellcheck disable=SC2013
 	for m in $(sed -n 's/^[[:space:]]*_ "\([^"]*\)".*/\1/p' tools/modules.go); do
 		# Only the package tools ITSELF is exempt, written with the colon that ends
 		# the import path in the listing: "^$mod/tools" without it also exempted
@@ -166,6 +177,8 @@ fi
 named="${CD_PHP:-}"
 where="CD_PHP"
 if [ -z "$named" ] && [ -f tools/local.env ]; then
+	# tools/local.env is a machine-local file and need not exist, so there is nothing for shellcheck to follow.
+	# shellcheck source=/dev/null
 	. ./tools/local.env
 	named="${CD_PHP:-}"
 	where="tools/local.env"

@@ -106,8 +106,13 @@ var HoldDir = filepath.Join(config.DataDir, "uploads")
 // were red (18.10.2026).
 var AnchorFile = config.AnchorFile
 
-// errNoTunnel reports that the controller a licence is meant for is away.
-var errNoTunnel = errors.New("server: no tunnel to that controller")
+// errNoTunnel reports that the controller a licence is meant for is away, and
+// errTunnelEnded that its tunnel ended during the call. Both are what this API
+// saw itself, so both are appstore.ErrGone and stop the pass (P356-1).
+var (
+	errNoTunnel    = fmt.Errorf("server: no tunnel to that controller: %w", appstore.ErrGone)
+	errTunnelEnded = fmt.Errorf("server: the tunnel ended during the call: %w", appstore.ErrGone)
+)
 
 // Server is one running API.
 type Server struct {
@@ -162,6 +167,19 @@ type Server struct {
 	// trust list, "" after a round that read it. Written and read only there,
 	// under s.round; see Server.minute.
 	trustSaid string
+
+	// licences is st.PushLicenses, held apart so a test can see which node
+	// hello hands it: a wrong one lets a returning controller miss an expired
+	// licence, and nothing else would show it.
+	licences func(ctx context.Context, node string,
+		send func(ctx context.Context, node, app string, env sign.Envelope) error) error
+	// licenceCall is callLicence, held apart so a test can answer a licence
+	// slowly, not at all, or with any code, without a tunnel: the abort of a
+	// pass hangs on this API's own clock and on what it knows of the tunnel,
+	// and a case has to show that no answer of a controller moves either.
+	licenceCall func(ctx context.Context, node string, params, body json.RawMessage) ([]byte, wire.Code, error)
+	// push runs the pushes a taken licence starts (licencepush.go).
+	push licencePush
 
 	// missing remembers which nodes of the trust list were away in the last
 	// rounds (missing.go). Written by the minute round, read by
@@ -303,10 +321,13 @@ func Build(ctx context.Context, cfg *config.API, version string) (*Server, error
 	controllers.Version = version
 	srv := &Server{Cfg: cfg, State: s, Cert: cert, login: lh, setup: sh, st: st, up: up,
 		core: d, relay: rl, ctl: ctl, tunnels: tunnels, sessions: sessions, spool: SpoolDir,
-		missing: parts}
+		missing: parts, licences: st.PushLicenses}
 	// A controller that connects gets the newest trust list and the newest
 	// licence of every paid app it runs, right away.
 	ctl.OnHello = srv.hello
+	srv.licenceCall = srv.callLicence
+	// And a licence an admin takes goes to its controller at once (A32).
+	d.LicenseTaken = srv.licenceTaken
 	// What a controller reports about an update it was told to install.
 	//
 	// It needs a wrapper after all. Task 23 noted this seam as "fits without
@@ -474,6 +495,7 @@ func (s *Server) serve(ctx context.Context, ln net.Listener) error {
 		Handler:           s.handler,
 		ReadHeaderTimeout: 10 * time.Second,
 	}
+	s.push.start(ctx)
 	var rounds sync.WaitGroup
 	rounds.Add(2)
 	// The catch around the LOOP, next to the one around a single round in
@@ -515,6 +537,7 @@ func (s *Server) serve(ctx context.Context, ln net.Listener) error {
 	err := srv.Serve(ln)
 	<-stopped
 	rounds.Wait()
+	s.push.close()
 	if err != nil && !errors.Is(err, http.ErrServerClosed) {
 		return err
 	}
@@ -831,13 +854,20 @@ func (s *Server) rollout(ctx context.Context, drive func(context.Context) error)
 }
 
 // hello is what a controller gets the moment its tunnel is up: the versions of
-// the trust list it is missing and the licence of every paid app it runs.
+// the trust list it is missing and the licence of every paid app it runs -
+// that controller's apps only, so the nodes that are away cost no log line.
 // Nothing in here may fail the hello -- a controller that cannot be reached
 // gets both again at its next one.
+//
+// The licences get no deadline over all of them (P356-1): one after the other,
+// a node that answers gets every one however long that takes, and a node that
+// is silent costs one call's deadline, after which PushLicenses stops and
+// counts what it left unsent into the one line below. ctx is the tunnel's own
+// and ends with it, so a tunnel that closes or is replaced ends the pass too.
 func (s *Server) hello(ctx context.Context, t *controllers.Tunnel) {
 	s.pushTrust(ctx, t)
-	if err := s.st.PushLicenses(ctx, s.pushLicense); err != nil {
-		slog.Warn("licences could not be pushed", "error", err)
+	if err := s.licences(ctx, t.Node, s.pushLicense); err != nil {
+		slog.Warn("licences could not be pushed", "node", t.Node, "error", err)
 	}
 }
 
@@ -897,10 +927,15 @@ func (s *Server) pushTrust(ctx context.Context, t *controllers.Tunnel) {
 // pushLicense is the sender appstore.PushLicenses takes: one envelope to the
 // controller that runs the app. It is the first caller that function has ever
 // had -- task 21 built it, task 22 left it without one on purpose.
-func (s *Server) pushLicense(node, app string, env sign.Envelope) error {
-	t, ok := s.tunnels.Get(node)
-	if !ok || t == nil {
-		return errNoTunnel
+//
+// Its call ends with ctx (the pass ended) or with its own relay.CallTimeout.
+// Only the second is silence, the one error that stops a pass whose ctx still
+// lives (context.DeadlineExceeded), and silence is this API's own clock that
+// ran out -- never a code the controller sent: one that answers E_TIMEOUT
+// fast refused this licence, and the next one is tried (P356-1).
+func (s *Server) pushLicense(ctx context.Context, node, app string, env sign.Envelope) error {
+	if err := ctx.Err(); err != nil {
+		return err
 	}
 	body, err := json.Marshal(env)
 	if err != nil {
@@ -910,13 +945,43 @@ func (s *Server) pushLicense(node, app string, env sign.Envelope) error {
 	if err != nil {
 		return err
 	}
-	ctx, cancel := context.WithTimeout(context.Background(), relay.CallTimeout)
+	cctx, cancel := context.WithTimeout(ctx, relay.CallTimeout)
 	defer cancel()
+	out, code, err := s.licenceCall(cctx, node, params, body)
+	if err != nil {
+		return err
+	}
+	answer := licenceAnswer(app, out, code)
+	switch {
+	case answer == nil:
+		return nil
+	case ctx.Err() != nil:
+		return fmt.Errorf("server: the licence of %s did not reach %s: %w", app, node, ctx.Err())
+	case errors.Is(cctx.Err(), context.DeadlineExceeded):
+		return fmt.Errorf("server: %s gave no answer to the licence of %s within %v: %w",
+			node, app, relay.CallTimeout, context.DeadlineExceeded)
+	}
+	return answer
+}
+
+// callLicence is licenceCall: the one call that hands a licence to node's
+// controller. Its error is only ever what this API knows of the tunnel -- none
+// in the registry (errNoTunnel), or the tunnel of this call hung up while it
+// ran (errTunnelEnded, controllers.Tunnel.Gone). Whatever the controller
+// sends, E_UNREACHABLE included, comes back as a code and never as gone.
+func (s *Server) callLicence(ctx context.Context, node string, params, body json.RawMessage) ([]byte, wire.Code, error) {
+	t, ok := s.tunnels.Get(node)
+	if !ok || t == nil {
+		return nil, "", errNoTunnel
+	}
 	// cd.store/controller/license is one of core.WithoutUser: it carries no
 	// user, so CallController and not CallAs.
 	out, code := s.relay.CallController(ctx, t, core.AppStore, core.ServiceController,
 		core.ActLicense, params, body)
-	return licenceAnswer(app, out, code)
+	if code != "" && t.Gone() {
+		return nil, code, errTunnelEnded
+	}
+	return out, code, nil
 }
 
 // licenceAnswer reads what a controller answered to a licence for app: a

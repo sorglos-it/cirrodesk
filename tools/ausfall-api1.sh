@@ -89,7 +89,7 @@ VOR=$(date -u '+%Y-%m-%d %H:%M:%S')
 echo
 echo ">>> qm stop $VMID"
 q "stop $VMID"
-for i in $(seq 1 20); do
+for _ in $(seq 1 20); do
   s=$(st); lebt && p=an || p=stumm
   [ "$s" = stopped ] && [ "$p" = stumm ] && break
   sleep 2
@@ -117,13 +117,12 @@ $SSH "root@10.2.3.213" "journalctl -u cd-controller --since '$VOR' --no-pager 2>
 
 echo
 echo ">>> qm start $VMID   (faengt sich die Anlage von selbst?)"
-AUS=$(date -u '+%Y-%m-%d %H:%M:%S')
 q "start $VMID"
-for i in $(seq 1 60); do lebt && break; sleep 2; done
+for _ in $(seq 1 60); do lebt && break; sleep 2; done
 lebt && echo "    $A1 antwortet nach dem Hochfahren" || echo "    $A1 antwortet NICHT (120 s lang nicht)"
 # Warten, bis die Oberflaeche wieder 200 sagt - und zaehlen, wie lange.
 T0=$(date +%s)
-for i in $(seq 1 60); do
+for _ in $(seq 1 60); do
   [ "$(ueber_namen)" = "200" ] && break
   sleep 3
 done

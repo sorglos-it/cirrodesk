@@ -124,10 +124,12 @@ func (srv *Server) Socket(w http.ResponseWriter, r *http.Request) {
 	if !ok {
 		// FailCoded and not Fail: the upgrade is refused before a link
 		// exists, so what goes out here is an ordinary HTTP answer, and a
-		// database another program holds gets the Retry-After and the log
-		// reason that tell it from one that is away (httpapi/busy.go). The
-		// code is Live's own and is not recomputed from the error, so a
-		// request without a session stays E_LOGIN.
+		// database another program holds is answered E_BUSY with
+		// Retry-After, apart from one that is away (httpapi/busy.go). The
+		// code is Live's own, and the error is read for one thing only: an
+		// E_UNREACHABLE whose error is busy goes out as E_BUSY (P9). Every
+		// other code stays as Live gave it, so a request without a session
+		// stays E_LOGIN.
 		httpapi.FailCoded(w, code, err)
 		return
 	}
@@ -430,17 +432,43 @@ func (s *Session) CloseWith(ctx context.Context, c *link.Channel, cl wire.Close)
 // only that the note sits in one function: the old case was green either way,
 // so the sentence could drift without anything saying so. A fourth way in is
 // a decision, and the case is where it gets made.
+//
+// The CLOSE is noted BEFORE it is written, and the order is the point (U39).
+// Once the shell has read our CLOSE, the number is free for it -- a CLOSE sent
+// and one received (shared/README.md, "Schließen") -- and it may open again at
+// once. Noted after the write, that new OPEN could reach the reader while
+// this goroutine still sat between the write and the note: on the same number
+// link.Table.Open answers ErrProtocol and the new channel dies with E_PROTOCOL;
+// on another number with all wire.MaxSessionChannels taken it answers ErrLimit,
+// and Server.channel ends the WHOLE link over it. Noting first is safe because:
+//
+//   - only the shell opens numbers on this table (link.NewTable(…, false)),
+//     and it opens this one only after it has read the CLOSE written below,
+//     so a number freed a moment early cannot be taken by anybody;
+//   - a write that fails leaves no link to be wrong on: either the socket is
+//     gone, or link.Write has sealed the frame already, and a sealed frame
+//     that never went out ends the link -- the Noise stream is out of step,
+//     and U42 makes link.Write end the link itself on such a failure. Marshal
+//     stays in front of the note. Encode and Seal fail with the link
+//     standing, but not for a CLOSE: it is far below wire.MaxPayload, and the
+//     nonce runs out only after 2^64 frames;
+//   - protocolError keeps the other order (link.Table.FailChannel writes, then
+//     notes) and needs no change: it runs ON the reader, so no frame of the
+//     browser is read in between.
 func (s *Session) closeChannel(ctx context.Context, num uint32, cl wire.Close) error {
-	if err := s.writeClose(ctx, cl, num); err != nil {
+	payload, err := json.Marshal(cl)
+	if err != nil {
 		return err
 	}
 	if c, ok := s.table.Get(num); ok {
 		c.SentClose()
 	}
-	return nil
+	return s.link.Write(ctx, wire.Frame{Type: wire.TypeClose, Channel: num, Payload: payload})
 }
 
 // writeClose puts one CLOSE frame with a code on the link and notes nothing.
+// Only protocolError uses it; closeChannel notes its CLOSE before the write
+// and writes its own frame.
 func (s *Session) writeClose(ctx context.Context, cl wire.Close, num uint32) error {
 	payload, err := json.Marshal(cl)
 	if err != nil {
@@ -486,11 +514,22 @@ func (s *Session) SendEOF(ctx context.Context, c *link.Channel) error {
 // larger than that waits for its GRANT here. A browser that grants nothing
 // more makes the channel end rather than hold a goroutine for the life of the
 // link: every wait of this project has a bound.
+//
+// A browser that CLOSEs the channel while the result waits for its GRANT has
+// given the result up, and that is no failure: the result is dropped and the
+// browser gets the CLOSE ok that answers its own, at once, and nil comes back
+// -- the same answer as on a forwarded channel the shell closed (relay,
+// openAndPump). Before U39 the wait ran out CreditWait for a GRANT that could
+// never come, the number stayed taken all that time, and the channel then
+// ended E_INTERNAL as if the link had broken.
 func (s *Session) SendResult(ctx context.Context, c *link.Channel, body []byte) error {
 	for len(body) > 0 {
 		n := min(len(body), wire.MaxPayload)
 		if !c.SendAllowed(n) {
 			if err := s.waitCredit(ctx, c, n); err != nil {
+				if errors.Is(err, errGivenUp) {
+					return s.Close(ctx, "", c.Num)
+				}
 				return err
 			}
 			continue
@@ -515,7 +554,12 @@ func (s *Session) SendResult(ctx context.Context, c *link.Channel, body []byte) 
 // the link.
 const CreditWait = 20 * time.Second
 
-// waitCredit waits until the channel may send n bytes, at most CreditWait.
+// errGivenUp is what waitCredit answers once the browser's CLOSE is in: the
+// credit it waits for is never coming.
+var errGivenUp = errors.New("browser: the browser closed the channel")
+
+// waitCredit waits until the channel may send n bytes, at most CreditWait, and
+// not at all once the browser has closed the channel (errGivenUp).
 // link.Channel has no signal of its own, so this looks again on a short
 // interval; the price is one wake-up per interval per waiting channel.
 func (s *Session) waitCredit(ctx context.Context, c *link.Channel, n int) error {
@@ -527,6 +571,9 @@ func (s *Session) waitCredit(ctx context.Context, c *link.Channel, n int) error 
 		case <-tick.C:
 			if c.SendAllowed(n) {
 				return nil
+			}
+			if c.Received() {
+				return errGivenUp
 			}
 		case <-deadline:
 			return ErrCredit

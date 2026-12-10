@@ -199,7 +199,7 @@ Sie kommt als Vertragsänderung nach der Freigabe der Verträge und vor den Plä
 | `session.json` | Client- und API-Zertifikat, dazu abgelehnte (`apiRejects`, `clientRejects`); `login`: `key` (`config.API.ChallengeKey` der Installation), `totpShare`, `maxLifetime`, `built` (Antworten von `session.Challenge`: für `carol` aus `trust`, erfunden für drei unbekannte Namen, `mallory` zweimal – nur `nonce` und `now` dürfen sich unterscheiden) und `cases` (Antworten für `session.ParseLoginChallenge`, gültige und ungültige: die gültige nennt beide Passkeys von `carol` mit `credId` und `kid`, dazu ihr `kdf`; abgelehnt werden unter anderem ein Eintrag ohne `kid`, mit falscher Länge, ohne base64url, doppelt, mit unbekanntem Feld daneben, dazu ein `rp.id`, das kein DNS-Name ist, `now` von 0 und `maxLifetime` von 0); `setup`: Einmal-Code, getippte Formen (`typed`), Angebote (`offers`, darunter eines, dessen Knotenadresse keine Tunnel-Adresse ist) und Anfragen (`requests`) der Ersteinrichtung, gültige und ungültige | `session`: `TestVectors` |
 | `task.json` | Root-Aufgabe (`deactivate`) und erneute Bestätigung | `task`: `TestVectors` |
 | `totp.json` | RFC 6238, Anhang B, HMAC-SHA1, Schlüssel `12345678901234567890`: sechs Zeitpunkte mit Zeitschritt, achtstelligem Code der RFC und dessen letzten sechs Ziffern | von Hand (RFC); geprüft von `login`: `TestMatchStepKnowsTheVectorsOfRFC6238` |
-| `wire.json` | `frames`, `badFrames`, `grants`, `opens`, `closes`, `e2e` (innere Nachrichten), `controls` (`wire.ControlAllowed`) | `wire`: `TestVectors` |
+| `wire.json` | `frames`, `badFrames`, `grants`, `opens`, `closes`, `e2e` (innere Nachrichten), `controls` (`wire.ControlAllowed`), `messages` (deutscher Text je Code, `Code.Message`) | `wire`: `TestVectors` |
 | `noise.json` | ein Ende-zu-Ende-Handschlag mit festen Schlüsseln und Transportnachrichten; `prologues`: je ein OPEN mit seinen `params`- und `task`-Bytes (base64url, leer, wenn das Feld fehlt), Prolog und Nachricht 1 | `noisep`: `TestVectors` |
 | `tunnel.json` | Kopplungscode (mit `tls`) mit MAC und Fingerabdruck, `pairCheck` (`tunnel.PairCode.Check`), `join` (Beitrittscode und Anfrage mit `node`, `tls`, `url`, MAC nach `tunnel.JoinMAC` und `fingerprint` nach `tunnel.JoinFingerprint`), `tlsPin` (Fingerabdruck von `tls/api.pem`) | `tunnel`: `TestVectors` |
 | `tls/` | `api.pem`: TLS-Zertifikat von `api-1` aus `trust.json`; `pin.sh` (von Hand) rechnet den Fingerabdruck wie `trust.TLSPin`, geprüft von `TestTLSPinScript` | `tunnel`: `TestVectors` |
@@ -281,6 +281,7 @@ Vorher prüft das Budget in einem Durchgang, der nichts aufbaut:
 | Steuernachricht `status` | `tunnel.ParseStatus` | `wire.MaxPayload` | `apps` 256 (`tunnel.MaxStatusApps`), `components` 3 (Map) |
 | Steuernachricht `notify` | `core.ParseNotice` | `core.MaxNotice` (1024) | keine |
 | Antwort von `cd.store/controller/license` (`core.LicenseResult`) | `core.ParseLicenseResult` | `core.MaxLicenseResult` (1024) | keine |
+| Antwort von `cd.store/controller/uninstall` (`core.UninstallResult`) | `core.ParseUninstallResult` | `core.MaxUninstallResult` (64) | keine |
 | Steuernachricht `update` | `store.ParseUpdateReport` | 4096 | keine |
 | OPEN im Tunnel | `tunnel.ParseOpen` | `wire.MaxOpenPayload` (40 KiB) | keine |
 | Kopplungs- und Beitrittscode | `tunnel.ParsePairCode`, `tunnel.ParseJoinCode` | `tunnel.MaxPairCode` (1024, der ganze Code) | keine |
@@ -587,6 +588,15 @@ aus der Vertrauensliste. Die Shell findet den Controller in `core.DesktopApp` (F
     `cd.store/api/license`;
   - der Controller bei `cd.store/controller/activate` und `cd.store/controller/stage`
     (`transfer`) und bei `cd.users/controller/trust` und `cd.store/controller/license`.
+- **Zeilen des Protokolls** (`cd.users/log`, `core.LogEntry`): `user` ist leer, `system`
+  (`core.LogUserSystem`: ein Eintrag, den niemand bestellt hat), `-` oder eine Benutzer-ID. `app` ist
+  leer, `-` oder eine App-ID. `action` und `node` sind leer, `-` oder ein Name. `result` ist `ok`,
+  `-` oder ein Code in der Form, die der Vertrag für den Code im CLOSE nennt („Öffnen, Schließen,
+  Freigabe“, P10), bekannt oder nicht. `-` (`core.LogDropped`) steht, wo die API einen Wert außerhalb
+  der Grammatik verworfen hat; es ist weder ID noch Name noch Code und mit keinem echten Wert zu
+  verwechseln. Die Shell nimmt alle diese Zeilen an und zeigt sie als Text. Eine Seite mit einer
+  Zeile außerhalb dieser Grammatik lehnt sie als Ganzes ab; das gilt auch für eine unbekannte Art
+  (`kind`), die Liste der Arten ist geschlossen.
 - **Aufgaben:** Ein OPEN mit Aufgabe (`task`) hat keine eigenen Parameter; es gelten die der
   Aufgabe. Ob ein Kanal eine Aufgabe braucht, root ist oder kritisch, entscheidet `task.Check` mit
   einer Regel aus geprüften Daten, nie aus dem OPEN: `core.RuleFor` für Kern-Aktionen (ohne

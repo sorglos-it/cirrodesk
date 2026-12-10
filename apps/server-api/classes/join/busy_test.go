@@ -405,3 +405,69 @@ func TestAcceptAnswersAStoreThatSpentItsRetriesBusy(t *testing.T) {
 		t.Fatalf("code %q, status %d, Retry-After %q", got, w.Code, w.Header().Get("Retry-After"))
 	}
 }
+
+// peekBusyStore is a store that spent its retries at the first read: OncePeek
+// gives dbapi.ErrBusy with the driver's word behind it. It counts what the
+// handler writes after that, so a case can say that nothing was.
+type peekBusyStore struct {
+	dbapi.Store
+	misses, uses int
+}
+
+func (*peekBusyStore) OncePeek(context.Context, string, []byte, int64) (string, error) {
+	return "", fmt.Errorf("%w: %w", dbapi.ErrBusy, errors.New("database is locked"))
+}
+
+func (p *peekBusyStore) OnceCreate(ctx context.Context, kind string, value []byte, data string, expires int64) error {
+	if kind == dbapi.OnceJoinMiss {
+		p.misses++
+	}
+	return p.Store.OnceCreate(ctx, kind, value, data, expires)
+}
+
+func (p *peekBusyStore) OnceUse(ctx context.Context, kind string, value []byte, now int64) (string, error) {
+	p.uses++
+	return p.Store.OnceUse(ctx, kind, value, now)
+}
+
+// TestAcceptAnswersABusyPeekBusyAndCountsNoMiss holds P9 at the read before
+// the MAC: a store that gave up there is E_BUSY with Retry-After, for the right
+// secret and for a wrong one alike, and neither answer counts a miss or spends
+// the code. Once the store is free again, the server that holds the code joins
+// with it.
+func TestAcceptAnswersABusyPeekBusyAndCountsNoMiss(t *testing.T) {
+	j, fx := newJoin(t)
+	secret, hash := newJoinSecret(t, j)
+	wrong := bytes.Repeat([]byte{7}, len(secret))
+	httpapi.ResetCountsForTest()
+	logging(t)
+	free := j.S.DB
+	busy := &peekBusyStore{Store: free}
+	j.S.DB = busy
+
+	for _, s := range [][]byte{secret, wrong} {
+		body, err := json.Marshal(fx.request(s))
+		if err != nil {
+			t.Fatalf("request: %v", err)
+		}
+		w := httptest.NewRecorder()
+		j.Accept(w, post(hash, body))
+		if got := codeOfBody(t, w); got != wire.CodeBusy || w.Code != 503 || w.Header().Get("Retry-After") != "5" {
+			t.Fatalf("code %q, status %d, Retry-After %q", got, w.Code, w.Header().Get("Retry-After"))
+		}
+	}
+	if busy.misses != 0 || busy.uses != 0 {
+		t.Fatalf("a busy answer wrote: %d misses, %d uses", busy.misses, busy.uses)
+	}
+
+	j.S.DB = free
+	body, err := json.Marshal(fx.request(secret))
+	if err != nil {
+		t.Fatalf("request: %v", err)
+	}
+	w := httptest.NewRecorder()
+	j.Accept(w, post(hash, body))
+	if w.Code != 204 {
+		t.Fatalf("the code did not survive the busy answers: status %d, body %s", w.Code, w.Body)
+	}
+}

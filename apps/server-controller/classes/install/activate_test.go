@@ -14,6 +14,8 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"testing/synctest"
+	"time"
 
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/access"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/runtime"
@@ -220,7 +222,13 @@ type apps struct {
 		issued int64
 	}
 	putErr error
-	puts   int
+	// putErrFrom > 0 lets the PutApp calls before that one through and fails
+	// from it on with putErr: the activation writes its row, and putting the
+	// old one back fails (U40).
+	putErrFrom int
+	puts       int
+	// licErr is what PutLicense answers.
+	licErr error
 }
 
 func newApps() *apps {
@@ -240,7 +248,7 @@ func (a *apps) App(_ context.Context, id string) (dbapi.App, error) {
 
 func (a *apps) PutApp(_ context.Context, row dbapi.App) error {
 	a.puts++
-	if a.putErr != nil {
+	if a.putErr != nil && a.puts >= a.putErrFrom {
 		return a.putErr
 	}
 	a.rows[row.ID] = row
@@ -256,6 +264,9 @@ func (a *apps) License(_ context.Context, app string) (sign.Envelope, int64, err
 }
 
 func (a *apps) PutLicense(_ context.Context, app string, env sign.Envelope, issued int64) error {
+	if a.licErr != nil {
+		return a.licErr
+	}
 	a.licences[app] = struct {
 		env    sign.Envelope
 		issued int64
@@ -292,6 +303,9 @@ type stand struct {
 	// fileLog is what image.go asked for during this activation
 	// (image_test.go).
 	fileLog *fileLog
+	// engAtRecover is what the engine had been asked when Deps.Recover ran
+	// (withRecover).
+	engAtRecover []string
 }
 
 // newStand is an activation that has to come off: a store app of the trust
@@ -772,9 +786,10 @@ func TestActivateMakesUserDataAndRunDirBeforeTheContainer(t *testing.T) {
 	}
 }
 
-// Whatever fails, nothing of the setup stays behind - and for an app that was
-// installed before, its user and its data are never among what is taken back:
-// an update keeps the data.
+// Whatever fails, nothing of the setup stays behind - and for an app that had a
+// row before, its user and its data are never among what is taken back: an
+// update keeps the data, and so does an activation over a row that only keeps
+// data (Version empty), whose data the admin chose to keep on removal.
 func TestActivateTakesEveryStepBackWhenOneFails(t *testing.T) {
 	cases := []struct {
 		fail   string
@@ -843,6 +858,550 @@ func TestActivateTakesEveryStepBackWhenOneFails(t *testing.T) {
 				t.Fatalf("the row says %q, want the version that was installed", row.Version)
 			}
 		})
+		t.Run(c.fail+" fails over kept data", func(t *testing.T) {
+			s := newStand(t)
+			// The row Uninstall with KeepData leaves (remove.go): no version,
+			// the user and the data directory stay.
+			kept := dbapi.App{ID: testApp, Store: testStore, Node: "ctl-1", KeptData: 4096}
+			s.apps.rows[testApp] = kept
+			if c.engine {
+				s.eng.fail = c.fail
+			} else {
+				s.sys.fail = c.fail
+			}
+			if _, err := s.activate(); err == nil {
+				t.Fatal("Activate came off although a step failed")
+			}
+			for _, call := range s.sys.calls {
+				if call == "DropUser" || call == "DropData" {
+					t.Fatalf("an activation over kept data that failed took the kept data away: %v", s.sys.calls)
+				}
+			}
+			if row := s.row(); s.apps.puts != 0 || !reflect.DeepEqual(row, kept) {
+				t.Fatalf("%d rows written, the row is %+v; want none and the row that keeps the data", s.apps.puts, row)
+			}
+		})
+	}
+}
+
+// keptRow is the row Uninstall with KeepData leaves (remove.go): no version,
+// the user and the data directory stay.
+func keptRow() dbapi.App {
+	return dbapi.App{ID: testApp, Store: testStore, Node: "ctl-1", KeptData: 4096}
+}
+
+// withRecover gives the stand a Deps.Recover that is written down among the
+// calls of this machine, and keeps what the engine had been asked by then.
+func (s *stand) withRecover() *stand {
+	s.deps.Recover = func(_ context.Context, app string) error {
+		if app != testApp {
+			s.t.Errorf("Recover for %q, want %q", app, testApp)
+		}
+		s.engAtRecover = s.eng.log()
+		return s.sys.did("Recover")
+	}
+	return s
+}
+
+// withoutServices turns the package into one of an app without services on a
+// web server, as TestActivateTakesNoContainerForAnAppWithoutServices builds it.
+func (s *stand) withoutServices() *stand {
+	s.t.Helper()
+	s.deps.Roles = []string{tunnel.RoleWeb}
+	s.mf.Services, s.mf.Actions = nil, nil
+	pkg := buildTar(s.t, []entry{
+		manifestEntry(s.t, s.mf),
+		{"ui", nil, tar.TypeDir},
+		{"ui/index.html", []byte("<!doctype html><title>Notizen</title>"), tar.TypeReg},
+		{"ui/icon.svg", []byte("<svg/>"), tar.TypeReg},
+	})
+	s.f.setFile(pkg)
+	ui := uiHashOf(s.t, pkg)
+	s.f.in.UI = ui
+	s.f.withCatalog(func(c *store.Catalog) { c.Apps[0].Versions[0].UI = ui })
+	return s
+}
+
+// dropped is whether the activation took the app's user or data away.
+func (s *stand) dropped() bool {
+	return slices.Contains(s.sys.calls, "DropUser") || slices.Contains(s.sys.calls, "DropData")
+}
+
+// A restore that stopped with the controller is finished before anything of
+// the app runs on its data: after the data directory is there (and unlocked),
+// before the runtime directory, the image and the container. Over kept data,
+// for a first installation and for an update alike.
+func TestActivateRecoversTheDataBeforeTheContainer(t *testing.T) {
+	for name, row := range map[string]*dbapi.App{
+		"kept data": func() *dbapi.App { r := keptRow(); return &r }(),
+		"no row":    nil,
+		"update": {ID: testApp, Version: "0.9.0", Store: testStore, Node: "ctl-1",
+			Active: true, KeptData: 4096},
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newStand(t).withRecover()
+			if row != nil {
+				s.apps.rows[testApp] = *row
+			}
+			if _, err := s.activate(); err != nil {
+				t.Fatalf("Activate: %v", err)
+			}
+			if want := []string{"EnsureUser", "EnsureData", "Recover", "EnsureRun"}; !slices.Equal(s.sys.calls, want) {
+				t.Fatalf("this machine was changed as %v, want %v", s.sys.calls, want)
+			}
+			for _, c := range s.engAtRecover {
+				if c == "LoadImage" || c == "Create" || c == "Start" {
+					t.Fatalf("the engine was asked %v before the data was recovered", s.engAtRecover)
+				}
+			}
+			if calls := s.eng.log(); !slices.Contains(calls, "Create") {
+				t.Fatalf("no container after the recovery: %v", calls)
+			}
+		})
+	}
+}
+
+// An app without services has no container to come before, and its row is
+// the first thing that says it is there: the recovery comes before the row.
+func TestActivateRecoversAnAppWithoutServices(t *testing.T) {
+	s := newStand(t).withoutServices()
+	s.apps.rows[testApp] = keptRow()
+	s.deps.Recover = func(_ context.Context, _ string) error {
+		if s.apps.puts != 0 {
+			t.Errorf("the row was written before the data was recovered")
+		}
+		return s.sys.did("Recover")
+	}
+	if _, err := s.activate(); err != nil {
+		t.Fatalf("Activate: %v", err)
+	}
+	if want := []string{"EnsureUser", "EnsureData", "Recover", "DropRun"}; !slices.Equal(s.sys.calls, want) {
+		t.Fatalf("this machine was changed as %v, want %v", s.sys.calls, want)
+	}
+	if row := s.row(); row.Version != testVer || row.KeptData != 4096 {
+		t.Fatalf("the row is %+v", row)
+	}
+}
+
+// A recovery that fails ends the activation at the step of the data, before
+// any image or container, and takes back what U37 allows: over kept data
+// nothing of the app's own, and the row stays the one that keeps it; without
+// a row the user and the data directory of this activation.
+func TestAFailedRecoverEndsTheActivation(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		row  *dbapi.App
+		back []string
+	}{
+		{"kept data", func() *dbapi.App { r := keptRow(); return &r }(), nil},
+		{"no row", nil, []string{"DropData", "DropUser"}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newStand(t).withRecover()
+			j := withJournal(s)
+			s.sys.fail = "Recover"
+			if c.row != nil {
+				s.apps.rows[testApp] = *c.row
+			}
+			_, err := s.activate()
+			if err == nil {
+				t.Fatal("Activate came off although the recovery failed")
+			}
+			if line := j.only(t); line["step"] != "data" {
+				t.Fatalf("the journal says step=%q, want data", line["step"])
+			}
+			var undone []string
+			for _, call := range s.sys.calls {
+				if strings.HasPrefix(call, "Drop") {
+					undone = append(undone, call)
+				}
+			}
+			if !slices.Equal(undone, c.back) {
+				t.Fatalf("%v was taken back, want %v", undone, c.back)
+			}
+			if calls := s.eng.log(); slices.Contains(calls, "LoadImage") || slices.Contains(calls, "Create") {
+				t.Fatalf("the engine went on after a failed recovery: %v", calls)
+			}
+			if s.apps.puts != 0 {
+				t.Fatalf("%d rows written", s.apps.puts)
+			}
+			if c.row != nil && !reflect.DeepEqual(s.row(), *c.row) {
+				t.Fatalf("the row is %+v, want the one that keeps the data", s.row())
+			}
+		})
+	}
+}
+
+// Three more failures over kept data (the review of U37): the image the engine
+// loaded is not the one of the package, the row of an app without services
+// cannot be written, and a step after the row fails. None of them takes the
+// user or the data away, and the data the row keeps stays its number.
+func TestAFailedActivationOverKeptDataKeepsIt(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		bend func(s *stand)
+	}{
+		{"the image is another", func(s *stand) { s.eng.loaded = "localhost/cd/other:9.9.9" }},
+		{"the row of an app without services", func(s *stand) {
+			s.withoutServices()
+			s.apps.putErr = errors.New("the store says no")
+		}},
+		// After putRow: the row of the new version is taken back (rowUndo).
+		{"a step after the row", func(s *stand) { s.keptErr = errors.New("the floor could not be written") }},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			s := newStand(t)
+			c.bend(s)
+			s.apps.rows[testApp] = keptRow()
+			if _, err := s.activate(); err == nil {
+				t.Fatal("Activate came off although a step failed")
+			}
+			if s.dropped() {
+				t.Fatalf("a failed activation over kept data took it away: %v", s.sys.calls)
+			}
+			if row := s.row(); !reflect.DeepEqual(row, keptRow()) {
+				t.Fatalf("the row is %+v, want the one that keeps the data", row)
+			}
+		})
+	}
+}
+
+// installedRow is the row of a version before this one, running.
+func installedRow() dbapi.App {
+	return dbapi.App{ID: testApp, Version: "0.9.0", Store: testStore, Node: "ctl-1",
+		Active: true, Image: "localhost/cd/notes:0.9.0", KeptData: 4096}
+}
+
+// A STEP AFTER THE ROW THAT FAILS TAKES THE ROW BACK (U40). keepLicence and
+// keepSeq run after putRow; before U40 a failure there took back the
+// container, the image and the runtime directory and left a row behind that
+// named the new version, active, with the image that had just been removed.
+// Where there was a row, it is put back exactly as it was read; where there
+// was none, there is none again - and user and data follow the rule of U37.
+func TestAFailedStepAfterTheRowPutsTheRowBack(t *testing.T) {
+	starts := []struct {
+		name string
+		row  *dbapi.App
+	}{
+		{"kept data", func() *dbapi.App { r := keptRow(); return &r }()},
+		{"an installed version", func() *dbapi.App { r := installedRow(); return &r }()},
+		{"no row", nil},
+	}
+	steps := []struct {
+		name string
+		bend func(s *stand)
+	}{
+		{"the floor", func(s *stand) { s.keptErr = errors.New("the floor could not be written") }},
+		{"the licence", func(s *stand) {
+			s.seal(testInstall, testApp, 0, 1)
+			s.apps.licErr = errors.New("the licence could not be written")
+		}},
+	}
+	for _, start := range starts {
+		for _, step := range steps {
+			t.Run(start.name+"/"+step.name, func(t *testing.T) {
+				s := newStand(t)
+				step.bend(s)
+				if start.row != nil {
+					s.apps.rows[testApp] = *start.row
+				}
+				if _, err := s.activate(); err == nil {
+					t.Fatal("Activate came off although a step after the row failed")
+				}
+				row, there := s.apps.rows[testApp]
+				if start.row != nil {
+					if !reflect.DeepEqual(row, *start.row) {
+						t.Errorf("the row is %+v, want the one before %+v", row, *start.row)
+					}
+					if s.dropped() {
+						t.Errorf("user or data of an app that had a row were taken away: %v", s.sys.calls)
+					}
+				} else {
+					if there {
+						t.Errorf("a row stands after a failed first activation: %+v", row)
+					}
+					if !slices.Contains(s.sys.calls, "DropData") || !slices.Contains(s.sys.calls, "DropUser") {
+						t.Errorf("user and data of a failed first activation stayed: %v", s.sys.calls)
+					}
+				}
+				calls := s.eng.log()
+				after := calls[slices.Index(calls, "Start")+1:]
+				for _, want := range []string{"Stop", "Remove", "RemoveImage"} {
+					if !slices.Contains(after, want) {
+						t.Errorf("the container was not taken back (%s missing after Start): %v", want, calls)
+					}
+				}
+			})
+		}
+	}
+}
+
+// The same for an app without services, whose row is all there is of it
+// besides user and data.
+func TestAFailedStepAfterTheRowOfAnAppWithoutServicesPutsItBack(t *testing.T) {
+	for name, start := range map[string]*dbapi.App{
+		"kept data": func() *dbapi.App { r := keptRow(); return &r }(),
+		"no row":    nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newStand(t).withoutServices()
+			s.keptErr = errors.New("the floor could not be written")
+			if start != nil {
+				s.apps.rows[testApp] = *start
+			}
+			if _, err := s.activate(); err == nil {
+				t.Fatal("Activate came off although the floor failed")
+			}
+			row, there := s.apps.rows[testApp]
+			switch {
+			case start != nil && !reflect.DeepEqual(row, *start):
+				t.Errorf("the row is %+v, want the one before %+v", row, *start)
+			case start == nil && there:
+				t.Errorf("a row stands after a failed first activation: %+v", row)
+			}
+		})
+	}
+}
+
+// heedEngine, heedSys and heedApps stand in front of the stand-ins the undos go
+// through and answer a call on an ended context with that context's error, as
+// podman, the kernel and SQLite do: such a call never reaches the stand-in and
+// is not written down. onStart runs as Start is called and onLoad after
+// LoadImage came back, for a case that ends the context there; with hang,
+// RemoveImage waits until its context ends, as a podman that hangs does.
+type heedEngine struct {
+	*engine
+	onStart func()
+	onLoad  func()
+	hang    bool
+}
+
+func (h heedEngine) LoadImage(ctx context.Context, user, tarPath string) (string, error) {
+	ref, err := h.engine.LoadImage(ctx, user, tarPath)
+	if h.onLoad != nil {
+		h.onLoad()
+	}
+	return ref, err
+}
+
+func (h heedEngine) Start(ctx context.Context, name string, l runtime.Limits) error {
+	if h.onStart != nil {
+		h.onStart()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return h.engine.Start(ctx, name, l)
+}
+
+func (h heedEngine) Stop(ctx context.Context, name string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return h.engine.Stop(ctx, name)
+}
+
+func (h heedEngine) Remove(ctx context.Context, name string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return h.engine.Remove(ctx, name)
+}
+
+func (h heedEngine) RemoveImage(ctx context.Context, user, ref string) error {
+	if h.hang {
+		<-ctx.Done()
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return h.engine.RemoveImage(ctx, user, ref)
+}
+
+type heedSys struct{ *sys }
+
+func (h heedSys) DropUser(ctx context.Context, app string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return h.sys.DropUser(ctx, app)
+}
+
+func (h heedSys) DropData(ctx context.Context, app string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return h.sys.DropData(ctx, app)
+}
+
+type heedApps struct{ *apps }
+
+func (h heedApps) PutApp(ctx context.Context, row dbapi.App) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return h.apps.PutApp(ctx, row)
+}
+
+func (h heedApps) DeleteApp(ctx context.Context, id string) error {
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	return h.apps.DeleteApp(ctx, id)
+}
+
+// heed puts the three in front of the stand-ins of s.
+func heed(s *stand, onStart func()) {
+	s.deps.Engine = heedEngine{engine: s.eng, onStart: onStart}
+	s.deps.Sys = heedSys{s.sys}
+	s.deps.State = heedApps{s.apps}
+}
+
+// undone holds that the container, the image and the runtime directory were
+// taken back after the container was started.
+func undone(t *testing.T, s *stand) {
+	t.Helper()
+	calls := s.eng.log()
+	after := calls[slices.Index(calls, "Start")+1:]
+	for _, want := range []string{"Stop", "Remove", "RemoveImage"} {
+		if !slices.Contains(after, want) {
+			t.Errorf("the container was not taken back (%s missing after Start): %v", want, calls)
+		}
+	}
+	if !slices.Contains(s.sys.calls, "DropRun") {
+		t.Errorf("the runtime directory was not taken back: %v", s.sys.calls)
+	}
+}
+
+// THE UNDOS OUTLIVE A CHANNEL THAT BROKE OFF (U40). A channel that ends - the
+// browser of the admin went away - is the likeliest reason a step fails at all,
+// and the undos ran on its context: every one of them failed the same way and
+// left the half setup standing, row and container included. Here the context
+// ends between the row and the floor, the floor fails over it, and every undo
+// goes through all the same.
+func TestTheUndosOutliveAChannelThatBrokeOff(t *testing.T) {
+	for name, start := range map[string]*dbapi.App{
+		"kept data": func() *dbapi.App { r := keptRow(); return &r }(),
+		"no row":    nil,
+	} {
+		t.Run(name, func(t *testing.T) {
+			s := newStand(t)
+			if start != nil {
+				s.apps.rows[testApp] = *start
+			}
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			heed(s, nil)
+			s.deps.KeepSeq = func(ctx context.Context, _ string, _ uint64) error {
+				cancel()
+				return ctx.Err()
+			}
+			_, err := New(s.deps).Activate(ctx, s.decision(s.params()), bytes.NewReader(s.f.stream()))
+			if !errors.Is(err, context.Canceled) {
+				t.Fatalf("Activate = %v, want the end of the channel", err)
+			}
+			undone(t, s)
+			row, there := s.apps.rows[testApp]
+			if start != nil {
+				if !reflect.DeepEqual(row, *start) {
+					t.Errorf("the row is %+v, want the one before %+v", row, *start)
+				}
+				return
+			}
+			if there {
+				t.Errorf("a row stands after a failed first activation: %+v", row)
+			}
+			if !slices.Contains(s.sys.calls, "DropData") || !slices.Contains(s.sys.calls, "DropUser") {
+				t.Errorf("user and data of a failed first activation stayed: %v", s.sys.calls)
+			}
+		})
+	}
+}
+
+// The same for an update, which goes through the same setUp: the channel ends
+// as the new container starts, and what the update set up goes again.
+func TestTheUndosOfAnUpdateOutliveAChannelThatBrokeOff(t *testing.T) {
+	u := newUpd(t)
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	heed(u.s, cancel)
+	if err := New(u.s.deps).Update(ctx, u.in); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Update = %v, want the end of the channel", err)
+	}
+	undone(t, u.s)
+	if got := u.row().Version; got != testVer {
+		t.Errorf("the row says %q, want the old version %q", got, testVer)
+	}
+}
+
+// EACH UNDO HAS A DEADLINE OF ITS OWN. A podman that hangs in one undo - here
+// the removal of the image - costs that undo its undoWait and nothing more:
+// the runtime directory, the data and the user after it are still taken back.
+// Without a deadline the undos would hang for ever (synctest reports the
+// bubble as stuck); with one deadline for all of them, the ones after the
+// image would meet a context that has ended.
+func TestEachUndoHasADeadlineOfItsOwn(t *testing.T) {
+	synctest.Test(t, func(t *testing.T) {
+		s := newStand(t)
+		s.keptErr = errors.New("the floor could not be written")
+		heed(s, nil)
+		s.deps.Engine = heedEngine{engine: s.eng, hang: true}
+		start := time.Now()
+		if _, err := s.activate(); err == nil {
+			t.Fatal("Activate came off although the floor failed")
+		}
+		if got := time.Since(start); got != undoWait {
+			t.Errorf("the undos took %v, want the one undoWait of the image that hung", got)
+		}
+		for _, want := range []string{"DropRun", "DropData", "DropUser"} {
+			if !slices.Contains(s.sys.calls, want) {
+				t.Errorf("%s did not run after the image hung: %v", want, s.sys.calls)
+			}
+		}
+		if row, there := s.apps.rows[testApp]; there {
+			t.Errorf("a row stands after a failed first activation: %+v", row)
+		}
+	})
+}
+
+// An image the engine loaded under another name goes out again, and that is
+// an undo too: it runs past the end of the channel like the others.
+func TestAnImageUnderAnotherNameGoesWhenTheChannelEnded(t *testing.T) {
+	const other = "localhost/cd/other:9.9.9"
+	s := newStand(t)
+	s.eng.loaded = other
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	heed(s, nil)
+	s.deps.Engine = heedEngine{engine: s.eng, onLoad: cancel}
+	if _, err := New(s.deps).Activate(ctx, s.decision(s.params()), bytes.NewReader(s.f.stream())); !errors.Is(err, ErrVerify) {
+		t.Fatalf("Activate = %v, want ErrVerify", err)
+	}
+	if !slices.Contains(s.eng.removedImg, other) {
+		t.Errorf("the image under another name stayed: removed %v", s.eng.removedImg)
+	}
+}
+
+// A row that cannot be put back is said, and the error of the activation stays
+// the one of the step that failed.
+func TestARowThatCannotBePutBackIsSaid(t *testing.T) {
+	s := newStand(t)
+	j := withJournal(s)
+	s.apps.rows[testApp] = keptRow()
+	floor := errors.New("the floor could not be written")
+	s.keptErr = floor
+	s.apps.putErr, s.apps.putErrFrom = errors.New("the store says no"), 2
+	if _, err := s.activate(); !errors.Is(err, floor) {
+		t.Fatalf("Activate = %v, want the error of the floor", err)
+	}
+	if len(j.lines) != 2 {
+		t.Fatalf("the journal holds %d lines, want the failed step and the row: %v", len(j.lines), j.lines)
+	}
+	if j.lines[0]["step"] != "seq" {
+		t.Errorf("the first line names step %q, want seq: %v", j.lines[0]["step"], j.lines[0])
+	}
+	if l := j.lines[1]; l["level"] != "WARN" || l["msg"] != "the row of an app whose activation failed still names the new version" || l["app"] != testApp {
+		t.Errorf("the second line is %v, want the warning about the row", l)
 	}
 }
 

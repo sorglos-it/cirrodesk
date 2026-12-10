@@ -19,6 +19,7 @@ import (
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/controllers"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/link"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/login"
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/reason"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/rights"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/secrets"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/state"
@@ -139,6 +140,10 @@ type fakeRelay struct {
 	// TestAPanicInAnAppChannelLeavesTheCoreChannelsAlone puts a programming
 	// error on the app-channel way through open.
 	panics bool
+	// log, when set, makes Forward write the one channel line the real
+	// relay.Forward writes, into the log the dispatcher writes to. Without it
+	// a second line of the dispatcher's own could not be seen here (U32).
+	log *audit.Log
 }
 
 // relayed is one forwarded channel.
@@ -202,6 +207,10 @@ func (r *fakeRelay) Forward(ctx context.Context, s *browser.Session, c *link.Cha
 	// of the link's read buffer, and a case that kept the slice would measure
 	// whatever the next frame wrote over it.
 	r.ch <- relayed{Open: o, Raw: bytes.Clone(raw), Task: t, Node: node}
+	if r.log != nil {
+		_ = r.log.Channel(ctx, s.Live.Verified.Cert().User, o.App, o.Action, node,
+			wire.CodeUnreachable, reason.ForCode(wire.CodeUnreachable))
+	}
 	// The channel is ended here so a case sees it close; the real relay ends
 	// it when the controller does.
 	_ = s.Close(ctx, wire.CodeUnreachable, c.Num)

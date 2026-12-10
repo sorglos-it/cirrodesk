@@ -88,6 +88,14 @@ func (t *Table) Hangup() {
 	}
 }
 
+// Gone says whether Hangup was called: the link is gone, as this side knows
+// it, and not as any frame from the other side says.
+func (t *Table) Gone() bool {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.gone
+}
+
 // Next returns the next frame of the channel. False means that nothing more
 // will come: the link is gone (Table.Hangup) or ctx ended -- which is the
 // bound of this wait, and the caller's to set.

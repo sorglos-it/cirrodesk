@@ -102,6 +102,20 @@ jobs:
       - name: zaehlwerk selbst pruefen
         run: bash tools/ci-count-test.sh
 
+      # The fuzz job below keeps what a red target said and the input it found.
+      # This runs the script against a target that is red on purpose, so that
+      # "the finding survives" is measured here and not first wanted at the next
+      # real finding (FuzzUnpack, 06.12.2026: only the last five lines were left).
+      - name: fuzz-skript selbst pruefen
+        run: bash tools/ci-fuzz-test.sh
+
+      # check.sh runs tools/check-html-senken.sh on the real tree. This runs it
+      # against trees made wrong on purpose and against a broken copy of itself:
+      # a pattern list that was shortened, or a count that is no longer compared,
+      # would leave the real tree green for ever.
+      - name: html-verbot selbst pruefen
+        run: bash tools/check-html-senken-test.sh
+
       - name: check.sh
         env:
           # check.sh writes the JSON stream of its own test run here instead of
@@ -113,6 +127,24 @@ jobs:
         if: always()
         run: bash tools/ci-count.sh "${{ runner.temp }}/test.json" "Linux, normaler Benutzer (podman da)"
 
+      # The cases in tools/ci-must-run-user.txt skip themselves as root and so
+      # have only this job to run in. They get a run of their own because the
+      # stream of check.sh comes from "go test -v" through test2json and carries
+      # no package (the limit check.sh names), while the list names packages: on
+      # that stream every listed case is "not in the stream at all" (measured on
+      # the first run of #373). Only these cases, in only their packages, with
+      # go test -json: seconds. A skip, a failure, or a case that is not in the
+      # stream is red; the other skips of the job are not this step's business.
+      - name: Muss-Faelle des normalen Benutzers
+        if: always()
+        run: |
+          list=tools/ci-must-run-user.txt
+          pkgs=$(grep -vE '^[[:space:]]*(#|$)' "$list" | awk '{print "./" $1}' | sort -u)
+          names=$(grep -vE '^[[:space:]]*(#|$)' "$list" | awk '{print $2}' | sort -u | paste -sd '|')
+          n=$(grep -cvE '^[[:space:]]*(#|$)' "$list")
+          go test -count=1 -json -run "^($names)\$" $pkgs > "${{ runner.temp }}/must-user.json" || true
+          CD_MUST_RUN=$list CD_COUNT_FLOOR="$n" bash tools/ci-count.sh "${{ runner.temp }}/must-user.json" "Muss-Faelle, normaler Benutzer"
+
       - name: Bericht in die Zusammenfassung
         if: always()
         run: |
@@ -120,6 +152,10 @@ jobs:
             echo '### Linux-Lauf, normaler Benutzer'
             echo '```'
             bash tools/ci-count.sh "${{ runner.temp }}/test.json" "Linux, normaler Benutzer" 2>&1 || true
+            echo '```'
+            echo '### Muss-Faelle, normaler Benutzer'
+            echo '```'
+            CD_MUST_RUN=tools/ci-must-run-user.txt CD_COUNT_FLOOR=1 bash tools/ci-count.sh "${{ runner.temp }}/must-user.json" "Muss-Faelle, normaler Benutzer" 2>&1 || true
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
 
@@ -260,6 +296,19 @@ jobs:
           FUZZTIME: ${{ github.event.inputs.fuzztime || '5' }}
           SHARD: ${{ matrix.shard }}
         run: bash tools/ci-fuzz.sh
+      # A red target writes its input into the checkout of this runner, and the
+      # log kept only the last five lines of its output: both went with the
+      # runner (FuzzUnpack, 06.12.2026). tools/ci-fuzz.sh now collects the whole
+      # output and the new input in fuzz-funde/; this keeps them for a week.
+      # if: failure() only, so a green run uploads nothing.
+      - name: funde hochladen
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: fuzz-funde-shard${{ matrix.shard }}
+          path: fuzz-funde/
+          retention-days: 7
+          if-no-files-found: ignore
 
   # ---------------------------------------------------------------- web
   # The Playwright suite ran in NO step of this file until 3.11.2026, and that
@@ -424,16 +473,16 @@ jobs:
 
   # ---------------------------------------------------------------- release-gate
   # tools/release-gate.sh had never run (docs/was-fehlt.md, U3), and
-  # govulncheck ran in no check. This job runs the gate's steps 0, 3, 5 and 6
+  # govulncheck ran in no check. This job runs the gate's steps 0, 3, 4, 5 and 6
   # on every push, steps 5 and 6 against the signed test vector in
   # shared/testdata/release - the only "release" there is.
   #
-  # Step 4 (shellcheck over tools/*.sh) is left out ON PURPOSE and for a
-  # measured reason: 6.12.2026, shellcheck 0.10.0 over tools/*.sh and verify.sh
-  # reports 74 findings in 29 scripts (20 warnings, 53 infos, 1 error, SC1087 in
-  # tools/erstlauf.sh) - none in what this branch wrote. Switched on here it
-  # would be red on every push for reasons unrelated to the change, and that is
-  # a different job: clean the scripts first, then take step 4 in.
+  # Step 4 (shellcheck over tools/*.sh and verify.sh, every severity, no -S) is
+  # in since the 74 findings measured on 6.12.2026 are gone (PR 347: 0 with
+  # shellcheck 0.9.0, the version of this runner, and with 0.10.0). A finding
+  # of any level now turns this job red; it is not to be switched off again by
+  # taking the step out. Without shellcheck on the runner the step is red too
+  # ("MISSING TOOL"), and tools/release-gate-test.sh holds both.
   #
   # Steps 1 (check.sh) and 2 (-race) are left out ON PURPOSE: the jobs above run
   # exactly those on the same commit, and paying 9 minutes twice buys nothing.
@@ -446,7 +495,7 @@ jobs:
   # run is comparable with the one before; its database is always the current
   # one, which is the point.
   release-gate:
-    name: release-gate.sh (steps 0, 3, 5, 6)
+    name: release-gate.sh (steps 0, 3, 4, 5, 6)
     runs-on: ubuntu-24.04
     timeout-minutes: 20
     steps:
@@ -465,31 +514,29 @@ jobs:
         run: |
           jq --version
           "$(go env GOPATH)/bin/govulncheck" -version
+          shellcheck --version | sed -n 2p
       # The steps 5 and 6 are only worth something if they go red on a broken
       # release: this runs them against the vector and against four damaged
-      # copies of it.
-      - name: Schritte 5 und 6 selbst pruefen
+      # copies of it. Step 4 is tried on a small tree with a script at each of
+      # three levels and on a PATH without shellcheck.
+      - name: Schritte 4, 5 und 6 selbst pruefen
         run: bash tools/release-gate-test.sh
       - name: release-gate.sh
         env:
-          CD_GATE_STEPS: "0 3 5 6"
+          CD_GATE_STEPS: "0 3 4 5 6"
         run: |
           set -o pipefail
           bash tools/release-gate.sh shared/testdata/release | tee "${{ runner.temp }}/gate.txt"
           # The printed line is the proof, not the exit code.
-          grep -qx 'release-gate: partial ok (steps 0 3 5 6 only) - NOT the release gate' "${{ runner.temp }}/gate.txt"
+          grep -qx 'release-gate: partial ok (steps 0 3 4 5 6 only) - NOT the release gate' "${{ runner.temp }}/gate.txt"
 
   # ---------------------------------------------------------------- shellcheck
-  # Only the findings of level ERROR, over every tracked shell script. The 74
-  # lower ones (measured 6.12.2026: 20 warnings, 53 infos, in 29 scripts) are
-  # cleaned script by script by whoever owns the script, and switching them on
-  # here now would make this job red for reasons that have nothing to do with
-  # the change. What this job does is the one thing that can be done today: no
-  # NEW error gets in. The last one, SC1087 in tools/erstlauf.sh, was fixed with
-  # the commit that added this job, so the job starts green.
-  #
-  # tools/release-gate.sh step 4 is the same tool at full strength and stays out
-  # of the "release-gate" job above until the 74 are gone.
+  # Only the findings of level ERROR, over every tracked shell script. The
+  # lower levels are held for tools/*.sh and verify.sh by step 4 of the
+  # "release-gate" job above. Outside both, no finding of any level is left in
+  # the 55 tracked scripts (shellcheck 0.10.0, measured 7.12.2026, once SC2015
+  # in shared/testdata/tls/pin.sh became if/then). Nothing holds them there
+  # but this job, so a new finding below ERROR outside step 4 goes unseen.
   shellcheck:
     name: shellcheck (errors only)
     runs-on: ubuntu-24.04
@@ -565,10 +612,14 @@ jobs:
       - name: zaehlen - bestanden / rot / uebersprungen
         if: always()
         run: |
-          # TestConformance, its 14 subtests, TestAccountRights and
-          # TestTheClusterRefusesAStrangeCAOrName with its 2 subtests are 19 cases
-          # (measured against a node on 06.12.2026: 19 passed, 0 skipped).
-          CD_COUNT_FLOOR=19 bash tools/ci-count.sh "${{ runner.temp }}/mariadb.json" "MariaDB, ein Knoten, TLS 1.3"
+          # The floor is what the run counted against a node: TestConformance and
+          # every subtest of dbtest.Run, TestAccountRights, and
+          # TestTheClusterRefusesAStrangeCAOrName with its subtests. A subtest
+          # added to dbtest.Run, or a case that matches the -run above, makes
+          # the real number larger, and the floor goes up in the same change.
+          # Measured on main ba9541bd (run 47763714736, 07.12.2026): 21 cases,
+          # 21 passed, 0 skipped.
+          CD_COUNT_FLOOR=21 bash tools/ci-count.sh "${{ runner.temp }}/mariadb.json" "MariaDB, ein Knoten, TLS 1.3"
           if grep -q '"Action":"skip"' "${{ runner.temp }}/mariadb.json"; then
             echo "::error title=mariadb::a case skipped itself - the conformance run measured nothing"
             exit 1

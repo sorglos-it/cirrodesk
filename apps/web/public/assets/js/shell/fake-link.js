@@ -541,8 +541,10 @@ const INSTALLED = [
   { id: "de.example.fotos", version: "2.1.0", store: "local", node: "pi-2", active: false,
     state: "unreachable", license: "none", keptData: 0 },
   // What an uninstall with keepData leaves: no version, so no app, only data.
-  // keptData is 0 because nobody measures it (the knob keptData sets it for a
-  // case that wants a size).
+  // keptData is 0, which is what an unmeasured row or an answer of {} carries
+  // (the controller measures the kept data on uninstall, the API writes the
+  // number into the row); the knob keptData sets it for a case that wants a
+  // size.
   { id: "de.example.alt", version: "", store: "local", node: "pi-2", active: false,
     state: "unreachable", license: "none", keptData: 0 },
 ];
@@ -766,7 +768,9 @@ export async function fakeWorld() {
   // through, as at the real channel); knobs backupMessage and backupProgram
   // are the message of a listed job and the program of every run, texts the
   // machine writes; knob backupRunning keeps a job running
-  // for the next n lists; knob apiBackupNone is an API on MariaDB, which has
+  // for the next n lists; knob listDelay holds the answer of a controller's list
+  // for that many milliseconds, so two asks of one machine can be out at once;
+  // knob apiBackupNone is an API on MariaDB, which has
   // nothing of its own to back up. window.__cdBackup holds the job and every
   // list asked for (node and time), so a case can see what was asked and when.
   const backup = { lists: [], job: null, running: Number.isInteger(knobs.backupRunning) ? knobs.backupRunning : 0 };
@@ -794,6 +798,7 @@ export async function fakeWorld() {
     "cd.backup/controller/list": async (_body, _params, taskBytes) => {
       backup.lists.push({ node: parseTask(parseEnvelope(taskBytes, MAX_TASK).payload).node, at: Date.now() });
       refuseBackup(knobs.listRefuse);
+      if (Number.isInteger(knobs.listDelay)) await new Promise((go) => setTimeout(go, knobs.listDelay));
       const l = backupList(programOf(knobs, "cd-controller 1.0.0"), [{ part: "state", size: 4096 },
         { part: "app:" + TERMINAL, size: 1048576, appVersion: VERSION }]);
       if (backup.job !== null) {
@@ -835,6 +840,9 @@ export async function fakeWorld() {
       // Knob totpBeginHeld: the answer waits until a case calls
       // window.__cdTOTPGo(), so the window can be closed while begin runs.
       if (knobs.totpBeginHeld === true) await new Promise((go) => { window.__cdTOTPGo = go; });
+      // Knob totpBeginRefuse: the code begin is refused with, E_LIMIT being
+      // the API's answer when too many setups are open (reason.FactorBusy).
+      if (typeof knobs.totpBeginRefuse === "string") throw new ChannelError(knobs.totpBeginRefuse, "");
       if (factor.on) throw new ChannelError(CODES.FORBIDDEN, "");
       factor.begun = TOTP_SECRET;
       return enc.encode(JSON.stringify({

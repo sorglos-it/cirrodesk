@@ -1,4 +1,4 @@
-import { test, expect, signIn, expectDesktop, skipWithoutLogin, desktopWorld } from "../fixtures/page.js";
+import { test, expect, expectDesktop, skipWithoutLogin, enterDesktop } from "../fixtures/page.js";
 
 // The look in the start menu - accent colour and background - and the search
 // above it. Task 21 left all three measured by hand only.
@@ -11,24 +11,9 @@ const STAND_IN = new Set([
   "a late animation frame in the terminal leaves the app menu its keyboard",
 ]);
 
-// enter signs in the way this case runs - also after a reload inside a case,
-// so a case never measures half on one session and half on the other.
-async function enter(shell) {
-  if (STAND_IN.has(test.info().title)) {
-    await signIn(shell);
-    return;
-  }
-  await desktopWorld(shell);
-  await signIn(shell, { standIn: false });
-  // On the real session the app list comes over the link a moment after the
-  // band stands, and a case that reads the dock at once read it empty
-  // (measured: webkit, 1 of 174). So the list has to have arrived first.
-  await expect(shell.locator('#dock .dapp[data-app="org.sorglos.terminal"]')).toBeVisible();
-}
-
 test.beforeEach(async ({ shell }) => {
   await skipWithoutLogin(shell);
-  await enter(shell);
+  await enterDesktop(shell, STAND_IN);
   await expectDesktop(shell);
 });
 
@@ -53,7 +38,7 @@ test("one of the six accent colours is taken and kept over a reload", async ({ s
   await expect(shell.locator("#smlook .swatches button.on")).toHaveCount(1);
   await expect(shell.locator('#smlook .swatches button[data-accent="#e14f8a"]')).toHaveClass(/on/);
   await shell.reload();
-  await enter(shell);
+  await enterDesktop(shell, STAND_IN);
   await expectDesktop(shell);
   expect(await accent(shell)).toBe("#e14f8a");
   await shell.getByRole("button", { name: "Start" }).click();
@@ -93,7 +78,7 @@ test("one of the five backgrounds is taken and kept over a reload", async ({ she
   await expect(shell.locator("#smlook .wpgrid button.on")).toHaveCount(1);
   await expect(shell.locator('#smlook .wpgrid button[data-wallpaper="sunset"]')).toHaveClass(/on/);
   await shell.reload();
-  await enter(shell);
+  await enterDesktop(shell, STAND_IN);
   await expectDesktop(shell);
   expect(await wallpaper(shell)).toBe(after);
   await shell.getByRole("button", { name: "Start" }).click();
@@ -481,7 +466,7 @@ test("the apps do not all wear the same colour", async ({ shell }) => {
     .evaluate((g) => g.style.getPropertyValue("--tint"));
   expect(menu).toBe(dock);
   await shell.reload();
-  await enter(shell);
+  await enterDesktop(shell, STAND_IN);
   await expectDesktop(shell);
   expect(await ofApp('#dock .dapp[data-app="org.sorglos.terminal"] .g')).toBe(dock);
 });

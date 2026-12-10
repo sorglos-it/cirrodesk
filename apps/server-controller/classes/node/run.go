@@ -291,6 +291,10 @@ type RunConfig struct {
 	// does not depend on how many versions arrived, only that one did. nil:
 	// only the daily beat runs Sync.
 	Listed <-chan struct{}
+	// Licenses stops the apps whose licence ran out while this controller
+	// runs and starts the renewed ones again (license.go). nil: only Restore
+	// and the channels look at a licence.
+	Licenses *Licenses
 	// The intervals. 0 is the constant of this file.
 	Status, Purge, Web, Grace time.Duration
 	// Now is the clock of Purge, in seconds. nil: time.Now().Unix().
@@ -376,6 +380,16 @@ func Run(ctx context.Context, c RunConfig) error {
 		defer func() { _ = catch.HitTo(log, recover(), "node.watchWeb", 0) }()
 		c.watchWeb(ctx, built)
 	}()
+	if c.Licenses != nil {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			// The price of a catch here is that no licence is enforced
+			// while this process lives; Restore still does at the next start.
+			defer func() { _ = catch.HitTo(log, recover(), "node.licenses", 0) }()
+			c.Licenses.Run(ctx)
+		}()
+	}
 	c.clock(ctx)
 	// The context is over. The channels get their grace and then this program
 	// returns, whether or not they came back: a controller that hangs on a
@@ -683,7 +697,7 @@ func wireUp(version string, cfg *config.Controller, key noise.DHKey, st *state.S
 			return ctrlrt.UnlockData(ctx, app, cfg.DBKey.Bytes())
 		},
 	}
-	bk := backupNode(version, cfg, st, engine, nodeID, func(ctx context.Context, a dbapi.App) {
+	bk := newBackupNode(version, cfg, st, engine, nodeID, func(ctx context.Context, a dbapi.App) {
 		rc.one(ctx, slog.Default(), a)
 	})
 	var backuper serve.Backuper
@@ -695,17 +709,25 @@ func wireUp(version string, cfg *config.Controller, key noise.DHKey, st *state.S
 		rc.Recover = func(_ context.Context, app string) error { return bk.RecoverApp(app) }
 	}
 	listed := make(chan struct{}, 1)
+	lic := &Licenses{
+		State: st, Engine: engine, Licensed: licensed, Guard: guard,
+		// A closure and not the method value rc.one, which would copy rc
+		// here and miss what is set on it later, as backupNode's does.
+		Start: func(ctx context.Context, log *slog.Logger, a dbapi.App) bool { return rc.one(ctx, log, a) },
+	}
 	srv := serve.New(serve.Deps{
-		// The one thing this does is release watchWeb, and it does it without
-		// holding the channel that brought the list: serve.Deps.TrustChanged
-		// may do nothing slow, and writing Apache's files plus a configtest
-		// and a reload is as slow as it gets.
+		// The one thing this does is release watchWeb and the licence round,
+		// and it does it without holding the channel that brought the list:
+		// serve.Deps.TrustChanged may do nothing slow, and writing Apache's
+		// files plus a configtest and a reload is as slow as it gets.
 		TrustChanged: func() {
 			select {
 			case listed <- struct{}{}:
 			default:
 			}
+			lic.Relist()
 		},
+		Relicensed: lic.Want,
 		// serve.Deps may not change once New has seen it, so this one is the
 		// ID AS IT STANDS AT THE START, and that is a named price: a server an
 		// admin lists while it runs says its node in the hello at once (nodeID
@@ -744,7 +766,7 @@ func wireUp(version string, cfg *config.Controller, key noise.DHKey, st *state.S
 		// version instead of on whatever the keeper holds in the instant the
 		// installer reaches for it.
 		Installer: installer{cfg: cfg, version: version, state: st, engine: engine,
-			node: nodeID, guard: guard},
+			node: nodeID, guard: guard, recover: rc.Recover},
 		// The same installer carries out the removals (install/remove.go),
 		// built per channel for the same reason.
 		Remover: installer{cfg: cfg, version: version, state: st, engine: engine,
@@ -753,7 +775,8 @@ func wireUp(version string, cfg *config.Controller, key noise.DHKey, st *state.S
 		Backup:   backuper,
 		Guard:    guard,
 	})
-	c := RunConfig{State: st, Chain: keeper, Report: rep, Listed: listed}
+	lic.Hangup = srv.EndUnlicensed
+	c := RunConfig{State: st, Chain: keeper, Report: rep, Listed: listed, Licenses: lic}
 	for _, a := range cfg.APIs {
 		c.APIs = append(c.APIs, link.Config{
 			API: a, Noise: key, Hello: rep.Hello, Handler: srv,
@@ -827,6 +850,13 @@ func webCompare(w *apache.Writer, k *chain.Keeper) func(ctx context.Context) err
 	}
 }
 
+// newBackupNode is backupNode, and a case swaps it: the folder of the backups
+// is a constant (classes/backup.Dir) that no test machine has, so without this
+// no case could see what wireUp does with a backup node that is there. Only
+// cases set it, always with t.Cleanup putting it back, and none of them runs
+// in parallel: it is a variable of the package.
+var newBackupNode = backupNode
+
 // appGuard is the one lock per app of this controller: the restore's where
 // cd.backup is served, and one of the same kind where it is not.
 // Activations, updates, removals and the start of a container by an app
@@ -852,6 +882,9 @@ type installer struct {
 	// guard is the lock a restore of an app's data holds (install.Deps.Guard);
 	// nil where this controller serves no cd.backup.
 	guard func(app string) (func(), bool)
+	// recover is RestoreConfig.Recover, the same one the boot runs
+	// (install.Deps.Recover); nil where this controller serves no cd.backup.
+	recover func(ctx context.Context, app string) error
 	// node is the ID of THIS server, asked afresh for every activation
 	// (wireUp.nodeID): out of the verified list by this server's own Noise
 	// key, and only then out of the configuration.
@@ -955,6 +988,7 @@ func (i installer) deps(ctx context.Context, list *trust.List) install.Deps {
 		KeepSeq: i.keepSeq,
 		Now:     func() int64 { return time.Now().Unix() },
 		Guard:   i.guard,
+		Recover: i.recover,
 	}
 }
 

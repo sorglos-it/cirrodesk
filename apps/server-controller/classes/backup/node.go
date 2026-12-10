@@ -9,6 +9,8 @@ import (
 	"log/slog"
 	"os"
 	"path/filepath"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/sorglos-it/cirrodesk/shared/backup"
@@ -44,6 +46,14 @@ var (
 	// ErrNewer: the backup is of a newer version of the app than the one
 	// installed; its data may not fit the program that would read it.
 	ErrNewer = errors.New("backup: the backup is of a newer version of the app")
+	// ErrInactive: restore-app of an app that is not active. Its words are
+	// the message of the job, which a person reads in the window. Decided
+	// as (c): the data of an app come back one by one once it is active
+	// again. A swap that stopped with the controller is finished by the boot
+	// of an active app (node.RestoreConfig.one) and by every activation
+	// (install.Deps.Recover), so the refusal no longer has to keep a half
+	// swap from a container; it keeps restore-app to the apps that run.
+	ErrInactive = errors.New("Die App ist deaktiviert. Ihre Daten lassen sich erst zurückholen, wenn sie wieder aktiviert ist.")
 )
 
 // Apps is the part of the local store a backup reads (state.Store).
@@ -70,6 +80,10 @@ type Node struct {
 	// (node.RestoreConfig.one), with its licence asked again.
 	Stop  func(ctx context.Context, app string) error
 	Start func(ctx context.Context, a dbapi.App)
+	// Unlock puts the key of an app's data back into the kernel
+	// (runtime.UnlockData). A boot unlocks only the active apps, so the data of
+	// an inactive one is locked after a restart until this runs.
+	Unlock func(ctx context.Context, app string) error
 	// Chown is set where this runs as root on Linux: restored files get the
 	// owners of this machine (Mapper).
 	Chown    bool
@@ -155,12 +169,12 @@ func (n *Node) begin(ctx context.Context) (run string, apps []dbapi.App, unlock 
 	return run, apps, unlock, nil
 }
 
-// backedUp are the apps whose data goes into a run: installed and active. The
-// data of an inactive app is locked (fscrypt) until it runs again.
+// backedUp are the apps whose data goes into a run: every installed one,
+// active or not. write unlocks an inactive one first.
 func (n *Node) backedUp(apps []dbapi.App) []dbapi.App {
 	var out []dbapi.App
 	for _, a := range apps {
-		if !wire.CoreApp(a.ID) && a.Version != "" && a.Active {
+		if !wire.CoreApp(a.ID) && a.Version != "" {
 			out = append(out, a)
 		}
 	}
@@ -195,7 +209,19 @@ func (n *Node) write(ctx context.Context, run string, apps []dbapi.App) (msg str
 	}
 	os.Remove(file)
 	parts := 1
+	var skipped []string
 	for _, a := range n.backedUp(apps) {
+		if !a.Active {
+			// A data folder that stays locked is not the run's fault: the
+			// others are still worth a backup, and the message names it.
+			// Its reason goes to the log only (skippedText).
+			if err := n.Unlock(ctx, a.ID); err != nil {
+				slog.Warn("an inactive app could not be unlocked and is not in this backup",
+					"app", a.ID, "run", run, "err", err)
+				skipped = append(skipped, a.ID)
+				continue
+			}
+		}
 		ids, err := n.IDs(a.ID)
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", a.ID, err)
@@ -226,15 +252,48 @@ func (n *Node) write(ctx context.Context, run string, apps []dbapi.App) (msg str
 		return "", err
 	}
 	// Only now, with this run complete, may an older one go.
-	gone, err := n.Store.Prune(n.Now())
-	if err != nil {
-		return "", fmt.Errorf("die Sicherung %s ist vollständig, ältere ließen sich nicht aufräumen: %w", run, err)
+	tidied, perr := n.Store.Tidy(n.Now())
+	if perr != nil {
+		// The run is complete: an older one that stays fails it not, the
+		// message counts what stayed.
+		slog.Warn("older runs could not be removed", "run", run, "err", perr)
 	}
-	msg = fmt.Sprintf("%d Teile gesichert", parts)
-	if len(gone) > 0 {
-		msg += fmt.Sprintf(", %d ältere Sicherungen gelöscht", len(gone))
+	msg = fmt.Sprintf("%d Teile gesichert", parts) + tidied
+	// The skipped apps belong to the list before; the warning is a sentence
+	// of its own and comes last, so the room of the list leaves it its bytes.
+	warn := ""
+	if open, _ := n.Store.OpenToOthers(); open {
+		warn = ". " + backup.OpenText
 	}
-	return msg, nil
+	return msg + skippedText(skipped, wire.MaxMessageText-len(msg)-len(warn)) + warn, nil
+}
+
+// skippedText names the inactive apps a run left out, as many as fit into
+// room bytes, and counts the rest. The reasons stay in the log: an error can
+// span lines (errors.Join), and the shell shows no message that is not
+// wire.ValidText of at most wire.MaxMessageText (core.js, softenBackupList).
+func skippedText(ids []string, room int) string {
+	if len(ids) == 0 {
+		return ""
+	}
+	slices.Sort(ids)
+	head := ", inaktive App nicht gesichert: "
+	if len(ids) > 1 {
+		head = ", inaktive Apps nicht gesichert: "
+	}
+	for k := len(ids); k > 0; k-- {
+		text := head + strings.Join(ids[:k], ", ")
+		if k < len(ids) {
+			text += fmt.Sprintf(" und %d weitere", len(ids)-k)
+		}
+		if len(text) <= room {
+			return text
+		}
+	}
+	if len(ids) == 1 {
+		return ", 1 inaktive App nicht gesichert"
+	}
+	return fmt.Sprintf(", %d inaktive Apps nicht gesichert", len(ids))
 }
 
 func copyOf(file string) func(io.Writer) error {
@@ -371,6 +430,11 @@ func (n *Node) restorable(ctx context.Context, run, app string) (dbapi.App, back
 }
 
 func (n *Node) restore(ctx context.Context, run, node string, a dbapi.App, p backup.Part) error {
+	// Decided by the row read under the locks, so an app deactivated while
+	// the restore waited is refused too.
+	if !a.Active {
+		return ErrInactive
+	}
 	if err := n.Stop(ctx, a.ID); err != nil {
 		return err
 	}
@@ -463,7 +527,9 @@ func (n *Node) decrypt(run, node string, p backup.Part, w io.Writer) error {
 }
 
 // RecoverApp finishes or takes back a restore of app that stopped with the
-// controller (Recover). node.RestoreConfig calls it before the app starts.
+// controller (Recover). node.RestoreConfig calls it before the app starts,
+// and an activation before anything of the app runs on its data
+// (install.Deps.Recover).
 func (n *Node) RecoverApp(app string) error {
 	root, err := os.OpenRoot(n.DataDir(app))
 	if errors.Is(err, fs.ErrNotExist) {

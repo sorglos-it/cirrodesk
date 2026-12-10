@@ -52,7 +52,17 @@ fixture() {
 }
 
 mkstream() { # <module dir> <stream out>; the run's own exit code is not asserted here
+	# The file is emptied first: it is the same one for every call, and a cd that
+	# fails would otherwise leave the stream of the call before in place, to be
+	# converted again and taken for the stream of this module.
+	: >"$work/raw.log"
+	# The || true is meant for the go test run, whose exit code is not asserted
+	# here. A cd that fails leaves the emptied file, and the next lines refuse that.
+	# shellcheck disable=SC2015
 	( cd "$1" && go test -v ./... >"$work/raw.log" 2>&1 || true )
+	# test2json turns an EMPTY file into a few bytes of its own (measured: 62), so
+	# the check on its output below does not catch a run that wrote nothing.
+	[ -s "$work/raw.log" ] || { echo "fixture: go test wrote nothing for $1 - the directory or the fixture is broken, not the code" >&2; exit 1; }
 	go tool test2json -t <"$work/raw.log" >"$2"
 	[ -s "$2" ] || { echo "fixture: the stream for $1 came out empty - the fixture is broken, not the code" >&2; exit 1; }
 }
@@ -71,6 +81,13 @@ func TestFour(t *testing.T)  {}
 func TestFive(t *testing.T)  {}
 GOEOF
 mkstream "$g" "$work/green.json"
+# The builder has to refuse when its directory is not there, and must not hand on
+# the stream of the call before (measured as a gap on 7.12.2026: it did).
+if ( mkstream "$work/no-such-dir" "$work/gone.json" ) >/dev/null 2>&1; then
+	bad "mkstream took a directory that does not exist and handed on the stream of the call before"
+else
+	ok "mkstream refuses a directory that does not exist"
+fi
 
 # red: four pass, one falls with a reason of its own
 r=$(fixture red)
@@ -122,6 +139,8 @@ func TestPadTwo(t *testing.T)  {}
 GOEOF
 # go test -json itself and not test2json over -v: the stream has to carry the
 # Package field, because the list names a package.
+# The || true is meant for the go test run. A cd that fails leaves an empty stream, and the next line refuses that.
+# shellcheck disable=SC2015
 ( cd "$m" && go test -count=1 -json ./... >"$work/must.json" 2>&1 || true )
 [ -s "$work/must.json" ] || { echo "fixture: the stream for must came out empty" >&2; exit 1; }
 printf '# the case that has to run
@@ -143,12 +162,49 @@ printf '# nothing
 printf 'classes/serve
 ' >"$work/must-broken.txt"
 
-# dup: the same test name in several packages. Packages are listed in path
-# order and go test prints them in that order, so p1 (passes, and says
-# something) comes before p2 (skips with a reason of its own) before p3 (fails
-# with a message of its own). Under a key made of the NAME alone the skip of p2
-# would print the line of p1, and the failure of p3 the line of p1 and the
-# reason of p2.
+# user: the REAL list of tools/ci-must-run-user.txt, as a module whose packages
+# end in the very paths the list names, with one case per line. It is built
+# FROM the list, so the claims below are always about the file the workflow
+# hands to the counter and never about a copy that could drift from it.
+# userok: every case passes. userskip: the first listed case skips itself, the
+# way a case goes quiet that skips as root.
+userlist=$repo/tools/ci-must-run-user.txt
+rootlist=$repo/tools/ci-must-run-root.txt
+mkuser() { # <fixture name> <1: the first case skips> <stream out>
+	local u pkg name n=0 body
+	u=$(fixture "$1")
+	while read -r pkg name; do
+		n=$((n + 1))
+		mkdir -p "$u/$pkg"
+		body=''
+		if [ "$n" = 1 ] && [ "$2" = 1 ]; then body='t.Skip("NOT MEASURED: a case that skipped itself")'; fi
+		printf 'package x\n\nimport "testing"\n\nfunc %s(t *testing.T) { %s }\n' "$name" "$body" >"$u/$pkg/${name}_test.go"
+	done < <(grep -vE '^[[:space:]]*(#|$)' "$userlist")
+	# go test -json for the same reason as in the fixture above: the list names packages.
+	# The || true is meant for the go test run. A cd that fails leaves an empty stream, and the next line refuses that.
+	# shellcheck disable=SC2015
+	( cd "$u" && go test -count=1 -json ./... >"$3" 2>&1 || true )
+	[ -s "$3" ] || { echo "fixture: the stream for $1 came out empty" >&2; exit 1; }
+}
+mkuser userok 0 "$work/userok.json"
+mkuser userskip 1 "$work/userskip.json"
+nuser=$(grep -cvE '^[[:space:]]*(#|$)' "$userlist" || true)
+[ "$nuser" -ge 1 ] || { echo "fixture: $userlist lists no case" >&2; exit 1; }
+
+# dup: the same test name in several packages: p1 passes and says something,
+# p2 skips with a reason of its own, p3 fails with a message of its own. The
+# ORDER in which their events come in the stream is NOT fixed: go test runs the
+# packages in parallel and the events of the three are interleaved (measured
+# 7.12.2026, 60 runs of this fixture: p3 fail, p2 skip, p1 pass in the first
+# run and p2 skip, p1 run, p3 fail, p1 pass in the second). So no claim here may
+# lean on p1 coming first. Under a key made of the NAME alone, the text of a
+# case is whatever ANY package said before that case's own end event (the
+# text is copied at that event and never cleared). Every output line of a
+# package comes before that package's end event. So of the two end events, p2
+# skip and p3 fail, the later one sees ALL the lines of the earlier one: if p3
+# prints after p2 ended, p3's text holds the reason of p2 (the failure part is
+# red), if p2 ends after p3, p2's text holds the failure of p3 (the skip part is
+# red). Where p1 comes in does not matter. claim_dup_output asks for both.
 d=$(fixture dup)
 mkdir -p "$d/classes/p1" "$d/classes/p2" "$d/classes/p3"
 cat >"$d/classes/p1/a_test.go" <<'GOEOF'
@@ -173,6 +229,8 @@ import "testing"
 
 func TestSame(t *testing.T) { t.Fatal("the failure of p3") }
 GOEOF
+# The || true is meant for the go test run. A cd that fails leaves an empty stream, and the next line refuses that.
+# shellcheck disable=SC2015
 ( cd "$d" && go test -count=1 -json ./... >"$work/dup.json" 2>&1 || true )
 [ -s "$work/dup.json" ] || { echo "fixture: the stream for dup came out empty" >&2; exit 1; }
 
@@ -197,6 +255,8 @@ import "testing"
 func TestSame(t *testing.T) {}
 func TestPad(t *testing.T)  {}
 GOEOF
+# The || true is meant for the go test run. A cd that fails leaves an empty stream, and the next line refuses that.
+# shellcheck disable=SC2015
 ( cd "$e" && go test -count=1 -json ./... >"$work/dupmust.json" 2>&1 || true )
 [ -s "$work/dupmust.json" ] || { echo "fixture: the stream for dupmust came out empty" >&2; exit 1; }
 printf 'classes/q1 TestSame\n' >"$work/dup-q1.txt"
@@ -320,9 +380,13 @@ claim_dup_output() { # two packages with one test name: each reason is printed u
 	local sk fl
 	sk=$(sed -n '/^SKIPPED -/,$p' "$work/out")
 	fl=$(sed -n '/^FAILED -/,/^SKIPPED -/p' "$work/out")
-	# The skip says its own reason and nothing of the passing neighbour.
+	# The skip says its own reason and nothing of the other two. Asking for both
+	# markers makes the claim independent of the order the packages ran in: with
+	# p3 ending before p2, a mutant that keeps the text by name alone shows the
+	# failure of p3 here, and with p2 ending first it shows the reason of p2 below.
 	grep -q 'the reason of p2' <<<"$sk" || return 1
 	if grep -q 'the line of p1' <<<"$sk"; then return 1; fi
+	if grep -q 'the failure of p3' <<<"$sk"; then return 1; fi
 	# The failure says its own message and neither the line of p1 nor the skip of p2.
 	grep -q 'the failure of p3' <<<"$fl" || return 1
 	if grep -q 'the line of p1' <<<"$fl"; then return 1; fi
@@ -341,8 +405,67 @@ claim_dup_must() { # a listed case that skipped is not stood in for by a pass of
 	return 0
 }
 
+run_user() { # <script> <stream> -> writes $work/out, returns its exit code
+	local rc=0
+	CD_MUST_RUN=$userlist CD_COUNT_FLOOR=3 bash "$1" "$2" "test" >"$work/out" 2>&1 || rc=$?
+	return $rc
+}
+
+claim_user_ok() { # every case of the real user list ran: green, and the count says how many were asked
+	run_user "$1" "$work/userok.json" || return 1
+	grep -q "must run: $nuser listed, 0 did not pass" "$work/out" || return 1
+	return 0
+}
+
+claim_user_skip() { # the first case of the real user list skipped itself: red, and it is named
+	local first
+	read -r _ first < <(grep -vE '^[[:space:]]*(#|$)' "$userlist")
+	if run_user "$1" "$work/userskip.json"; then return 1; fi
+	grep -q "MUST RUN, but it was SKIPPED: $first" "$work/out" || return 1
+	return 0
+}
+
+# A name on a list that no case of its package carries any more is a list that
+# can never turn red for that case: "not in the stream" is red in the job, but
+# only after the job has run; this says it here, before. The package is the end
+# of the directory, at a path boundary, as in the counter.
+list_cases_exist() { # <list>... -> prints each entry without a case; returns 1 if there is one
+	local list pkg name f d hit rc=0
+	for list in "$@"; do
+		while read -r pkg name; do
+			hit=0
+			while IFS= read -r f; do
+				d=$(dirname "$f")
+				case $d in "$pkg" | */"$pkg") hit=1 ;; esac
+			done < <(grep -rl --include='*_test.go' "^func $name(" "$repo/apps" "$repo/shared" 2>/dev/null || true)
+			if [ "$hit" != 1 ]; then
+				echo "$list: no case $name in a package ending in $pkg"
+				rc=1
+			fi
+		done < <(grep -vE '^[[:space:]]*(#|$)' "$list")
+	done
+	return $rc
+}
+
+# The lists only work when the job hands them over. The cases of the user list
+# get a run of their own with go test -json (the stream of check.sh carries no
+# package, so on it every listed case is "not in the stream at all"): the step
+# reads the user list and runs with -json into must-user.json, every count of
+# that stream (the step and the report in the summary) is made with a CD_MUST_RUN,
+# and the count of the root job names the root list.
+lists_in_workflow() { # <workflow>
+	local w=$1 n u
+	grep -q 'list=tools/ci-must-run-user.txt' "$w" || return 1
+	grep -q 'go test .*-json .*must-user.json' "$w" || return 1
+	n=$(grep -c 'ci-count.sh.*Muss-Faelle' "$w" || true)
+	u=$(grep 'ci-count.sh.*Muss-Faelle' "$w" | grep -c 'CD_MUST_RUN=' || true)
+	[ "$n" -ge 2 ] && [ "$n" = "$u" ] || return 1
+	grep 'ci-count.sh.*"Linux als root' "$w" | grep -q 'CD_MUST_RUN=tools/ci-must-run-root.txt' || return 1
+	return 0
+}
+
 echo "== the claims, against the script in the tree =="
-for c in claim_green claim_red claim_nothing claim_empty claim_missing claim_must_ok claim_must_skip claim_must_gone claim_must_bound claim_must_unusable claim_reason claim_nolist claim_dup_output claim_dup_must; do
+for c in claim_green claim_red claim_nothing claim_empty claim_missing claim_must_ok claim_must_skip claim_must_gone claim_must_bound claim_must_unusable claim_reason claim_nolist claim_dup_output claim_dup_must claim_user_ok claim_user_skip; do
 	if $c "$count"; then ok "$c"; else bad "$c"; sed 's/^/       | /' "$work/out"; fi
 done
 
@@ -361,6 +484,11 @@ if grep -q 'test2json' "$repo/tools/check.sh"; then ok "the stream comes from th
 # A second test run just to count would undo the whole point, so it is counted.
 runs=$(grep -cE '^[[:space:]]*(if )?go test ' "$repo/tools/check.sh" || true)
 if [ "$runs" = 1 ]; then ok "check.sh runs the suite exactly once"; else bad "check.sh runs 'go test' $runs times - the count rides on the one run, it does not add another"; fi
+# The lists of the cases that must run (tools/ci-must-run-*.txt): handed over by
+# the workflow, and every name on them still a case in the sources.
+if lists_in_workflow "$wf"; then ok "the workflow hands the user list and the root list to the counter"; else bad "a count in the workflow no longer names its list of must-run cases"; fi
+if names=$(list_cases_exist "$userlist"); then ok "every case of the user list is in the sources"; else bad "the user list names a case that is not there"; printf '       | %s\n' "$names"; fi
+if names=$(list_cases_exist "$rootlist"); then ok "every case of the root list is in the sources"; else bad "the root list names a case that is not there"; printf '       | %s\n' "$names"; fi
 
 # ---------------------------------------------------------------- mutants
 # messen.md: every claim needs a mutant that MUST die and a control mutation
@@ -411,8 +539,12 @@ dies fail-reasonless claim_red 's|if (k in failtext \&\& failtext\[k\] != "") pr
 # that goes green on an empty stream is worse than the state it replaces.
 dies nothing-passes claim_nothing 's/if (ran + skip == 0)/if (0)/; s/else if (ran < floor)/if (0)/'
 # M5 - the bolt under an empty file.
+# The $ in the single quotes is meant for the program that receives the text, not for this shell.
+# shellcheck disable=SC2016
 dies empty-passes claim_empty 's|^\[ -s "\$log" \] .*|true|'
 # M6 - the bolt under a file that was never written at all.
+# The $ in the single quotes is meant for the program that receives the text, not for this shell.
+# shellcheck disable=SC2016
 dies missing-passes claim_missing 's/^if \[ ! -e "\$log" \]; then/if false; then/'
 # M7 - the number itself. A green run with a wrong count is the quietest
 # failure of all, so the number is asserted and not just the colour.
@@ -431,6 +563,8 @@ dies empty-list-passes claim_must_unusable 's/if (nmust == 0) {/if (0) {/'
 # M13 - a list that cannot be read is treated as no list. Both rules are taken
 # away at once: an unreadable file also reads as an empty one, so the empty-list
 # rule alone would still hold the colour (the same redundancy as M1).
+# The $ in the single quotes is meant for the program that receives the text, not for this shell.
+# shellcheck disable=SC2016
 dies unreadable-list-passes claim_must_unusable 's/if (nmust == 0) {/if (0) {/; s/^if \[ -n "\$must" \] \&\& \[ ! -r "\$must" \]; then/if false; then/'
 
 # M14 - the output of a case kept under its NAME alone: the skip of one package
@@ -441,6 +575,37 @@ dies output-by-name claim_dup_output 's/said\[p, t\]/said[t]/g'
 # listed case that was skipped. Both edits at once, which is what "by name
 # alone" means.
 dies result-by-name claim_dup_must 's/res\[p "\\t" t\]/res["\\t" t]/; /if (pk != f\[1\]/d'
+
+# M16 (d) - the same rule held against the REAL names of the user list: a listed
+# case that skipped is not red when "not a pass" is read as "failed".
+dies user-skip-is-a-pass claim_user_skip 's/if (res\[key\] != "pass")/if (res[key] == "fail")/'
+
+# The next mutants do not edit the counter but the files it is fed: a copy of a
+# list or of the workflow with one thing taken away must fail its check.
+dies_file() { # <name> <file> <sed program> <check fn>
+	local m=$work/mutf-$1
+	cp "$2" "$m"
+	sed -i "$3" "$m"
+	if cmp -s "$2" "$m"; then
+		echo "mutant $1: the edit changed nothing - the measurement would be worthless" >&2
+		exit 1
+	fi
+	if "$4" "$m" >/dev/null 2>&1; then bad "mutant $1 SURVIVED $4 - the check does not hold the file"; else ok "mutant $1 died on $4"; fi
+}
+# M17, M18 (c) - a name that no case carries any more.
+dies_file user-list-renamed "$userlist" 's/TestPruneLeavesWhatItCannotRead/TestPruneLeavesWhatItCannotReadX/' list_cases_exist
+dies_file root-list-renamed "$rootlist" 's/TestAttackContainerEscape/TestAttackContainerEscapeX/' list_cases_exist
+# M19-M23 (a) - the workflow no longer hands over the list: the counting step
+# without its CD_MUST_RUN, the report in the summary without it, the count of the
+# root job without its list, the step reading another list, and the run of the
+# listed cases without -json (its stream would carry no package).
+# The $ in the single quotes is meant for the program that receives the text, not for this shell.
+# shellcheck disable=SC2016
+dies_file user-step-without-list "$wf" 's/CD_MUST_RUN=\$list //' lists_in_workflow
+dies_file user-report-without-list "$wf" '/ci-count.sh.*Muss-Faelle.*2>&1/s/CD_MUST_RUN=tools\/ci-must-run-user.txt //' lists_in_workflow
+dies_file root-step-without-list "$wf" 's/CD_MUST_RUN=tools\/ci-must-run-root.txt //' lists_in_workflow
+dies_file user-step-reads-another-list "$wf" 's/list=tools\/ci-must-run-user.txt/list=tools\/ci-must-run-root.txt/' lists_in_workflow
+dies_file user-run-without-json "$wf" 's/go test -count=1 -json -run/go test -count=1 -run/' lists_in_workflow
 
 # The control: a local name inside the awk program, renamed everywhere it
 # occurs. It changes nothing the script decides, so it MUST live. If it dies,
@@ -465,10 +630,22 @@ else
 	sed 's/^/       | /' "$work/out"
 fi
 
+# The control for the mutants of the files: a comment added to a list and to the
+# workflow changes nothing they say, so both checks MUST still pass.
+cp "$userlist" "$work/user-ctl.txt"
+echo "# a comment" >>"$work/user-ctl.txt"
+cp "$wf" "$work/wf-ctl.yml"
+echo "# a comment" >>"$work/wf-ctl.yml"
+if list_cases_exist "$work/user-ctl.txt" >/dev/null && lists_in_workflow "$work/wf-ctl.yml"; then
+	ok "control mutation (a comment in a list and in the workflow) lived"
+else
+	bad "control mutation of a list or of the workflow DIED - the checks react to the act of editing"
+fi
+
 echo
 if [ "$fails" != 0 ]; then
 	echo "ci-count-test: $fails failed - see the lines marked BAD above"
 	exit 1
 fi
 # The proof is this printed line, never the exit code alone.
-echo "ci-count-test: ok (14 claims, 5 halves, 15 mutants dead, 1 control alive)"
+echo "ci-count-test: ok (16 claims, 8 halves, 23 mutants dead, 2 controls alive)"

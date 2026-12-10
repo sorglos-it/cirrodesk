@@ -119,6 +119,12 @@ type fakeShell struct {
 	// measures a limit on the result would otherwise stall on the window
 	// first, and the credit has cases of its own.
 	noCredit bool
+
+	// crossing, when set, runs once inside CloseWith before anything is
+	// recorded. A case puts the shell's own CLOSE in there, so that it
+	// crosses the controller's CLOSE that pump is passing on -- in a fixed
+	// order and without a sleep (U32, review X2).
+	crossing func(ctx context.Context)
 }
 
 func newShell() *fakeShell {
@@ -156,7 +162,21 @@ func (s *fakeShell) SendEOF(_ context.Context, c *link.Channel) error {
 	return nil
 }
 
-func (s *fakeShell) CloseWith(_ context.Context, c *link.Channel, cl wire.Close) error {
+// CloseWith answers the error of a ctx that has ended and records nothing.
+// It holds the relay to the outer ctx for its answer to the shell (U39):
+// pctx is cancelled by then, and whether a write survives a cancelled
+// context is the link's business (U42), not something the relay may lean on.
+// Without it, a relay that answered with pctx would pass every case here.
+func (s *fakeShell) CloseWith(ctx context.Context, c *link.Channel, cl wire.Close) error {
+	if f := s.crossing; f != nil {
+		s.crossing = nil
+		// The CLOSE in hand was on its way out when the shell's arrived. The
+		// shell's ends ctx (setPass), and the link writes what it began all
+		// the same (U42), so it is recorded whatever ctx says by now.
+		f(ctx)
+	} else if err := ctx.Err(); err != nil {
+		return err
+	}
 	s.add(ev{kind: "close", num: c.Num, cl: cl})
 	c.SentClose()
 	return nil

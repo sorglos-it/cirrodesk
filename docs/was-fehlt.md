@@ -3,6 +3,256 @@
 **Geschrieben am 30.10.2026.** Diese Datei baut nichts und entscheidet nichts. Sie ist eine
 Landkarte.
 
+## Stand am 06.12.2026 (Koordinator)
+
+Die Liste vom 20.11.2026 gilt für `d359b96a` (#252). Seitdem kamen 81 Pull Requests nach
+`main`: #253 bis #262 noch am 20.11. (darunter die Liste selbst, #254), #263 am 02.12., dann #264 bis
+#335 außer #308 und #314 (beide offen) vom 06.12. bis 01:01 am 07.12.; #322 ging in #329 auf.
+Gemessen ist an `main` `c5b39efb` (Merge von #335, 2035 Commits), an ulh und auf GitHub; jede
+Zeilenangabe unten gilt für diesen Stand. Die Nummern vom 20.11. bleiben, neue Zeilen zählen weiter
+(A31–A34, U20–U49). Die Abschnitte ab „Stand am 20.11.2026" bleiben als Geschichte stehen.
+
+**Das Wichtigste**
+
+- **Die Liste vom 20.11. ist fast abgearbeitet.** Von ihren 69 Zeilen sind 53 zu (am 20.11.: 22),
+  10 teilweise und 6 offen; „zu" heißt wie dort: im Code. Offen sind die vier Zeilen, die nur Thomas
+  schließen kann (S1, S3, S4, S10), A18 (nur an der Anlage) und U18 (gewollt); P9 (U7) ist seit #337 teilweise. Neu sind 34
+  Zeilen: sechs halten auf (A31–A34, U37, U39), 28 stören (U20–U36, U38, U40–U49). U19, am 20.11. nur eine Notiz, steht
+  jetzt in der Tabelle.
+- **Beim Nutzer ist davon nichts.** Das letzte Release ist 0.2.2 vom 23.10.2026 (`gh release list`),
+  und unter `apps/cli-ulh/` ist ulh-`main` seit dem 07.11. unverändert. Alles liegt in `main` und auf
+  dem lokalen ulh-Zweig `cd-umbenennung`. Release und Push gehen nur zusammen, beides macht Thomas.
+  Was der Code dafür braucht, ist in `main`: `cd-api migrate -node` (#280) und die Auspackstufe des
+  Controllers (#283).
+- **`main` ist in einem Fuzz-Teil rot.** Der Lauf auf `c5b39efb` (47719700785) ist in 13 von 14
+  Jobs grün; rot ist `FuzzUnpack`, zum zweiten Mal nach dem Lauf 47710329221, und wieder ist die
+  Eingabe verloren (A33). Ganz grün war zuletzt der Lauf 47713109842 auf `992265c8`.
+- **Am selben Tag gefunden und behoben**, unter anderem: Eine App konnte ihre eigene
+  podman-Konfiguration ändern (#302); der Controller bediente vier Aktionen des Vertrags nicht
+  (#300, #301, #305); ein Klick-Update legte das Release-Archiv als Programm ab (#283); TOTP verlor
+  Schreibvorgänge an der Benutzerzeile (#298, #313). Die ganze Liste steht unten.
+
+**Abkürzungen in den Belegen** wie am 20.11.: `api/`, `ctl/`, `db/` = `apps/server-api/classes/`,
+`apps/server-controller/classes/`, `apps/server-db/classes/`; `web/` = `apps/web/public/assets/js/`;
+`tests/` = `apps/web/tests/`. `Entwurf` = `docs/superpowers/specs/2026-09-19-ngc-kern-design.md`,
+`TE` = `docs/thomas-entscheidet.md`, `Buch` = `docs/vertraege-v1.2.md`.
+ulh-Pfade liegen unter `apps/cli-ulh/`; `cdu:` = ulh-Zweig `cd-umbenennung` `0af9c33`.
+
+### ulh
+
+- **ulh-`main`** ist `b6bbd5b` (Merge von ulh-PR #3). Die drei ulh-PRs seit dem 20.11. betreffen nur
+  uwh: Von 59 geänderten Dateien liegt keine unter `apps/cli-ulh/` (`git diff --stat 2181c9b
+  b6bbd5b`). Die Skripte heißen dort weiter `ngc-*.sh`. Offene ulh-PRs: keine.
+- **`cd-umbenennung`** (`0af9c33`) liegt nur lokal in `Z:\GitHub\unknown-helper`: 15 Commits vor
+  ulh-`main`, 3 dahinter (`git rev-list --left-right --count`). Am 06.12. kamen sechs dazu: `0d4f5a6`
+  (S3a, S5, A8, A21, A23, A26, U11, S11), `a0d5e3b` (S9: `cd-db` aus dem cd-api-Archiv), `5e56875`
+  (Flattern in `cd-db.test.sh`), `571439c` (Geheimnisse mit `export -n` aus der Umgebung der
+  gestarteten Programme), `1dad27e` (U4: `cd-api migrate -node` vor dem Start; Beitritt über stdin
+  mit `cd-api join`) und `0af9c33` (Reihenfolge migrate vor Start, argv-Grenze in den Texten).
+- **Prüfsatz:** nicht selbst gemessen. Die ulh-Sitzung meldet für `0af9c33` 966 bestanden, 0 rot.
+- `ulh-s3a-kommentar` (`2094cac`) liegt weiter auf GitHub; die Berichtigung S3a steckt jetzt in
+  `0d4f5a6`.
+- **Offen in ulh:** der Teil von A22 („backups/cd" und „sicherung": 0 Treffer auf `cdu`) und A34.
+
+### Seit dem 20.11. erledigt
+
+| # | Erledigt | Beleg |
+|---|---|---|
+| S3a | Der Satz über den Release-Schlüssel stimmt, auf `cdu`. | `0d4f5a6` |
+| S5 | `cd-all test-key <Datei>`, auf `cdu`; eine private Schlüsseldatei wird abgewiesen. | `0d4f5a6`; `cdu:assets/scripts/cd-all.sh:172,194,1623` |
+| S6 | Der Fall dazu: ein Passkey, im Browser angelegt, unterschreibt die Anmeldung. | #276; `tests/shell/login.spec.js:426` |
+| S9 | Zu im Code: `cd-db` fährt im cd-api-Archiv mit, ulh installiert es auf den Datenbankknoten, auf `cdu` (`a0d5e3b`), noch nicht auf ulh-`main`. Ein Lauf gegen eine echte MariaDB fehlt (Anlage). | #273; `tools/build-release.sh:205`; `TestThereIsNoDatabasePart` (`tools/release/release_test.go:59`); `a0d5e3b` |
+| A1 | Zu im Code: Die API schreibt beim Abweisen eine eigene Zeile. Die Ursache aus R5: Anlage. | #268 |
+| A7 | Zu im Code: Die Liste wird nach „Aufnehmen" neu abgefragt. Nachmessung: Anlage. | #276 |
+| A8 | Die HSTS-Zeile zählt einmal, auf `cdu`. | `0d4f5a6` |
+| A8a | Die Oberfläche meldet fehlende Controller, API-Server und MariaDB-Knoten. | #279, #307; `shared/core/results.go:160` (`PartDB`) |
+| A8b | Wie am 20.11. entschieden; der Fall für `OncePeek` ist da. | #264 |
+| A8c | Zu im Code: Apache nennt den Arbeiter des Lastverteilers. Ob die Variable beim Protokollieren gesetzt ist: Anlage. | #270; `apps/web/templates/apache-vhost.conf:353` |
+| A11 | Rest erledigt: podmans stderr beim `create` bleibt. | #265 |
+| A13 | MAC vor dem Verbrauch, drei Fehlversuche sperren den Code, bei Kopplung und Beitritt. | #268; `TestPairChecksTheMACBeforeItSpendsTheSecret` (`api/controllers/pair_test.go:127`), `TestThreeWrongMACsLockAPairingCode` (`:161`), `TestThreeWrongMACsLockAJoinCode` (`api/join/join_test.go:541`) |
+| A14 | Rest erledigt: der Text. | #268 |
+| A15 | `noexec` auf `/data`, an einem echten podman geprüft; der Fall muss im Root-Job laufen. | #265, #328, #332; `ctl/runtime/podman.go:322`; `TestAttackAppRunsAProgramOutOfData`; `tools/ci-must-run-root.txt` |
+| A16 | Die Linux-Prüfung meldet, wenn der Digest alt wird. | #271 |
+| A17 | Zu im Code: Rohtasten; das Terminal erkennt das Ende wegen Leerlauf. Ein echtes pty (vi, sudo, less): Anlage. | #296, #309 |
+| A19 | `wsrep_dirty_reads=OFF` mit Grund. | #264; `apps/server-db/templates/galera.cnf:36` |
+| A21 | `/var/lib/cd/staged` (root, `0700`), auf `cdu`. | `0d4f5a6` |
+| A23 | Anleitung für den dbKey aus der alten `controller.json`, ulh-Fall. | #269 (`docs/installation-kleines-system.md:836-859`); `0d4f5a6` |
+| A25 | „Jetzt nachsehen" ruft `cd.store/refresh`. | #266 |
+| A26 | Kopplungs- und Beitrittscode gelten eine Stunde; die ulh-Texte sagen es. | #267; `shared/tunnel/tunnel.go:35` (`PairLifetime = 3600`); `0d4f5a6` |
+| A27, A28 | WSL-Netz; Anleitung Abschnitt 1. | #269 |
+| A28a | Zu im Code: `Cache-Control "no-cache"` für `/assets/`. Ob Apache `304` gibt: Anlage. | #270; `apache-vhost.conf:701` |
+| A29 | API-Server legen ihren Anker selbst an, mit Rückweg `cd-api anchor`; der Anker geht nur vorwärts, auch beim Koppeln. | #274, #284, #293 |
+| A30 | Am 20.11. zusammengeführt. | #257 |
+| U1 | Der Fall gegen eine ungeprüfte Liste. | #267 |
+| U4 | Zu im Code, P7 (a): `cd-api migrate` liest nur den Datenbankzugang, die API startet es vor jeder neuen API, auch beim Klick-Update; eine neue cd-api startet nicht auf einem älteren Schema. | #280, #283, #289, #306, #310; `ctl/update/migrate.go:119`; `1dad27e`, `0af9c33` |
+| U5 | P10: Ein unbekannter Code im CLOSE wird angenommen. | #275 |
+| U6 | P8: `E_IDLE` und `service.ExitIdle` (123); das Terminal erkennt es. | #294, #309; `shared/wire/wire.go:484-488`; `shared/service/service.go:38-42` |
+| U8 | `store.ValidDownloadURL` prüft Pfad und Query. | #267; `shared/store/catalog.go:238`; `api/appstore/fetch.go:438,477,486` |
+| U11 | `/var/lib/cd` `0711`, `release.seq` `0640`, auf `cdu`. | `0d4f5a6` |
+| U13 | podmans eigene Zeilen zählen nicht mehr als stderr der App. | #265 |
+| U15 | Diese Fassung. | — |
+
+### Am selben Tag gefunden und behoben
+
+| Fund | Behoben | Beleg |
+|---|---|---|
+| **Sicherheit:** Als `/data` war das ganze HOME der App eingehängt; eine App konnte aus dem Container ihre eigene podman-Konfiguration und ihr Lager ändern. Jetzt nur `DataDirOf(app)/data`. Testanlagen werden deshalb neu aufgesetzt. | #302 | Entwurf :1146; `TestAttackAppWritesThePodmanConfigurationOfItsUser` (Pflicht im Root-Job); #302, „Alte Stände" |
+| Der Controller bediente `deactivate`, `uninstall`, `delete-data` und `license` nicht, obwohl die API sie rief. | #300 (Fall: jede Aktion wird bedient), #301, #303, #304, #305, #326, #327 | — |
+| Ein Update per Klick legte das Release-tar als Programm ab (Code 126). Jetzt packt `installPart` aus. `TestATarIsNotAProgram` gibt es nicht mehr: Er heißt `TestWhatTheControllerStartsIsTheProgramInsideTheTar`; der Controller-Fall ist `TestInstallUnpacksTheProgramsOfTheReleaseArchive`. | #283, #289 | `tools/release/release_test.go:87`; `ctl/update/install_test.go:1772`; `docs/release-weg.md:305-316` |
+| Eine neue cd-api startete auf einem älteren Schema; Fehler kamen erst zur Laufzeit. | #310 | `TestOpenRefusesASchemaBehindTheProgram` |
+| `healthy()` hielt eine Absturzschleife unter `Restart=on-failure` für gesund; es gab keine Rücknahme. | #317 | Entwurf :1159 |
+| `totp-confirm` und `totp-off` schrieben die ganze Benutzerzeile aus einem früheren Lesen zurück, ohne Transaktion; gleichzeitige Änderungen gingen verloren. | #298 (bedingtes `UserSetTOTP`, `UserLogin` ohne TOTP), #313 | `api/coreapp/desktop.go:379,429`; `db/sqlstore/user.go:271` |
+| Ein TOTP-Code galt in seinem Zeitfenster mehrfach. | #298 (`dbapi.OnceTOTP`) | `TestATOTPCodeCountsOnce` (`api/coreapp/desktop_test.go:451`) |
+| `totp-begin` und `-confirm` ersetzten einen eingeschalteten Faktor ohne dessen Code; `totp-off` hatte keine Grenze für Fehlversuche. | #285 | Entwurf :1150 |
+| Die neue MariaDB-Prüfung fand im ersten Lauf Error 1020: `UserSetTOTP` las ohne `FOR UPDATE`. | #313; Prüfung #315, #316, #319 | `db/sqlstore/user.go:16-26` |
+| Beim Entfernen einer App konnten Prozesse ihres Benutzers weiterlaufen; ein gescheitertes `userdel` hieß „kein Benutzer". | #305, #323, #327 | `TestDropUserOnRealPodman` (Pflicht im Root-Job) |
+| Zwei PRs brachten zusammen 66 Schlüssel in `*-store2.json`; der Lader verwirft mehr als 64, und die Oberfläche fiel still auf Englisch zurück. Zug 23 und 24 liefen in die Zeitgrenze. | #306 (Schlüssel nach `*-store3.json`, mit Wächter) | `tests/shell/lang-limits.spec.js:17`; Läufe 47696212527, 47697189873 |
+| Die Kopplung eines Controllers konnte den Vertrauensanker zurücksetzen. | #284 | Entwurf :1149 |
+| Die Attrappe `shell/fake-link.js` ging mit ins Release. | #324 | A31 |
+| Ein Klick-Update von cd-api migrierte nicht vorher. | #306 | — |
+| Flatterfälle: Fokus im Terminal unter WebKit, späte Rahmen nach dem CLOSE, ein Kanal vor seinem Start beendet, der Link vor dem Schließen des Sockets, eine abgebrochene PHP-Antwort im Mock. | #288, #312, #318, #321, #334 | U28 |
+
+### 1. Sperrt — heute
+
+| # | Stand am 06.12.2026 | Beleg | Wer |
+|---|---|---|---|
+| S1 | **offen, unverändert.** Kein Store-Schlüssel, keine Adresse, kein Katalog; ulh trägt einen Platzhalter. | `cdu:assets/scripts/cd-api.sh:116` | Thomas |
+| S2 | **teilweise.** Das Beispiel `calculator` ist aus dem Web-Teil. Veröffentlicht ist keine App, weil es keinen Laden gibt. | #266; `calculator` 0 Treffer in `tools/release/entrypoints-web.txt` und `apps/web/public/` | Thomas (über S1) |
+| S3 | **offen, unverändert.** Die Skripte tragen den Dateischlüssel. | `cdu:assets/scripts/cd-api.sh:101` | Thomas |
+| S4 | **offen, unverändert.** `Sign` unterschreibt die rohe Nachricht. | `shared/sign/sign.go:120` | Thomas (folgt aus S3) |
+| S10 | **offen, unverändert.** | TE :384 | Thomas |
+| S11 | **teilweise.** Zweiter Web-Knoten im Labor (api-2, gleicher Name, gleiches Zertifikat), die Ausfall-Skripte gehen davon aus; ulh warnt bei einem Zertifikat für einen anderen Namen und nimmt es trotzdem. Ungemessen: was ein Browser mit zwei DNS-Adressen beim Ausfall erlebt. Let's Encrypt mit zwei Knoten ist weder gebaut noch gemessen. | #272, #281; `0d4f5a6` | Messung: Anlage. Let's Encrypt: offen |
+| S12 | **zu (#354).** Preise und Terminal-App sind in den Sprachdateien. Die PHP-Fehlerseiten wählen ihre Sprache seit #354 nach `Accept-Language` (de, en, es, fr, it, sonst Englisch), `<html lang>` folgt; der Satz „nicht eingerichtet“ wird gegen `boot.notsetup` der Sprachdateien geprüft. Bekannte Grenze: Der Text einer `ConfigError` nennt ein Feld der Konfiguration und bleibt deutsch. | #266, #296; `apps/web/public/assets/lang/de-store2.json:25,27`; `apps/web/public/index.php:62,97`, `apps/web/classes/Page.php:94`; #276; seit #354 `apps/web/classes/Page.php:116,186` | erledigt (Zug 43) |
+
+### 2. Hält auf — heute
+
+| # | Stand am 06.12.2026 | Beleg | Wer |
+|---|---|---|---|
+| A4 | **teilweise, unverändert.** Die Balancer-Zeilen stehen in ulh nur auf `cdu`; warum api-2 sechs `500` gab, ist offen. | `5146658`; Buch :6972 | Push, Release, Anlage (Thomas) |
+| A18 | **offen, nur an der Anlage.** | `apps/server-db/templates/galera.cnf:71` | Neuaufsetzen (Thomas) |
+| A22 | **teilweise; (2), (3) und (4) sind in `main`, offen sind (1) und (5).** Die Kern-App `cd.backup` sichert und spielt zurück, das Fenster „Sicherung" und die Anleitung für NAS oder USB-Platte sind da. Offen: (1) in ulh der nächtliche Timer und `/var/backups/cd`; (2) inaktive Apps wurden nicht gesichert, ihre Daten sind mit fscrypt gesperrt; (3) `Prune` nimmt nur vollständige Läufe weg, ein abgebrochener Lauf ohne Index bleibt liegen; (4) `OpenStore` prüft Besitzer und Modus des Ordners nicht, Schreibrecht für andere wird weder abgelehnt noch gemeldet; (5) Container entstehen nicht aus der Sicherung, nach dem Rückweg eines ganzen Rechners wird jede App neu aktiviert (so angenommen). Entschieden am 07.12. (Protokoll des Entwurfs): (2) inaktive Apps werden mitgesichert, der Controller entsperrt sie dafür, und scheitert das, wird die App übersprungen und die Meldung nennt sie; (3) abgeräumt wird nur ein Ordner ganz ohne Index, der seit 24 h unverändert ist; (4) Schreibrecht für Gruppe oder andere wird gemeldet, nicht abgelehnt. (1) ist im ulh-Zweig gebaut (`a2096a1`), die Prüfung läuft. **(2) ist erledigt (#346, `4a1fdfe4`):** Inaktive Apps werden mitgesichert, der Controller entsperrt ihre Daten vorher; scheitert das, wird die App übersprungen und die Meldung des Laufs nennt sie. `restore-app` einer inaktiven App lehnt er ab („Die App ist deaktiviert. Ihre Daten lassen sich erst zurückholen, wenn sie wieder aktiviert ist.“). **(3) und (4) sind erledigt (#348, Zug 43):** `Prune` räumt einen Ordner ganz ohne Index ab, der seit 24 h unverändert ist; was sich nicht entfernen lässt, zählt die Meldung, und der Lauf bleibt ok. Ist der Ordner für Gruppe oder andere beschreibbar, endet die Meldung mit einer Warnung (`OpenText`). | #290, #292, #322/#329; (1) `docs/sicherungsziel-einhaengen.md:166-167`; (2) #346, `ctl/backup/node.go:54,210-219,428-429`; (3) und (4) seit #348 `shared/backup/store.go:79,348,372,429`, `docs/sicherungsziel-einhaengen.md:90-98`; (5) `:163-164` | (1) ulh-Zweig, Push Thomas. (3) und (4) erledigt (#348) |
+| A24 | **teilweise, unverändert.** | `api/controllers/tunnel.go` (PR 224) | Nachmessung: Anlage (Thomas) |
+| A31 | **neu, in Arbeit.** Die Attrappe `shell/fake-link.js` geht nicht mehr ins Release; nur der `standIn`-Zweig lädt sie. Die meisten Web-Fälle melden sich aber weiter über sie an (`signIn` mit der Vorgabe `standIn = true`). Auf dem echten Weg laufen bisher die sechs Desktop-Dateien (`desktop`, `-look`, `-windows`, `-keyboard`, `-narrow`, `-icons`), vier davon mit einer Liste `STAND_IN` der Fälle, die noch warten, und einzelne Fälle in `totp.spec.js` und `world.spec.js`. Plan in neun Schritten: Schritt 1 entfällt (die Prüfsätze nehmen ein anderes Passwort als die Attrappe), 2a ist #330, 2b ist #360, in `main` seit Zug 45: `desktop-windows`, `-keyboard`, `-narrow` und `-icons` melden sich über den gemeinsamen Einstieg `enterDesktop` an, und der Kopfkommentar `desktop.spec.js:6-11` passt wieder. | #324, #330, #360; `web/shell/main.js:23,388`; `tests/fixtures/page.js:56,80`; `tests/fixtures/logins.js:15`; `tests/shell/totp.spec.js:224`, `world.spec.js:1275,1301` | cd-u19 · Web-Tests |
+| A32 | **erledigt (#340, #314, #350).** Lizenz im Betrieb. Der Controller sieht seit #340 alle 15 Minuten nach, mit derselben Entscheidung wie beim Start: Ist eine Lizenz über die Übergangsfrist hinaus abgelaufen, beendet er die Kanäle der App mit `E_LICENSE` und stoppt sie; eine Verlängerung merkt sie zum Start vor, bis ein Start gelingt; eine Lizenz, die er nicht lesen kann, stoppt nichts. `hello` schickt seit #314 nur die Lizenzen des ankommenden Knotens. Seit #350 geht eine neue Lizenz sofort an den Controller ihrer App: Nach jeder genommenen Lizenz stößt die API für den Knoten der App eine Runde `PushLicenses` an, höchstens eine je Knoten und nie im Aufruf des Verwalters. Scheitert sie, steht es im Log, und die Lizenz kommt mit dem nächsten `hello`. Seit #356 (Zug 46) begrenzt einen Durchgang nicht mehr eine Frist je Lizenz, sondern die Stille eines Aufrufs (P356-1, U36). | #301, #314, #340, #350, #356; `ctl/node/license.go:27`; `api/server/server.go:867`; `api/appstore/license.go:398-400`; `api/coreapp/store.go:171`; `api/server/licencepush.go:93` | erledigt |
+| A33 | **erledigt (#339, #338).** Der Lauf 47732072200 auf `01a43354` war mit allen vier Fuzz-Teilen grün, und seit #338 zeigt `ci-fuzz.sh` die Meldung eines roten Ziels und lädt die neue Eingabe als Artefakt hoch (Probe 47728702854). Vorher: Im Job „fuzz (fallback, shard 1/4)" war `FuzzUnpack` zweimal nach höchstens zwei Sekunden rot: im Lauf 47710329221 (`7884cba0`) und im Lauf 47719700785 (`c5b39efb`, der Stand dieser Liste). Der Fall schlägt an, wenn `Unpack` neben den App-Ordner schreibt oder abstürzt. Das Log zeigt je nur `go test -run=FuzzUnpack/9f61345675d49468` und `…/9a8f218791c06f63`, keine Meldung: `ci-fuzz.sh` gibt je Ziel nur die letzten fünf Zeilen aus und sucht die Eingabe unter `testdata/corpus`, Go legt sie aber unter `testdata/fuzz/` ab. Ein Artefakt gibt es nicht, beide Eingaben sind verloren. Dazwischen waren in 47713109842 und 47718202123 alle vier Fuzz-Teile grün, ebenso auf `264c6c20` (47728506509). Die Ursache hat cd-sicherung nachgestellt und auf 2048 Byte USTAR verkleinert; es ist nur das Aufräumen des Falls: Ein Ordner mit Modus `07000` verliert beim Entpacken die Sonderbits und behält `0000`, so gewollt, und `Unpack` setzt die Rechte der Ordner zuletzt. Als Nicht-root kann `t.TempDir` den gefüllten Ordner dann nicht löschen (`openfdat … permission denied`). Kein Ausbruch, keine Panik; als root und unter Windows tritt es nicht auf. | `ctl/backup/archive.go:187-192`; `ctl/backup/archive_test.go:206`; `tools/ci-fuzz.sh:60-63` (vor #338); `gh run view 47710329221 --log`, `gh run view 47719700785 --log-failed` | erledigt: Fall #339, `ci-fuzz.sh` #338 |
+| A34 | **neu.** ulh gibt einem Skript alle Antworten als ein Argument und exportiert jede: Datenbankpasswort, `migrate_password`, Kopplungs- und Beitrittscode stehen während des Laufs in `ps` und in der Umgebung jedes Kindes. Auf `cdu` nimmt `571439c` die Geheimnisse aus dem Export der cd-Skripte; das Argument bleibt. Den ulh-Rahmen zu ändern betrifft alle Skripte; entschieden ist „bleibt vorerst". | ulh `0af9c33`: `classes/execute.sh:241,243,371,373`, `classes/bootstrap.sh:29`; `571439c`; Entwurf :1148 | Thomas (Umbau und Push) |
+| U37 | **erledigt (#349).** Eine gescheiterte Aktivierung löschte aufgehobene Daten. Nach dem Deinstallieren mit `KeepData` bleiben Benutzer, Datenordner und die Zeile der App, ohne Version. `activate` hielt eine Zeile ohne Version für „nicht installiert“ und merkte darum zum Zurücknehmen auch das Löschen von Benutzer und Daten vor; scheiterte ein späterer Schritt, etwa das Abbild, waren die Daten weg, die der Verwalter behalten wollte. Entschieden am 07.12. (Protokoll des Entwurfs): zurückgenommen wird nur, wenn es vorher gar keine Zeile gab. So baut es #349; `TestActivateTakesEveryStepBackWhenOneFails` hat für jeden der fünf Schritte einen Unterfall „fails over kept data“. **Warum unter 2, obwohl der Name ein U ist:** Ein Fremder sah es, denn er verlor Daten, die nur eine Sicherung zurückbringt; unter 3 steht nur, was er nie sieht. Den Namen U37 hat der Koordinator vergeben, er bleibt. | vor #349 (`3af9db58`): `ctl/install/activate.go:275,397-411,416-419`, `ctl/install/remove.go:79-83`; seit #349: `ctl/install/activate_test.go:779,847` | erledigt |
+| U39 | **erledigt (#359).** Die API beantwortete das CLOSE der Shell auf einem weitergereichten Kanal nie. `ForwardRaw` reicht es an den Controller weiter (`openAndPump`, `toController`) und schreibt keines zurück, im Glauben, die Shell brauche keine Antwort; `shared/README.md`, „Öffnen, Schließen, Freigabe“, verlangt sie. Die Shell gibt eine Nummer erst mit dem CLOSE der Gegenseite frei und zählt sie bis dahin gegen ihre Grenze von 64 Kanälen (U27). Daraus folgt, gelesen; gemessen in #359: Jeder weitergereichte Kanal, den die Shell selbst schließt, behält seine Nummer bis zum Ende der Sitzung; nach 64 davon öffnet die Sitzung keinen mehr (`E_LIMIT`), etwa wenn man das Terminal 64-mal öffnet und schließt. Der Fall dazu in #359 dreht 2×64 Runden; auf `main` ist er rot, mit #359 grün (Lauf 47757069013). **Warum unter 2, obwohl der Name ein U ist:** Das sieht jeder Benutzer; den Abschnitt hat der Koordinator am 07.12. bestimmt. Dazu in `closeChannel` die Reihenfolge: erst schreiben, dann `SentClose`; und ein `ErrLimit` auf einem Kanal beendet die ganze Sitzung. Entschieden am 07.12. (Protokoll des Entwurfs): Jedes solche CLOSE bekommt ein CLOSE zurück. So baut es #359. | `api/relay/relay.go:325,383-386,563-570`; `api/browser/browser.go:202-204,217-218,435-442`; `web/net/link.js:306-318`, `web/net/channel.js:329-332,534`; #359 | erledigt (Zug 44) |
+
+### 3. Stört uns — heute
+
+| # | Stand am 06.12.2026 | Beleg | Wer |
+|---|---|---|---|
+| U3 | **teilweise.** `release-gate.sh` mit den Schritten 0, 3, 4, 5 und 6, `govulncheck` und shellcheck laufen in der Linux-Prüfung; Schritt 4 (shellcheck auf jeder Stufe) bringt #353 in den Job, die Skripte sind seit #347 sauber (0 Befunde mit shellcheck 0.9.0, der Fassung der CI, Probe 47740686244). Offen: die Schritte 5–6 gegen ein echtes Release. | #271, #278, #347, #353 | Echtes Release: Thomas |
+| U7 | **teilweise.** P9 (`E_BUSY`) ist seit #337 in `main`: Eine gehaltene Sperre bekommt `E_BUSY`, vor dem WebSocket 503 mit `Retry-After`; ein `E_UNREACHABLE` trägt kein `Retry-After` mehr. Offen: Die Kanäle der Kern-Apps schließen bei belegter Datenbank weiter mit `E_UNREACHABLE` (Protokoll des Koordinators). Und gewollt: Kann die Anmeldung ihre Nonce nicht speichern, wird nur „belegt" (`dbwait.Busy`) zur Antwort `E_BUSY`; jeder andere Fehler bleibt verschluckt, weil er vom geschriebenen Wert abhängen und so verraten könnte, ob es den Namen gibt. Dass „belegt" nichts verrät, ist begründet, nicht gemessen. „Belegt" ist alles, was `Retry` wiederholt, auch 1047 (ein Galera-Knoten, der noch nicht bereit ist; Protokoll des Entwurfs, 07.12.). Gemessen ist es nur mit einem nachgebauten Treiber, nicht mit einem echten 1205 gegen MariaDB (cd-db). | #337; `shared/wire/wire.go:495`; `api/httpapi/busy.go:45`; `api/login/start.go` | ein echter 1205: klein · DB |
+| U9 | **teilweise.** P11, P12, P14 stehen als Sätze im Vertrag; P5 ist gebaut (`dbapi.App.Image`, Migration 0002; Deinstallieren nimmt das Abbild weg). P15 kommt nach dem Schnitt. | #267, #299, #326 | P15: Welle 2 |
+| U10 | **teilweise.** Stufe 1 gebaut: das Pflichtfeld `programs` mit fünf Nummern. Stufe 2, unveränderte Teile überspringen (Frage 31 c), ist zurückgestellt (Protokoll des Entwurfs, 07.12.): Jedes Update installiert weiter alle Teile, bis eine Prüfung im Bau sicherstellt, dass jede Änderung die `VERSION` ihres Teils erhöht. | #287; `docs/release-weg.md:391` | zurückgestellt · tools, Controller |
+| U14 | **teilweise.** Buch nachgezogen; warum der Runner häufiger stückelt, ist ungemessen. Die Stellen stehen jetzt in `ctl/terminal/terminal_test.go:722,751`. | #269 | Messung · Controller |
+| U18 | **offen, gewollt** (20.11.), nichts zu bauen. | `api/login/trust.go:33` | — |
+| U19 | **teilweise, abgefedert.** Jede Sitzung kann weiter die Prüfwerte aller Passwortkonten lesen und offline raten. Das Webinterface verlangt beim Setzen eines Passworts 12 Zeichen; Entwurf und Anleitung empfehlen Verwaltern einen Passkey. | #282, #335; Entwurf :438-447; `docs/installation-kleines-system.md:426-431`; `docs/superpowers/specs/2026-12-06-u19-pruefwerte.md` | Folgen: Welle 2 |
+| U20 | **erledigt (#352).** TOTP in der Oberfläche, Reste. Verliert `totp-confirm` den Wettlauf gegen ein Einschalten anderswo, fragt das Fenster noch einmal `me` und sagt dann, dass der Faktor inzwischen anderswo eingeschaltet wurde; ist `me` nicht lesbar, bleibt es bei „falscher Code“. `E_LIMIT` bei `totp-begin` hat einen eigenen Satz. Beim Kopieren der `otpauth://`-Adresse sagt ein Hinweis, dass sie den Schlüssel enthält; überschrieben wird die Zwischenablage nicht (Variante (c)). Ein QR-Code kommt nicht in v1 (entschieden 06.12.). | #295, #352; `tests/shell/totp.spec.js:90,105,117-120,235`; `api/coreapp/desktop.go:368,381` | erledigt |
+| U21 | **neu.** TOTP-Härtung, Reste. Ein Zeitschritt zählt je Benutzer, nicht je Schlüssel: Wer TOTP aus- und im selben 30-Sekunden-Schritt wieder einschaltet, scheitert, und der neue Schlüssel ist verbraucht (gelesen, kein Fall). Wer sich direkt nach dem Einschalten mit demselben Code anmeldet, wird abgewiesen, und es zählt als Fehlversuch; so gewollt, und die Anleitung sagt es (`docs/installation-kleines-system.md:431-434`). Die Klausel `AND totp = ?` entscheidet heute nichts, kein Fall sieht sie. `userIDOfLocked` hat seit #342 einen Fall im Vertrag (`dbtest`, Gruppe „concurrent user“), gegen MariaDB 11.8 gefahren: Ohne `FOR UPDATE` wird er rot (Error 1020). Würde die Zeile zwischen Lesen und Schreiben gelöscht, käme `ErrUsed` statt `ErrNotFound`; kein Fall erreicht das. | `api/login/totp.go:56-66`; `api/coreapp/desktop.go:344-347`; `db/sqlstore/user.go:22-25,37-38,304`; #342; `shared/dbapi/dbtest/dbtest.go:39` | Galera: Anlage |
+| U22 | **neu.** TOTP schützt nicht gegen eine übernommene API, die ein Verwalter-Passwort rät, denn die Controller sehen TOTP nie. Entschieden ist Weg (a): Entwurf berichtigt, Passkey für Verwalter empfohlen. Der nächste Schritt wäre eine Passkey-Pflicht für Root-Aufgaben am Controller; das ist eine Vertragsänderung und sperrte Verwalter mit Passwort aus. | Entwurf :448-455, :1151; #335 | Thomas |
+| U23 | **neu.** Aufgehobene Daten haben keine Größe. Der Controller misst beim Deinstallieren mit `KeepData` nur `data/`, nicht das podman-Lager daneben, und schreibt die Zahl in seine eigene Zeile. Die API behält ihren alten Wert, weil die Antwort des Controllers keine Zahl trägt; die Oberfläche zeigt darum nie eine Größe. Entschieden am 07.12. (Protokoll des Entwurfs): Gemessen wird der ganze Datenordner der App; die Zahl kommt an Ort und Stelle in die Antwort von `cd.store/controller/uninstall`; ein Messfehler lässt das Deinstallieren nie scheitern, 0 heißt „nicht gemessen“. | `ctl/install/remove.go:134,142,155-156`; `api/appstore/uninstall.go:105-111`; `web/apps/store.js:123-126` | entschieden, im Bau (cd-sicherung, #372: ein Commit mit vier kleinen Punkten folgt, Prüfer cd-dbknoten und der Koordinator); die Web-Kommentare sind #375 (cd-web-klein) · Vertrag (Koordinator), Controller, API |
+| U24 | **erledigt (#354).** Scheiterte `migrate` beim Klick-Update von cd-api, zeigt die Oberfläche nur den allgemeinen Satz `store.node.refused`; einen eigenen hatte nur `E_FORBIDDEN`. Seit #354 steht ein eigener Satz da (`store.upd.migratefailed`). | #306; `web/apps/store.js:863`, `:1039-1077`; seit #354 `web/apps/store.js:867` | erledigt (Zug 43) |
+| U25 | **erledigt (#354).** Fenster „Sicherung": Zwei gleichzeitige `refresh` für denselben Rechner setzen je einen Timer, dann laufen zwei Abfrage-Ketten. Der wartende Timer wird vor dem `await` gelöscht, der neue danach gesetzt, ohne nach einem inzwischen gesetzten zu sehen. Seit #354 nimmt das Scharfstellen zuerst den Timer des Rechners zurück (`disarm`). | #329; `web/apps/backup.js:122,126-129,142-148`; seit #354 `web/apps/backup.js:126,144,155` | erledigt (Zug 43) |
+| U26 | **erledigt (#363).** Das Audit nimmt als Ergebnis nur `ok` und 16 bekannte Codes; ein unbekannter Code eines neueren Controllers würde `-` statt „unbekannt". Entschieden ist „als unbekannt protokolliert" (P10). Heute erreicht kein Code eines Controllers das Audit. Seit #363 behält das Audit einen Code, den es nicht kennt, so wie er kam. | #275; `api/audit/audit.go:61,102-114,176`; #363 | erledigt (Zug 44) |
+| U27 | **neu.** Die Kanalgrenze der Shell zählt Kanäle mit, deren CLOSE noch unbeantwortet ist. Eine App genau an der Grenze kann kurz nach „geschlossen" noch `E_LIMIT` bekommen; die Leitung bleibt. Gelesen, nicht gemessen. | `web/net/link.js:38,52-56,275-276` | ein Dauerfall zur Kanalgrenze ist in `main` (#355, Zug 42, `77fccb31`) · Web |
+| U28 | **neu.** Flatterfälle. `save.spec.js:26` (WebKit, einmal in Lauf 47700200556): Die Antwort auf das erste `page.goto` ging zwischen `php -S` und Browser verloren; ein Mechanismus ist nicht belegt, #334 behebt zwei dabei gefundene Fehler im Mock-Proxy, nicht diesen. `channels.spec.js:132` (Firefox) und `attacks.spec.js:339` (WebKit) sind seit #312 grün, brauchen unter Last aber 20 bis 27 s ihrer 30 s. Ein zweites Mal unter WebKit, diesmal schon in der Vorrichtung: Auf `main` `71a09f13` (Lauf 47751708358) lief `contracts/task.spec.js:341` in die Zeitgrenze „while setting up "shell"“, also im `page.goto` der Vorrichtung `shell`. Der Mechanismus ist weiter nicht belegt. Gelesen in den Spuren (cd-web-terminal, ohne Playwright): WebKit bekam im zweiten Fall kein Byte des Kopfs (Status −1, alle Zeiten −1); PHP nahm die Verbindung 2,5 ms nach dem `goto` an und schloss sie 1 ms später, danach war das Log 30,8 s still. Der erste Fall (`save.spec.js:26`) zeigt dasselbe Muster. Die Antwort geht also zwischen dem Schließen durch PHP und dem ersten Byte in WebKit verloren, an einer von drei Stellen: (a) der Mock bekam den Kopf von PHP nie, (b) er hatte ihn, aber die Bytes verließen `res` nicht, (c) sie gingen hinaus, und WebKit verarbeitete sie nicht. Aus diesem Material lässt es sich nicht sicher nachstellen; eine Diagnosezeile in `proxy()` ist freigegeben (cd-web-terminal), damit der nächste Fall (a), (b) und (c) trennt. Ein drittes Mal unter WebKit, im PR-Lauf von #358 (47756613216, Job 146421430592): `shell/busy.spec.js:258`, gehangen gegen 05:33 UTC, wieder im `page.goto` der Vorrichtung, im zweiten Versuch grün und damit „1 flatternd“, also rot. Die Spur (cd-web-terminal) zeigt dasselbe Muster: PHP nimmt an und schließt nach 0,2 ms, danach 30,6 s Stille. Damit liegt die Stelle dreimal zwischen dem Schließen durch PHP und dem ersten Byte in WebKit. Ein viertes Mal unter WebKit im Lauf 47765167693 von #366, Versuch 1: `contracts/proof.spec.js:455` hing im Aufbau (`fixtures/page.js:29`), im zweiten Versuch grün; ohne Spur, weil #365 damals noch nicht in `main` war. | #334, #312; `tests/fixtures/page.js:29`; Entwurf :1162; `gh run view 47751708358` | beobachten; ohne belegten Mechanismus kein Auftrag; die Diagnosezeile in `proxy()` ist seit Zug 46 in `main` (#365, cd-web-terminal) · Web-Tests |
+| U29 | **neu.** Die Test-API zerstört bei einer zu großen Anfrage den Socket; die Antwort `E_TOOLARGE`, die die Testtür danach schickt, kommt nie an. | `tests/mock/api.js:366,1370` | baubar, klein · Web-Tests |
+| U30 | **neu.** In allen fünf Sprachen stehen `*-users.json`, `*-users2.json` und `*-users3.json` mit je 64 Schlüsseln genau auf der Grenze des Laders, `*-store2.json` hat 63. Ein neuer Schlüssel dort braucht eine neue Datei; ein Fall hält die Grenze seit #306. | `web/contracts/json.js:18` (`MAX_MEMBERS = 64`); `tests/shell/lang-limits.spec.js:17` | Hinweis an jeden Web-PR |
+| U31 | **erledigt (#344, #308, #342, #348).** Veraltete Stellen, alle berichtigt: (1), (3), (4), (5) und (6) mit #344, #308 und #342, (2) mit #348, der den Fall als fünfte Zeile auf `tools/ci-must-run-root.txt` setzt: (1) `docs/sicherungsziel-einhaengen.md:157-158` nannte `api.db-wal` und `api.db-shm`, der Name kommt aber aus `API.DB.Path`, `api.db` ist ein Beispiel. (2) `TestUnpackOwnsWithOtherNumbers` überspringt sich ohne root mit Verweis auf CLAUDE.md, Abschnitt Tests; dort steht er nicht, auf `tools/ci-must-run-root.txt` auch nicht. Im Root-Job läuft er (Lauf 47713109842). (3) `tools/sicherung.sh:14-20` sagte, `cd-db` sei in keinem Release; seit #273 fährt es im cd-api-Archiv mit. (4) `tools/release/webfile.go:22-25` sagte, `installPart` packe nichts aus; seit #283 tut es das. (5) `docs/release-weg.md:313-314` kündigte die Umstellung von `update/migrate.go` an; sie kam mit #280. (6) `db/sqlstore/once.go:259-260` und `store.go:263-266` sagten, im Repo öffne niemand eine MariaDB-Verbindung und niemand setze `ClientFoundRows`; `nodeConfig` setzt es. #308 berichtigte beide Stellen, #342 denselben Satz in `once_test.go:20-22` und `user_test.go:143-144`. | (1) `shared/config/config.go:231`; (2) `ctl/backup/archive_test.go:234-235`; (5) `ctl/update/migrate.go:119`; (6) `db/mariadb/mariadb.go:204`, `gh pr diff 308`, #342 | erledigt (Zug 43) |
+| U32 | **neu.** Schließt der Controller einen weitergereichten App-Kanal mit einem Fehler, steht im Audit trotzdem „ok“. Von cd-zaehler beim Lesen gefunden, noch ohne Fall. | `api/relay/relay.go:197,205-206` | #371 (cd-zaehler): die Fälle X7 und X2 kommen dazu, dann prüft cd-wire das Delta · API |
+| U33 | **erledigt (#343).** Die Seite „Protokoll“ (`cd.users/log`) nimmt den Benutzer `system`, den Platzhalter `-` in allen fünf Feldern, die `audit` damit füllt, und unbekannte Codes in Codeform; die Maschine steht als „System (automatisch)“ da. `kind` bleibt eine geschlossene Liste, so gewollt; eine Zeile außerhalb der Grammatik verwirft weiter die ganze Seite. | #343; `web/contracts/core.js:513,947`; `shared/core/results.go:186,191` | erledigt |
+| U34 | **neu.** Auf das OPEN eines weitergereichten Kanals wartet das Relay ohne eigene Frist auf die erste GRANT des Controllers (`hop.Next` mit dem Kontext von Sitzung und Tunnel); die CLOSE der Shell liest es erst danach. Schweigt der Controller, bleiben Kanal und Nummer belegt, bis Tunnel oder Sitzung enden. Nach einer Sekunde lief `ForwardRaw` noch (Probe von cd-zaehler auf `01a43354`, länger nicht gemessen). | `api/relay/relay.go:405-408,444` | baubar, klein · API, nach U32 |
+| U35 | **neu.** `cd-api` läuft als root: `cd-api.service` hat in `cd-all.sh` und `cd-api.sh` von ulh keine Zeile `User=` (cd-ulh, 07.12.). Die Pläne nennen nur den Controller als Dienst, der als root läuft. Was ein eigener Dienstbenutzer bräuchte, hat cd-ulh geplant (nicht gebaut). In CirroDesk setzt er drei Dinge voraus: (1) Der Dienst legt `setup-code` direkt in `/var/lib/cd` an (root, 0711), wo ein anderer Benutzer keine Datei anlegen kann. (2) Beide Units nennen `RuntimeDirectory=cd`, systemd gäbe `/run/cd` beim Start der API also dem Benutzer der API, auch den Ordner des Controllers; ein eigener Ordner für die API geht nicht, weil `join.SecretFile` fest auf `/run/cd/join-secret` steht. (3) Der Dienst schreibt `trust-anchor.json` selbst (Schritte B und D), über eine temporäre Datei im Ordner `/etc/cd`, in dem auch `api.json` und die Dateien des Controllers liegen. Für bestehende Anlagen bräuchte der Wechsel eine Ausnahme von der Regel aus A22 (1), dass `configure` und Updates keinen Besitz ändern (im Plan „P3“); das entscheidet Thomas. | ulh-Zweig `cd-umbenennung`; `docs/superpowers/plans/2026-09-19-ngc-plan-0-vertraege-grundgeruest.md:9141`, `docs/superpowers/plans/2026-09-23-ngc-plan-3-controller.md:17`; (1) `api/server/server.go:55`, `shared/config/config.go:37`; (2) `api/join/run.go:38`; (3) `shared/config/config.go:32,519-521`, `api/state/trust.go:276,337,376` | Entscheidung Thomas · ulh-Zweig, API |
+| U36 | **erledigt (#356).** `hello` schickte die Lizenzen nacheinander im selben Aufruf und wartete bei N Lizenzen bis zu N Aufruffristen; beides war älter als die Naht aus #314 (cd-web-teilfehlt). Seit #356 hat kein Durchgang eine Gesamtfrist: `appstore.PushLicenses` hört bei Stille eines Aufrufs, bei einem Knoten, der weg ist, oder am Ende des ctx auf und zählt den Rest in einen Fehler (P356-1). | `api/server/server.go:867`; `api/appstore/license.go:398-400`; #356 | erledigt (Zug 46) |
+| U38 | **erledigt (#357).** Nach einem Absturz in `restore-app` kann ein halber Tausch liegen bleiben. Stürzt der Controller mitten in `restore-app` einer **aktiven** App ab, räumt beim nächsten Start `Restore` auf, noch vor den Tunneln: `one` ruft `Recover`. Davor gibt `one` aber `false` zurück, wenn die Lizenz abgelaufen oder nicht lesbar ist oder die Daten gesperrt bleiben. Deaktiviert der Verwalter die App dann und aktiviert sie wieder, bleibt der halbe Tausch, denn `activate` ruft kein `Recover`. Solange die Zeile aktiv bleibt, holt es der nächste Start oder eine Verlängerung nach (`Licenses.Start` ruft `one`). Gelesen von cd-ctl bei der Prüfung von #346, nicht gefahren. **Warum unter 3:** Es braucht drei seltene Dinge zugleich: den Absturz mitten im Tausch, eine Lizenz oder Sperre, die den Start danach verhindert, und gerade dann ein Deaktivieren und Wiederaktivieren. Schließen soll es `install.Deps.Recover` nach `EnsureData` und vor `Create`, nach U37, weil beide `activate.go` ändern. So baut es #357. | `ctl/node/run.go:324-328`; `ctl/node/restore.go:172-192`; `ctl/node/run.go:716`; `ctl/install/activate.go:412,518`; seit #357 `ctl/install/activate.go:196,443` | erledigt (Zug 43) |
+| U40 | **neu.** Scheitert in `activate` ein Schritt nach `putRow` (die Lizenz behalten oder die Folgenummer schreiben), nehmen die Rücknahmen den Container zurück; die eben geschriebene Zeile bleibt. Gelesen, nicht gefahren. | `ctl/install/activate.go:547-555,605` | #369 (cd-ctl), Kopf `a43761a3` mit allen Punkten, Lauf 47773315103 grün; das Delta hat cd-dbknoten geprüft (6 Mutanten rot); in Zug 47 · Controller |
+| U41 | **erledigt (#361).** Der Selbsttest `tools/ci-count-test.sh` flattert: Im Lauf 47749855320 (Job 146400044376) meldete er „output-by-name SURVIVED claim_dup_output“. Die Vorrichtung `dup` hängt an der Reihenfolge, in der `go test -json` die Pakete ausgibt (gelesen am Log, nicht nachgestellt). Seit #361 hängt `claim_dup_output` nicht mehr an der Paketreihenfolge; im Lauf 47760815350 meldet der Selbsttest „mutant output-by-name died on claim_dup_output“. | `tools/ci-count-test.sh:165-198,339,467`; #361 | erledigt (Zug 43) |
+| U42 | **erledigt (#358).** `link.Write` versiegelte den Rahmen vor `conn.Write`. Brach der ctx des Aufrufers das Schreiben ab, war die Nonce verbraucht und der Rahmen nicht angekommen; der Browser konnte den nächsten nicht mehr öffnen und beendete die ganze Sitzung. Eigene ctx mit Abbruch haben `pump` (`pctx`), `transfer.go` (`cctx`) und das Lesen des Tunnels (`rctx`). Entschieden am 07.12. (Protokoll des Entwurfs): Ein Fehler von `link.Write` heißt immer, dass die Leitung zu ist; ein abgebrochener ctx verzögert das Schreiben höchstens um `WriteWait`, und `WriteWait` ist nie kürzer als die Lebendprüfung der Leitung. Seit #358 schreibt `Write` mit eigener Frist (`WriteWait` 120 s), und ein Fehler beendet die Leitung. | vor #358 (`15d4a9b3`): `api/link/link.go:306-318`; `api/relay/relay.go:374-377`; `api/relay/transfer.go:117`; `api/controllers/tunnel.go:187`; #358 | erledigt (Zug 46) |
+| U43 | **neu.** Der normale Linux-Job (Zählung auf `fbbb6280`: 35 übersprungen) hat keine Liste der Fälle, die laufen müssen, wie sie der Root-Job mit `tools/ci-must-run-root.txt` hat. Fälle, die sich als root und unter Windows selbst überspringen, etwa die Dateirechte-Prüfung in `shared/config` und die Fälle zu Dateirechten aus #348, könnten dort still wegfallen, und niemand merkte es. | `.github/workflows/linux.yml:121` (ohne `CD_MUST_RUN`), `:189` (mit); `tools/ci-count.sh:30,46` | #373 (cd-tools), eine Kommentarzeile kommt noch ins Englische · tools |
+| U44 | **erledigt (#368).** Lief im Tunnel des Controllers `WriteTimeout` ab, während die Bibliothek ihr Rahmenschloss für einen eigenen Ping hielt, kehrte `write` mit `ErrAPI` zurück, ohne die Leitung zu beenden. Die Nonce war verbraucht, und die API beendete den Tunnel erst beim nächsten Rahmen; das traf nur nach mindestens 30 s Stillstand. Seit #368 schließt ein Fehler oder eine Panik in `t.c.Write` die Leitung selbst (`t.c.CloseNow()` in einem `defer`), dieselbe Regel wie bei U42. Gefunden von cd-wire beim Lesen für U42. | vor #368 (`15d4a9b3`): `ctl/link/link.go:610-637`; #368 | erledigt (Zug 46) |
+| U45 | **erledigt (#356).** `TestServeRunsThePushesAndWaitsForThem` war im Lauf 47759736989 (#358, `9b90fb84`) rot: „a licence taken while serve runs started no push“. Der Fall öffnete den Listener selbst, und `waitUntilServing` wählte nur per TCP an. Das gelang schon vor `s.push.start(ctx)`, und `kick` verwarf ohne `p.ctx`. Im Betrieb konnte es nicht passieren, weil nur der Dispatcher `LicenseTaken` ruft, hinter `Serve`; es war eine Lücke des Falls, und #356 schließt sie. | vor #356 (`15d4a9b3`): `api/server/licencepush_test.go:359`; `api/server/server_test.go:260`; `api/server/server.go:487`; `api/server/licencepush.go:54`; #356 | erledigt (Zug 46) |
+| U46 | **neu.** Die Schritte des Entfernens haben keine eigene Grenze: `halt` (`podman ps`, dann `podman stop --time 10`, dessen Prozess selbst unbegrenzt läuft, dann `kill`), `Engine.Remove` (`podman rm`), `RemoveImage` (`podman rmi`) und `DropRun` (ohne ctx). Der ctx der Aktion ist nur ein `WithCancel` des Kanals; begrenzt ist alles erst durch dessen Ende, praktisch durch `relay.CallTimeout` der API, 50 s. Gefunden von cd-sicherung in #372 (Abschnitt „Frist“). | `ctl/install/remove.go:113,120,122,172,296-304`; `ctl/runtime/podman.go:593,596-622`; `ctl/runtime/run.go:107`; `ctl/serve/serve.go:430`; `api/relay/relay.go:83` | Plan von cd-ctl frei: zu Ende laufen, eine Frist je Schritt (`stepWait` 2 min, nicht gemessen); Bau nach #369, #372 und U47, Prüfer cd-sicherung · Controller |
+| U47 | **neu.** `halt` teilt den ctx zwischen `podman stop` und `podman kill`. Hängt podman, ist der ctx aufgebraucht, `kill` scheitert sofort, und `EndCgroup` wird nie erreicht: Die Prozesse einer App, die der Verwalter abschaltet, laufen weiter. Gefunden von cd-ctl im Plan zu U46. | `ctl/install/remove.go:296-304`; `ctl/runtime/podman.go:596-611` | entschieden am 07.12. (Protokoll des Entwurfs): `kill` bekommt eine eigene Frist, und hat podman die App nicht angehalten, gehen zuerst SIGTERM an die Prozesse der cgroup und eine Frist von `StopGrace`; Bau bei cd-sicherung nach #372 und vor U46, Prüfer cd-ctl und der Koordinator · Controller |
+| U48 | **neu.** Hält ein anderer Kanal die Sperre einer App, antwortet der Controller beim Entfernen, Aktivieren und Sichern mit `E_LIMIT`, und das Web zeigt dafür „Zu viele offene Verbindungen.“. Richtig wäre `E_BUSY`. | `ctl/serve/remove.go:53-55`; `ctl/serve/activate.go:120-121`; `ctl/serve/backup.go:69-70`; `shared/wire/wire.go:470,494-500`; `apps/web/public/assets/lang/de-net.json:6`; `api/coreapp/backup.go:55`; `web/apps/backup.js:169` | entschieden am 07.12. (Protokoll des Entwurfs): `E_BUSY`, in einem PR für Controller, Vertragskommentar, Web und API; Bau bei cd-wire nach #372, Prüfer cd-ctl, cd-web-teilfehlt und der Koordinator · Vertrag (Koordinator), Controller, API, Web |
+| U49 | **neu.** Wird ein Entfernen im Controller erst nach `E_TIMEOUT` fertig, gleicht die API ihre Zeile nicht ab: Sie behält die Zeile der App, weil der Aufruf mit einem Code endete; `status` steht nur im Speicher, `notify` geht nur an die Shells, und `hello` trägt nur die Vertrauensliste und die Lizenzen. Die falsche Zeile entsteht schon heute, auch ohne U46. | `api/appstore/uninstall.go:91-94`; `api/controllers/registry.go:49-52`; `api/browser/control.go:59`; `api/server/server.go:867` | Plan bei cd-ctl (eine Notiz des Controllers, eine Vertragsmeldung „entfernt“ oder dieselbe Aktion wiederholen, bis eine endgültige Antwort kommt); Bau nach U46 · Controller, API |
+
+### Nur an der Anlage messbar
+
+Nach dem Neuaufsetzen. Vom 20.11.: die Ursache von A1, die `500` von api-2 (A4), die Nachmessungen
+A7 und A24, der erste Selbstlauf (S8), A10, A12, A18 und `cd-db` gegen eine echte MariaDB (S9). Neu:
+
+- **Galera:** ob ein Knoten ohne Mehrheit `DO 1` ablehnt (#264); der Fehler 1047 im Pool (#277);
+  die Klausel `AND totp = ?` zwischen Knoten (U21); der Verdacht zu `nodeNonPrimary` (20.11.); die
+  Rechte des Kontos `cd` auf `cd_schema` (#310).
+- **Apache:** ob `BALANCER_WORKER_NAME` beim Protokollieren gesetzt ist und ob Apache für
+  `/assets/` `304` gibt (#270).
+- **Zweiter Web-Knoten:** was ein Browser mit zwei DNS-Adressen beim Ausfall erlebt (#272, #281).
+- **Terminal:** ein echtes pty mit vi, sudo und less (#296) und ein echtes Ende wegen Leerlauf (#309).
+- **systemd:** `Invocation` gegen ein echtes systemd (#317); was `systemctl is-active` während
+  eines automatischen Neustarts sagt (#310). `cd-api anchor` als root mit echtem journald (#274).
+
+### Was nur Thomas kann
+
+1. **Release-Schlüssel** (S3, danach S4).
+2. **Laden** (S1, damit S2).
+3. **Erstes cd-Release und Push von `cd-umbenennung`**, nur zusammen. Was der Code dafür braucht,
+   ist in `main` (#280, #283; das Fenster „Sicherung", #329). Das Release entsteht in einem
+   frischen Ordner, weil ein altes `release.json` ohne `programs` `cd-store release` abbrechen
+   lässt (`docs/release-weg.md:394-401`). Der Zweig hat ulh-`main` seit `ae1b628` herein
+   (cd-ulh, 07.12.); vor dem Push noch einmal nachsehen.
+4. **Anlage neu aufsetzen** mit diesem Release; Testanlagen brauchen das seit #302 ohnehin. Danach
+   ist die Liste „Nur an der Anlage messbar" dran.
+5. **Ein öffentlicher Name** für den einen Lauf mit echtem Zertifikat (S10).
+6. **Vier Entscheidungen:** `docs/recovery-modus.md` (a) eigener Abschnitt zu `cd-api anchor`,
+   (b) nur ein Verweis auf `docs/vertrauensanker.md` oder (c) nichts; bis dahin gilt (c) (#274).
+   Eine Passkey-Pflicht für Root-Aufgaben am Controller (U22). Der Umbau des ulh-Rahmens (A34). Ein eigener Dienstbenutzer für `cd-api` (U35).
+7. **Den Zweig `ctl-entfernen` auf GitHub löschen.** Er ist ganz in `main` (`gh api
+   repos/sorglos-it/cirrodesk/compare/main...ctl-entfernen`: 0 Commits voraus).
+
+### Ohne Thomas baubar (Stand)
+
+Größe wie am 20.11.: klein = eine Stelle, mittel = mehrere Dateien oder zwei Teile, groß = über
+mehrere Teile oder eine Vertragsänderung.
+
+- **Web-Tests:** A31, die übrigen Schritte bis zum Wegfall der Attrappe (cd-u19; 2a ist #330, 2b ist #360
+  aus Zug 45) · U29 mit A31 (klein) · U28 beobachten; die Diagnosezeile ist seit Zug 46 in `main` (#365).
+- **Web:** die Kommentare zu U23 sind #375 (cd-web-klein). Erledigt: U20 (#352); U24, U25 und S12 (#354); der Dauerfall
+  zu U27 (#355); ein eigener Temp-Ordner je Lauf für `tests/php/config-test.php` (#366).
+- **API:** „ok“ nach einem Fehler des Controllers, U32, ist #371 (die Fälle X7 und X2 kommen dazu, dann cd-wire) · die erste
+  GRANT ohne Frist, U34 (nach U32) — beide klein. Erledigt: A32 (#350), U39 (#359), U26 (#363), U36 und U45 (#356),
+  U42 (#358).
+- **Controller:** die Zeile nach einem gescheiterten Schritt in `activate`, U40, ist #369 (cd-ctl, Kopf
+  `a43761a3`, in Zug 47) · die Größe aufgehobener Daten, U23, ist entschieden und im Bau (cd-sicherung, #372)
+  · danach, in dieser Reihenfolge: `halt` und ein hängendes podman, U47 (cd-sicherung), Grenzen für die Schritte
+  des Entfernens, U46 (cd-ctl), der Abgleich nach einem Entfernen, das erst nach `E_TIMEOUT` fertig wird, U49 (Plan
+  cd-ctl) · `E_BUSY` statt `E_LIMIT` bei einer gehaltenen Sperre, U48 (cd-wire, nach #372; Controller, Vertrag, API
+  und Web in einem PR). Erledigt: U37 (#349), A22 (3) und (4) samt U31 (2) (#348), U38 (#357), U44 (#368).
+- **Datenbank:** ein echter 1205 im MariaDB-Job, U7 (klein).
+- **tools:** eine Liste der Fälle, die im normalen Linux-Job laufen müssen, U43, ist #373 (cd-tools) · Stufe 2 der Programmnummern, U10, ist zurückgestellt. Erledigt: U3 Schritt 4
+  (#353), U41 (#361), die letzte Prüfung in `pin.sh` als `if`/`then` (SC2015, #364), die Mindestzahl des MariaDB-Jobs, 21 (#370), das HTML-Verbot (#367,
+  Zug 45): `tools/check-html-senken.sh` läuft in `check.sh`, sein Selbsttest im Prüf-Job; die Ausnahmen stehen
+  in `tools/html-senken-erlaubt.txt` (Protokoll des Entwurfs, 07.12.).
+- **ulh-Zweig `cd-umbenennung`** (den Push macht Thomas): A22 (1) und ulh-`main` sind gebaut
+  (`a2096a1`, `ae1b628`), die Prüfung läuft · ein eigener Dienstbenutzer für `cd-api`, U35 (Plan,
+  Entscheidung Thomas).
+- **Vertrag, API, Datenbank, Web:** P9 (U7) ist in `main` (#337); offen bleibt der echte 1205 (Datenbank).
+- **Welle 2:** P15 (nach dem Schnitt v1.3), der Recovery-Modus und die Folgen aus U19; P5 aus
+  derselben Liste ist gebaut (#299, #326).
+
+**So gemessen.** Grundlage sind die PR-Texte (`gh pr view`), die Läufe auf GitHub (`gh run view`)
+und der Code von `c5b39efb`, für die Nachträge vom 07.12. der von `264c6c20` samt den Anleitungen
+dieses Nachtrags, für U37, U10, S9 und U35 und für U21, U31, U33 und U38 der von `3af9db58`, für A22 (2) der von `4a1fdfe4` (Merge von #346; derselbe
+Baum `11d03947` wie Zug 39, dessen Lauf 47746650207 grün war), für die Zeilenangaben auf
+`docs/sicherungsziel-einhaengen.md` deren Fassung aus diesem Nachtrag, für die Züge 40 und 41 (A32, U3, U7, U20 und die Fälle von U37), für U27, U28, U36, U39–U45, das HTML-Verbot, den Temp-Ordner und die Bau-Liste oben der von `fa2579e1` (Merge von #351), für Zug 42 der von `77fccb31` (Merge von #355), für die Züge 43 und 44 (A22, S12, U24–U26, U31, U38, U39, U41), U23, U28, U32, U36, U40, U42, U44, U45, das HTML-Verbot und die Bau-Liste oben der von `65ce39c8` (Merge von #362), für Zug 45 (A31 Schritt 2b, das HTML-Verbot) und U46 der von `15d4a9b3` (Merge von #367), für Zug 46 (A32, U28, U36, U42, U44, U45, den Temp-Ordner, die Mindestzahl), U47–U49, die Spalte „Wer“ und die Bau-Liste der von `25eb0635` (Merge von #370), dazu `gh pr list` zum Kopf dieses PRs: Jede Pfad- und Zeilenangabe ist dort mit `git grep` oder `sed -n`
+nachgesehen, jeder Testname mit `git grep`. ulh ist nur gelesen (`git log`, `git grep` in
+`Z:\GitHub\unknown-helper`, `gh api`). Was nur der Koordinator weiß, etwa der Plan
+von A31 und die Ursachen von A33 (cd-sicherung) und U32 (cd-zaehler), steht ohne weiteren Beleg da. **Nicht gemessen:** alles an der
+Anlage, der ulh-Prüfsatz, der Inhalt eines Release-Archivs und ob `store.cirrodesk.org` erreichbar
+ist.
+
 ## Stand am 20.11.2026 (nachgemessen)
 
 Jede Zeile der Abschnitte 1–3 ist am 20.11.2026 neu gemessen: am CirroDesk-Code auf `main`

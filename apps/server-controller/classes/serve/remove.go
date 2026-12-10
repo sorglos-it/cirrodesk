@@ -47,6 +47,26 @@ func (s *Server) removal(call func(Remover, context.Context, *trust.List, access
 	}
 }
 
+// uninstall is the one removal that answers something: the size the app
+// keeps (core.UninstallResult), which only the API reads. The Remover hands it
+// as JSON and it is read back with the contract's parser, because
+// core.EncodeResult would write raw bytes as base64. What does not read is
+// not measured: the uninstall itself came off.
+func (s *Server) uninstall(ctx context.Context, list *trust.List, d access.Decision, _ []byte) (any, *wire.Close) {
+	if s.d.Remover == nil {
+		return nil, refuse(wire.CodeInternal)
+	}
+	res, err := s.d.Remover.Uninstall(ctx, list, d, s.hangup)
+	if err != nil {
+		return nil, removeCode(err)
+	}
+	r, err := core.ParseUninstallResult(res)
+	if err != nil {
+		return core.UninstallResult{}, nil
+	}
+	return r, nil
+}
+
 // removeCode is the CLOSE of a removal that did not come off.
 func removeCode(err error) *wire.Close {
 	switch {
@@ -114,7 +134,20 @@ func (o *openApps) of(app string) []*link.Channel {
 // guard before its container is asked about (Server.ensure), and the guard is
 // what the removal holds while it calls this.
 func (s *Server) hangup(app string) {
+	s.closeAll(app, wire.CodeForbidden)
+}
+
+// EndUnlicensed ends every channel open to app with E_LICENSE: its licence ran
+// out past its grace while the channel ran, and a licence round of node stops
+// the container next (node.Licenses). The caller holds the guard of the app,
+// so a channel that enters the list after this call meets the licence again in
+// Server.ensure.
+func (s *Server) EndUnlicensed(app string) {
+	s.closeAll(app, wire.CodeLicense)
+}
+
+func (s *Server) closeAll(app string, code wire.Code) {
 	for _, ch := range s.open.of(app) {
-		ch.Close(wire.Error(wire.CodeForbidden))
+		ch.Close(wire.Error(code))
 	}
 }
