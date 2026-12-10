@@ -51,6 +51,14 @@ env:
   # The go tool stamps builds with VCS data and runs git for it; the stamp is
   # of no use here and git in a checkout of a fork can fail on it.
   GOFLAGS: -buildvcs=false
+  # The Go every job uses. Named here and not taken from go.mod: setup-go
+  # reads only its go line ("1.27") and used the 1.27.4 the runner had cached,
+  # in which govulncheck (release-gate) found four reachable standard library
+  # flaws on 10.12.2026, fixed in 1.27.5 (GO-2026-7038, -7049, -7051, -7052).
+  # The toolchain line in go.mod still names go1.27.2: raising it makes every
+  # machine that builds this repo fetch the new toolchain by itself, and that
+  # is decided apart from this line.
+  GO_VERSION: "1.27.5"
 
 jobs:
   # ---------------------------------------------------------------- check
@@ -75,7 +83,7 @@ jobs:
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: ${{ env.GO_VERSION }}
           cache: true
 
       # podman: on the Windows machine every case that reads podman's argument
@@ -175,7 +183,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: ${{ env.GO_VERSION }}
           cache: true
       - name: podman installieren
         run: |
@@ -238,7 +246,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: ${{ env.GO_VERSION }}
           cache: true
       - name: -race ueber alles ausser shared/trust
         run: |
@@ -289,7 +297,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: ${{ env.GO_VERSION }}
           cache: true
       - name: fuzzen
         env:
@@ -504,7 +512,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: ${{ env.GO_VERSION }}
           cache: true
       - name: govulncheck holen
         run: |
@@ -596,7 +604,7 @@ jobs:
           persist-credentials: false
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: ${{ env.GO_VERSION }}
           cache: true
       - name: Skript selbst pruefen
         run: bash tools/ci-mariadb-test.sh
