@@ -1,11 +1,12 @@
 # Stand: CirroDesk
 
-**Zuletzt aktualisiert:** 07.12.2026 · gemessen am 07.12.2026 an `origin/main` **`aac0e52a`** (Merge
-von PR #373, 2228 Commits)
+**Zuletzt aktualisiert:** 07.12.2026 · gemessen am 07.12.2026 an `origin/main` **`a7af0b88`** (Merge
+von PR #376, 2237 Commits)
 
-> **Die Fassung davor beschrieb `25eb0635`** (07.12.2026, PR #374, Zug 46). Seitdem kamen fünf Pull Requests nach
-> `main`: im Zug 47 #369, im Zug 48 #372 und #375, danach #374 mit der Fassung davor, im Zug 49 #373. Was sie
-> geschlossen haben, steht in [`was-fehlt.md`](was-fehlt.md) bei U23, U40 und U43.
+> **Die Fassung davor beschrieb `25eb0635`** (07.12.2026, PR #374, Zug 46). Seitdem kamen acht Pull Requests nach
+> `main`: im Zug 47 #369, im Zug 48 #372 und #375, danach #374 mit der Fassung davor, im Zug 49 #373, im Zug 50
+> #371, #377 und #376. Was sie geschlossen haben, steht in [`was-fehlt.md`](was-fehlt.md) bei U23, U29, U32, U40
+> und U43.
 >
 > **Die Fassung vor `25eb0635` beschrieb `77fccb31`** (07.12.2026, PR #355, Zug 42). Seitdem kamen sechzehn Pull Requests
 > nach `main`: im Zug 43 #357, #354, #348 und #361, im Zug 44 #359, #363 und #364, danach #362 mit der Fassung
@@ -45,10 +46,10 @@ ist es noch nicht** — was fehlt, steht in [`was-fehlt.md`](was-fehlt.md).
 
 | Was | Stand am 06.12.2026 | Gemessen mit |
 |---|---|---|
-| `main` | `aac0e52a`, 2228 Commits | `git rev-list --count origin/main` |
-| Offene Pull Requests | außer dem, der diese Fassung bringt, **acht:** in Zug 50 #371 (U32), #377 (U29) und #376 (Fall zur Diagnosezeile von U28); dazu #378 (jede PHP-Warnung macht `config-test` rot), #379 (A31, Schritt 3), #380 (Notizen mit App nur an Verwalter), #381 (U48) und #382 (U47) | `gh pr list -R sorglos-it/cirrodesk` |
-| Zuletzt zusammengeführt | am 07.12. Zug 47 (#369), Zug 48 (#372, #375), #374 und Zug 49 (#373); davor Zug 43 (#357, #354, #348, #361), Zug 44 (#359, #363, #364), #362, Zug 45 (#360, #367) und Zug 46 (#358, #356, #366, #365, #368, #370); davor Zug 40 (#350, #349, #352), Zug 41 (#337, #353), #351 und Zug 42 (#355); davor am 07.12. #308, #336, #339, #338, #341, #345, #344, #314, Zug 38 (#340, #342, #343, #347) und Zug 39 (#346); davor #330 und #335 in der Nacht zum 07.12., #264–#334 am 06.12. (#322 über #329), #263 am 02.12., #243–#262 am 19. und 20.11. | `gh pr list --state merged` |
-| Prüfung auf GitHub | Zug 49 (Lauf 47785861517, Zweig `zug-49`, Kopf `6a80d9fb`) prüfte den Baum `2a52a6fc`, den `aac0e52a` hat. **Alle zehn Jobs grün**, die Fuzz-Teile laufen dort nicht. Go: 4399 Fälle, 35 übersprungen; mit `-race` 4256, 35 übersprungen; als root 1502, 9 übersprungen, die fünf Pflichtfälle liefen („must run: 5 listed, 0 did not pass“); im normalen Job liefen die sieben Pflichtfälle aus `tools/ci-must-run-user.txt` („must run: 7 listed, 0 did not pass“); MariaDB 21. Web: chromium 732, firefox 727, webkit 722 bestanden, je 0 rot, kein Flattern. Der Lauf auf `main` `aac0e52a` (47788986364) war in allen 14 Jobs grün, auch in allen vier Fuzz-Teilen | `gh run view 47785861517`, Job-Logs |
+| `main` | `a7af0b88`, 2237 Commits | `git rev-list --count origin/main` |
+| Offene Pull Requests | außer dem, der diese Fassung bringt, **fünf:** #378 (jede PHP-Warnung macht `config-test` rot), #379 (A31, Schritt 3), #380 (Notizen mit App nur an Verwalter), #381 (U48) und #382 (U47) | `gh pr list -R sorglos-it/cirrodesk` |
+| Zuletzt zusammengeführt | am 07.12. Zug 47 (#369), Zug 48 (#372, #375), #374, Zug 49 (#373) und Zug 50 (#371, #377, #376); davor Zug 43 (#357, #354, #348, #361), Zug 44 (#359, #363, #364), #362, Zug 45 (#360, #367) und Zug 46 (#358, #356, #366, #365, #368, #370); davor Zug 40 (#350, #349, #352), Zug 41 (#337, #353), #351 und Zug 42 (#355); davor am 07.12. #308, #336, #339, #338, #341, #345, #344, #314, Zug 38 (#340, #342, #343, #347) und Zug 39 (#346); davor #330 und #335 in der Nacht zum 07.12., #264–#334 am 06.12. (#322 über #329), #263 am 02.12., #243–#262 am 19. und 20.11. | `gh pr list --state merged` |
+| Prüfung auf GitHub | Zug 50 (Lauf 47789224545, Zweig `zug-50`, Kopf `9229c0e8`) prüfte den Baum `4284476a`, den `a7af0b88` hat. **Alle zehn Jobs grün**, die Fuzz-Teile laufen dort nicht. Go: 4406 Fälle, 35 übersprungen; mit `-race` 4263, 35 übersprungen; als root 1502, 9 übersprungen, die fünf Pflichtfälle liefen („must run: 5 listed, 0 did not pass“); im normalen Job liefen die sieben Pflichtfälle aus `tools/ci-must-run-user.txt` („must run: 7 listed, 0 did not pass“); MariaDB 21. Web: chromium 734, firefox 729, webkit 724 bestanden, je 0 rot, kein Flattern. Der Lauf auf `main` `a7af0b88` (48619492359) war in allen 14 Jobs grün, auch in allen vier Fuzz-Teilen | `gh run view 47789224545`, Job-Logs |
 | Veröffentlicht | 0.2.0 (19.10.), 0.2.1 und **0.2.2** (beide 23.10.) | `gh release list` |
 | Entscheidungsbuch | bis **Punkt 102** | [`vertraege-v1.2.md`](vertraege-v1.2.md) |
 | Playwright (Web-Prüfsatz) | **1.65.0** seit #192 (09.11.2026). Der Sprung von 1.55.1 machte aus rund 290 übersprungenen Fällen je Engine gemessene. Für Firefox belegt, warum: Firefox 141 (zu 1.55.1) warf bei `exportKey("jwk")` eines Ed25519-Schlüssels `OperationError`, Firefox 159 (zu 1.65.0) nicht | `apps/web/tests/package-lock.json`; Nachricht von `681d4880` (#192) |
@@ -129,14 +130,15 @@ das Blatt gibt den Stand vom 24.10. wieder und nennt dort noch `Updater: nil`.
 3. **`FuzzUnpack` auf `main` (A33): erledigt.** Es war nur das Aufräumen des Falls, kein Ausbruch.
    Den Fall berichtigt #339, Meldung und Eingabe zeigt `tools/ci-fuzz.sh` seit #338; der Lauf
    47732072200 auf `01a43354` war mit allen vier Fuzz-Teilen grün.
-4. **In Zug 50:** U32 (#371), U29 (#377) und der Fall zur Diagnosezeile von U28 (#376). **Offen:** #378, A31
+4. **Offen:** #378, A31
    Schritt 3 (#379), die Notizen mit App nur an Verwalter (#380), U48 (#381) und U47 (#382). **Danach:** im Controller
    U46 (cd-ctl, mit `core.RemoveWait`, nach U47) und der API-Teil von U49 (cd-dbknoten); U52 (cd-wire, nach U48); der
-   Rest von U7 (cd-migrate); U34 und danach U51 (cd-zaehler, nach Zug 50); U50 (Plan, cd-web-apache). Seit der
+   Rest von U7 (cd-migrate); U34 und danach U51 (cd-zaehler); U50 (Plan, cd-web-apache). Seit der
    Fassung vor `25eb0635` in `main`: U38 (#357), U24, U25 und S12 (#354), A22 (3)
    und (4) samt U31 (2) (#348), U41 (#361), U39 (#359), U26 (#363), die letzte Prüfung in `pin.sh` (#364),
    A31 Schritt 2b (#360), das HTML-Verbot (#367), U42 (#358), U36 und U45 (#356), der Temp-Ordner für
-   `config-test.php` (#366), die Diagnosezeile für U28 (#365), U44 (#368), die Mindestzahl des MariaDB-Jobs (#370), U40 (#369), U23 (#372, #375) und U43 (#373).
+   `config-test.php` (#366), die Diagnosezeile für U28 (#365), U44 (#368), die Mindestzahl des MariaDB-Jobs (#370), U40 (#369), U23 (#372, #375), U43 (#373), U32 (#371), U29 (#377) und der Fall zur
+   Diagnosezeile von U28 (#376).
 5. **Ohne Thomas baubar:** die Liste am Ende von [`was-fehlt.md`](was-fehlt.md), Abschnitt „Stand am
    06.12.2026", nach Teilen geordnet. **Erst nachsehen, dann anfangen** — eine Zeile kann längst zu
    sein.

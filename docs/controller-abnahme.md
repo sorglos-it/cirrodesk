@@ -197,8 +197,8 @@ mehr sucht. Jeder Punkt kommt aus dem Bericht der Aufgabe, die ihn gemessen hat.
    beide hochkamen, schreiben danach **gleichzeitig** in dieselbe Datei. **Nicht gemessen.** Die
    Antwort des Datenbankpakets darauf ist `busyTimeout` 10 s plus Wiederholung. Wer zwei
    Controller auf eine Datei lässt, muss das zuerst messen. (Punkt 32.)
-4. **Die Abbild-Referenz fehlt in `dbapi.App`** (Punkt 24). **Berichtigt am 07.12.2026:** Sie
-   fehlt nicht mehr. Seit #299 (P5, 06.12.2026) hat `dbapi.App` das Feld `Image`
+4. **Abbilder, die liegen bleiben** (Punkt 24). **Berichtigt am 07.12.2026:** Hier stand „Die
+   Abbild-Referenz fehlt in `dbapi.App`“. Sie fehlt nicht mehr. Seit #299 (P5, 06.12.2026) hat `dbapi.App` das Feld `Image`
    (`shared/dbapi/dbapi.go:101-109`). Der Controller schreibt es bei jedem Aktivieren und
    Aktualisieren, nimmt damit beim Update das Abbild der Version davor weg (`dropOld`,
    `install/activate.go:619`) und beim Deinstallieren das letzte (`install/remove.go:189`).
