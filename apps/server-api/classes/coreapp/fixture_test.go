@@ -106,6 +106,29 @@ type lyingStore struct {
 	// noOnce, if set, makes OnceCreate fail the way a database that does not
 	// take the write does.
 	noOnce bool
+	// appGetErr, if set, is what AppGet answers; appListErr and rightsPutErr,
+	// if set, decide call by call what AppList and BlobPut (for a row of
+	// rights) answer.
+	appGetErr                error
+	appListErr, rightsPutErr func() error
+}
+
+func (s *lyingStore) AppList(ctx context.Context) ([]dbapi.App, error) {
+	if s.appListErr != nil {
+		if err := s.appListErr(); err != nil {
+			return nil, err
+		}
+	}
+	return s.Store.AppList(ctx)
+}
+
+func (s *lyingStore) BlobPut(ctx context.Context, b dbapi.Blob) error {
+	if b.Kind == dbapi.BlobRights && s.rightsPutErr != nil {
+		if err := s.rightsPutErr(); err != nil {
+			return err
+		}
+	}
+	return s.Store.BlobPut(ctx, b)
 }
 
 func (s *lyingStore) OnceCreate(ctx context.Context, kind string, value []byte, data string, expires int64) error {
@@ -124,6 +147,9 @@ func (s *lyingStore) UserGet(ctx context.Context, id string) (dbapi.User, error)
 }
 
 func (s *lyingStore) AppGet(ctx context.Context, id string) (dbapi.App, error) {
+	if s.appGetErr != nil {
+		return dbapi.App{}, s.appGetErr
+	}
 	if s.swapFrom != "" && id == s.swapFrom {
 		return s.Store.AppGet(ctx, s.swapTo)
 	}

@@ -110,7 +110,7 @@ func (d *Dispatcher) me(ctx context.Context, rq *Call) ([]byte, error) {
 	}
 	row, err := rq.S.DB.UserGet(ctx, id)
 	if err != nil && !errors.Is(err, dbapi.ErrNotFound) {
-		return nil, failWhy(wire.CodeUnreachable, reason.DB)
+		return nil, failDB(err)
 	}
 	// The strictest level of the user's roles counts; a role the list does not
 	// hold cannot happen (trust.List.Validate).
@@ -149,7 +149,7 @@ func rank(l trust.Level) int {
 func (d *Dispatcher) apps(ctx context.Context, rq *Call) ([]byte, error) {
 	list, err := rq.S.DB.AppList(ctx)
 	if err != nil {
-		return nil, failWhy(wire.CodeUnreachable, reason.DB)
+		return nil, failDB(err)
 	}
 	out := make([]core.DesktopApp, 0, len(list)+3)
 	// The core apps are always there and only for admins; their UI is part of
@@ -369,7 +369,7 @@ func (d *Dispatcher) totpConfirm(ctx context.Context, rq *Call) ([]byte, error) 
 	}
 	ok, err = d.Login.CheckTOTP(ctx, id, sealed, p.Code, rq.S.Now())
 	if err != nil {
-		return nil, failWhy(wire.CodeUnreachable, reason.DB)
+		return nil, failDB(err)
 	}
 	if !ok {
 		return nil, failWhy(wire.CodeForbidden, reason.Factor)
@@ -382,7 +382,7 @@ func (d *Dispatcher) totpConfirm(ctx context.Context, rq *Call) ([]byte, error) 
 	case errors.Is(err, dbapi.ErrNotFound):
 		return nil, failWhy(wire.CodeNotFound, reason.UserUnknown)
 	case err != nil:
-		return nil, failWhy(wire.CodeUnreachable, reason.DB)
+		return nil, failDB(err)
 	}
 	return result(struct{}{})
 }
@@ -408,14 +408,14 @@ func (d *Dispatcher) totpOff(ctx context.Context, rq *Call) ([]byte, error) {
 	defer lock.Hold(row.Name)()
 	wait, err := lock.Check(ctx, rq.S.DB, row.Name, now)
 	if err != nil {
-		return nil, failWhy(wire.CodeUnreachable, reason.DB)
+		return nil, failDB(err)
 	}
 	if wait > 0 {
 		return nil, failWhy(wire.CodeLocked, reason.FactorLocked)
 	}
 	ok, err = d.Login.CheckTOTP(ctx, id, row.TOTP, p.Code, now)
 	if err != nil {
-		return nil, failWhy(wire.CodeUnreachable, reason.DB)
+		return nil, failDB(err)
 	}
 	if !ok {
 		// A count that cannot be written still refuses the code; the refusal
@@ -432,7 +432,7 @@ func (d *Dispatcher) totpOff(ctx context.Context, rq *Call) ([]byte, error) {
 	case errors.Is(err, dbapi.ErrNotFound):
 		return nil, failWhy(wire.CodeNotFound, reason.UserUnknown)
 	case err != nil:
-		return nil, failWhy(wire.CodeUnreachable, reason.DB)
+		return nil, failDB(err)
 	}
 	return result(struct{}{})
 }
