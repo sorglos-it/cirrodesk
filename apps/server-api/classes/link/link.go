@@ -12,6 +12,7 @@ import (
 	"crypto/rand"
 	"errors"
 	"fmt"
+	"net"
 	"net/http"
 	"path"
 	"strings"
@@ -99,16 +100,51 @@ const (
 	// so it is longer than every clock that already judges a link dead: a
 	// tunnel that hears nothing for controllers.IdleTimeout (90 s, three
 	// pings of the controller) ends at its read, and Apache, in front of
-	// every session, gives up a proxied connection after timeout=65 of the
-	// balancer (apps/server-controller/templates/apache-apis.conf.tmpl). A
-	// session has no clock of its own after its first frame
-	// (FirstFrameTimeout). The controller bounds its own writes with 30 s
+	// every session, gives up a quiet proxied connection: after timeout=65 of
+	// the balancer (apps/server-controller/templates/apache-apis.conf.tmpl)
+	// with Apache 2.4.52, after the LARGER of that and its own Timeout (300 s
+	// on Debian and Ubuntu) with 2.4.58 -- measured in CI on 07.12.2026, see
+	// PingInterval. A session has no clock of its own after its first frame
+	// (FirstFrameTimeout), which is why PingInterval keeps that line from
+	// being quiet. The controller bounds its own writes with 30 s
 	// (WriteTimeout in apps/server-controller/classes/link), so a tunnel never
 	// waits on this one. 120 s is none of those lengths -- two clocks of one
 	// length race each other (package relay) -- and nothing measured says a
 	// shorter one meets no living line: stability first, fast detection
 	// second.
 	WriteWait = 120 * time.Second
+
+	// PingInterval is how often a session link is pinged (Options.PingEvery;
+	// browser.Server sets it, the tunnel does not -- the controller pings on its
+	// own, see tunnel.PingInterval). The ping is a WebSocket control frame
+	// (RFC 6455, 5.5.2): the library answers it inside the peer's reader and
+	// hands it to nobody, so it is no Frame, no Noise message, and it does not
+	// touch the session's idle time.
+	//
+	// Why a ping at all: Apache ends a proxied WebSocket that has carried no byte
+	// in either direction. Measured in CI (07.12.2026, the shipped vhost and
+	// balancer template, TLS 1.3 to the back end, silence of 70 s and 310 s):
+	// Ubuntu 22.04, Apache 2.4.52, drops after 65,05 s; Ubuntu 24.04, Apache
+	// 2.4.58, after 300,10 s (it takes the larger of Timeout and the member's
+	// timeout, where 2.4.52 takes the smaller). With a ping of the back end every
+	// 30 s both held for 310 s, and with Timeout 3 s a ping every 1 s and every
+	// 2,5 s held. Without the ping a shell that is left alone dies with
+	// E_UNREACHABLE for no reason a person can see. The numbers are in
+	// docs/messung-apache-stille.md, the script that made them is
+	// tools/apache-stille.sh, and TestAQuietLinkBehindApacheLivesOnlyWithAPing
+	// holds the reason against a real Apache on every run.
+	//
+	// 20 s because it is well under the smaller of the two limits (three pings
+	// fit into 65 s, so two may be lost) and because it is none of the lengths
+	// that already run a clock on this path: 10 (handshake), 15, 25, 30, 50, 65
+	// (Apache), 90, 120 (WriteWait) -- two clocks of one length race each other
+	// (package relay). It costs three small frames a minute and session.
+	//
+	// A ping that gets no pong is not a dead line before WriteWait is over: that
+	// is the clock that already judges a link dead, and stability comes before
+	// fast detection. A line Apache has ended answers faster than that, with a
+	// read that fails.
+	PingInterval = 20 * time.Second
 )
 
 // Options describe one link.
@@ -153,6 +189,12 @@ type Options struct {
 	// zero or less means the constant WriteWait. A test sets it to
 	// milliseconds instead of waiting.
 	WriteWait time.Duration
+	// PingEvery is the time between two WebSocket pings; zero or less means no
+	// ping at all (the tunnel), and a session link gets PingInterval from
+	// browser.Server. A ping needs a reader running beside it, because the pong
+	// is read by the reader: the owner of a link reads it all the time anyway.
+	// A test sets it to milliseconds instead of waiting.
+	PingEvery time.Duration
 }
 
 // CheckOrigins reads the list of allowed origins. It is exported so that
@@ -242,6 +284,18 @@ type Link struct {
 	// wait is how long one sealed frame may take to reach the socket
 	// (Options.WriteWait).
 	wait time.Duration
+
+	// live ends with the link, whichever way it ends (drop, fail, Close), and
+	// stops the ping loop with it. Nil for a link that never pings.
+	live context.Context
+	stop context.CancelFunc
+
+	// writing counts the writers that are inside Write (queued for the lock or
+	// writing), wrote is when the last one finished, in Unix nanoseconds. The
+	// ping loop reads both and leaves a link alone that carries bytes of ours:
+	// Apache sees those, and a ping behind a stalled write could only fail.
+	writing atomic.Int32
+	wrote   atomic.Int64
 }
 
 // Accept upgrades the request and runs the Noise handshake as responder.
@@ -297,8 +351,84 @@ func Accept(w http.ResponseWriter, r *http.Request, o Options) (*Link, error) {
 		closeBounded(conn, websocket.StatusInternalError, "handshake")
 		return nil, err
 	}
-	return &Link{conn: conn, tr: noisep.NewTransport(false, cs1, cs2),
-		first: time.Now().Add(o.firstFrame()), wait: o.writeWait()}, nil
+	l := &Link{conn: conn, tr: noisep.NewTransport(false, cs1, cs2),
+		first: time.Now().Add(o.firstFrame()), wait: o.writeWait()}
+	if o.PingEvery > 0 {
+		l.live, l.stop = context.WithCancel(context.Background())
+		go l.keepAlive(o.PingEvery)
+	}
+	return l, nil
+}
+
+// keepAlive pings the peer every `every` until the link ends. One ping at a
+// time: the loop waits for the pong (at most WriteWait, the clock that already
+// judges a link dead) before the next tick is taken.
+//
+// A link that is writing, or wrote within the last interval, gets no ping: its
+// bytes keep Apache's clock going, and a ping behind a write that the peer is
+// slow to take could only fail -- the library gives a ping five seconds of its
+// own (writeControl), far short of WriteWait, and a write that stalls past them
+// closes the whole connection (setupWriteTimeout). A ping must never be what
+// ends a link that WriteWait would still have held. What is left is the window
+// between this check and a writer that starts just after it.
+func (l *Link) keepAlive(every time.Duration) {
+	defer func() { _ = guard.Hit(recover(), "link.keepAlive", 0) }()
+	t := time.NewTicker(every)
+	defer t.Stop()
+	for {
+		select {
+		case <-l.live.Done():
+			return
+		case <-t.C:
+		}
+		if !l.quiet(every) {
+			continue
+		}
+		if l.ping() {
+			return
+		}
+	}
+}
+
+// quiet says that no writer is inside Write and none finished within `every`:
+// only then does the link need a ping to carry a byte.
+func (l *Link) quiet(every time.Duration) bool {
+	return l.writing.Load() == 0 && time.Since(time.Unix(0, l.wrote.Load())) >= every
+}
+
+// ping sends one ping and waits for the pong, and says whether the loop is over.
+//
+// Only a pong that stays out for WriteWait ends the link (without a close frame,
+// exactly like a failed read: nobody is left to read one). A ping that could not
+// be WRITTEN proves nothing: the wait for the write lock behind a stalled writer
+// ran out, and the link still stands until WriteWait says otherwise -- the next
+// tick tries again. A link the library has closed is over without our help:
+// its reader says so, and calling drop on a link that Close is ending would
+// wait for that close.
+func (l *Link) ping() (done bool) {
+	pctx, cancel := context.WithTimeout(l.live, l.wait)
+	defer cancel()
+	err := l.conn.Ping(pctx)
+	switch {
+	case err == nil:
+		return false
+	case l.live.Err() != nil:
+		// The link is ending on its own way.
+		return true
+	case errors.Is(err, net.ErrClosed):
+		return true
+	case pctx.Err() != nil:
+		l.drop()
+		return true
+	}
+	return false
+}
+
+// halt stops the ping loop; the link has ended or is ending.
+func (l *Link) halt() {
+	if l.stop != nil {
+		l.stop()
+	}
 }
 
 // Read returns the next frame; every failure ends the link — a broken rule of
@@ -368,6 +498,11 @@ func (l *Link) Write(ctx context.Context, f wire.Frame) error {
 	if err != nil {
 		return err
 	}
+	l.writing.Add(1)
+	defer func() {
+		l.wrote.Store(time.Now().UnixNano())
+		l.writing.Add(-1)
+	}()
 	l.wmu.Lock()
 	defer l.wmu.Unlock()
 	wctx, cancel := context.WithTimeout(context.WithoutCancel(ctx), l.wait)
@@ -391,6 +526,10 @@ func (l *Link) Write(ctx context.Context, f wire.Frame) error {
 // close finds closing already swapped and waits in waitGoroutines for the
 // goroutine of the first.
 func (l *Link) Close(code websocket.StatusCode, reason string) error {
+	// After the close, not before: a ping that is in the middle of its write
+	// would be cut off by halt and the library would drop the connection hard,
+	// and the close frame with its code and reason would never go out.
+	defer l.halt()
 	if l.ended.Load() {
 		return nil
 	}
@@ -400,6 +539,7 @@ func (l *Link) Close(code websocket.StatusCode, reason string) error {
 // fail ends the link on a broken message; the reason is fixed text, never
 // anything from the message.
 func (l *Link) fail(reason string) {
+	defer l.halt() // after the close frame, see Close
 	if l.ended.Swap(true) {
 		return
 	}
@@ -413,6 +553,7 @@ func (l *Link) fail(reason string) {
 // then wait in waitGoroutines instead of dropping anything, for as long as that
 // function's own timer allows.
 func (l *Link) drop() {
+	l.halt()
 	if l.ended.Swap(true) {
 		return
 	}

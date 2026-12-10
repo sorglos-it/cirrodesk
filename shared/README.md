@@ -409,6 +409,18 @@ Kurzfassung.
   und Proxys trägt; die Echtheit prüft Noise. Geprüft wird das TLS trotzdem (Regel „TLS intern“):
   Der Browser prüft das Zertifikat des Webservers, Apache und der Controller das der API gegen
   ihren Fingerabdruck.
+- **Ping:** Auf jeder Sitzung schickt die API einen WebSocket-Ping (RFC 6455, 5.5.2, ohne
+  Nutzlast), wenn sie 20 Sekunden (`link.PingInterval`) lang nichts geschrieben hat und gerade
+  nichts schreibt; die Gegenstelle antwortet mit Pong, was jeder Browser von selbst tut. Ping und Pong sind Steuerrahmen der WebSocket-Schicht und keine
+  Nachrichten im Sinn dieser Liste: kein Noise, kein Frame, kein Kanal, und sie zählen nicht als
+  Tätigkeit der Sitzung (`idleTimeout`). Sie halten die Leitung gegen Apache wach, der eine stille
+  weitergereichte Verbindung je nach Version nach dem kleineren (2.4.52) oder dem größeren (2.4.58)
+  Wert von `Timeout` und `timeout=` der Vorlage (65 s) aufgibt. Bleibt das Pong aus, beendet die
+  API die Leitung nicht früher als nach `link.WriteWait`. Lässt sich ein Ping gar nicht
+  schreiben, weil der Browser seit mindestens 20 Sekunden nichts mehr abnimmt, schließt die
+  WebSocket-Bibliothek die Leitung nach ihrer festen Frist von 5 Sekunden. Der Tunnel der
+  Controller hat sein
+  eigenes `ping` auf dem Steuerkanal und bekommt keinen WebSocket-Ping.
 - **Frames:** 1 Byte Typ, 4 Byte Kanal (Big Endian), dann die Nutzlast; zusammen höchstens
   `wire.MaxFrame` (65519) Byte. OPEN (1): JSON, 1 Byte bis `wire.MaxOpenPayload`. DATA (2): Daten.
   EOF (3): leer. CLOSE (4): `wire.Close` als JSON, 1 Byte bis `wire.MaxClosePayload`. GRANT (5):
