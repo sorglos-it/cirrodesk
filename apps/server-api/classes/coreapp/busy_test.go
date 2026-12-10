@@ -1,6 +1,7 @@
 package coreapp
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -11,6 +12,7 @@ import (
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/state"
 	"github.com/sorglos-it/cirrodesk/shared/core"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
+	"github.com/sorglos-it/cirrodesk/shared/session"
 	"github.com/sorglos-it/cirrodesk/shared/store"
 	"github.com/sorglos-it/cirrodesk/shared/trust"
 	"github.com/sorglos-it/cirrodesk/shared/wire"
@@ -144,5 +146,124 @@ func TestTheCauseNeverShows(t *testing.T) {
 	busy := failDB(dbapi.ErrBusy)
 	if busy.Error() != string(wire.CodeUnreachable) || codeOf(busy) != wire.CodeBusy || reasonOf(busy) != reason.DB {
 		t.Fatalf("busy: Error %q code %s reason %q", busy.Error(), codeOf(busy), reasonOf(busy))
+	}
+}
+
+// busySite is one place of this package that answers failDB: the OPEN that
+// reaches it, made on a fresh fixture, and the store method whose call there
+// is the one that fails.
+type busySite struct {
+	name, method string
+	open         func(t *testing.T, fx *usersFx) wire.Open
+}
+
+func desktopOpen(action, params string) wire.Open {
+	o := wire.Open{App: core.AppDesktop, Service: core.ServiceAPI, Action: action, Window: wire.MinWindow}
+	if params != "" {
+		o.Params = json.RawMessage(params)
+	}
+	return o
+}
+
+// TestEveryStoreSiteAnswersBusy is the table over the failDB sites (KLEIN 1 of
+// the review of #385): each runs once as it is, which counts how often its
+// action calls the method, and once on a fresh fixture where the LAST of those
+// calls -- the handler's own -- answers dbapi.ErrBusy. The channel has to close
+// E_BUSY with reason.DB, so a site that went back to failWhy shows here.
+func TestEveryStoreSiteAnswersBusy(t *testing.T) {
+	setRights := func(t *testing.T, fx *usersFx) wire.Open {
+		fx.D.Store = &fakeStore{seats: map[string]seatAnswer{}}
+		return usersOpen(t, core.ActSetRights, core.RoleRights{Role: trust.RoleAdmin, Rights: []string{appY + "/" + appAct}})
+	}
+	totpConfirm := func(t *testing.T, fx *usersFx) wire.Open {
+		var begin core.TOTPBegin
+		if err := json.Unmarshal(fx.call(t, core.ActTOTPBegin, ""), &begin); err != nil {
+			t.Fatalf("begin: %v", err)
+		}
+		return desktopOpen(core.ActTOTPConfirm, `{"code":"`+totpCode(t, begin.Secret)+`"}`)
+	}
+	totpOff := func(t *testing.T, fx *usersFx) wire.Open {
+		secret := fx.totpOn(t)
+		return desktopOpen(core.ActTOTPOff, `{"code":"`+totpCodeAt(t, secret, testNow+session.TOTPPeriod)+`"}`)
+	}
+	plain := func(o func(t *testing.T) wire.Open) func(*testing.T, *usersFx) wire.Open {
+		return func(t *testing.T, _ *usersFx) wire.Open { return o(t) }
+	}
+	for _, c := range []busySite{
+		{"me", "UserGet", plain(func(*testing.T) wire.Open { return desktopOpen(core.ActMe, "") })},
+		{"apps", "AppList", plain(func(*testing.T) wire.Open { return desktopOpen(core.ActApps, "") })},
+		{"totp-confirm, the step", "OnceCreate", totpConfirm},
+		{"totp-confirm, the secret", "UserSetTOTP", totpConfirm},
+		{"totp-off, the lock", "BlobGet", totpOff},
+		{"totp-off, the step", "OnceCreate", totpOff},
+		{"totp-off, the secret", "UserSetTOTP", totpOff},
+		{"list", "UserGet", plain(func(t *testing.T) wire.Open { return usersOpen(t, core.ActList, nil) })},
+		{"rights", "BlobGet", plain(func(t *testing.T) wire.Open { return usersOpen(t, core.ActRights, nil) })},
+		{"set-rights, the read", "BlobGet", setRights},
+		{"set-rights, the write", "BlobPut", setRights},
+		{"pair-code", "OnceCreate", plain(func(t *testing.T) wire.Open { return usersOpen(t, core.ActPairCode, nil) })},
+		{"pending", "PendingList", plain(func(t *testing.T) wire.Open { return usersOpen(t, core.ActPending, nil) })},
+		{"pending-api", "BlobFrom", plain(func(t *testing.T) wire.Open { return usersOpen(t, core.ActPendingAPI, nil) })},
+		{"log", "LogQuery", plain(func(t *testing.T) wire.Open {
+			return usersOpen(t, core.ActLog, core.LogQuery{Limit: 10})
+		})},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			fx := usersFixture(t)
+			o := c.open(t, fx)
+			fx.Lying.countFrom(c.method, 0)
+			if cl := fx.Open(t, o).closed(t); cl.Status != wire.StatusOK {
+				t.Fatalf("the action as it is: close %+v", cl)
+			}
+			n := fx.Lying.counted(c.method)
+			if n == 0 {
+				t.Fatalf("%s is never called", c.method)
+			}
+			fx = usersFixture(t)
+			o = c.open(t, fx)
+			fx.Lying.countFrom(c.method, n)
+			cl := fx.Open(t, o).closed(t)
+			if cl.Code != wire.CodeBusy || cl.Message != string(reason.DB) {
+				t.Fatalf("call %d of %s busy: close %s %q, want %s %q", n, c.method, cl.Code, cl.Message, wire.CodeBusy, reason.DB)
+			}
+		})
+	}
+	// join-code asks no store of its own but task 18's join codes, which the
+	// fixture stands in for.
+	t.Run("join-code", func(t *testing.T) {
+		fx := usersFixture(t)
+		fx.Join.err = fmt.Errorf("x: %w", dbapi.ErrBusy)
+		cl := fx.Open(t, usersOpen(t, core.ActJoinCode, nil)).closed(t)
+		if cl.Code != wire.CodeBusy || cl.Message != string(reason.DB) {
+			t.Fatalf("close %s %q", cl.Code, cl.Message)
+		}
+	})
+}
+
+// busyRows answers Rows of the updates with err.
+type busyRows struct {
+	*fakeUpdates
+	err error
+}
+
+func (b *busyRows) Rows(context.Context) ([]core.UpdateInfo, error) { return nil, b.err }
+
+// TestBusyUpdateRowsAreBusy is the one failDB site the table above cannot
+// reach through the store: cd.store/updates asks package updates, which the
+// fixture stands in for.
+func TestBusyUpdateRowsAreBusy(t *testing.T) {
+	for _, c := range []struct {
+		err  error
+		want wire.Code
+	}{
+		{fmt.Errorf("x: %w", dbapi.ErrBusy), wire.CodeBusy},
+		{errors.New("x"), wire.CodeUnreachable},
+	} {
+		fx := newFixtureWith(t, func(_ *harness, d *Deps) { d.Updates = &busyRows{&fakeUpdates{}, c.err} })
+		cl := fx.Open(t, wire.Open{App: core.AppStore, Service: core.ServiceAPI,
+			Action: core.ActUpdates, Window: wire.MinWindow}).closed(t)
+		if cl.Code != c.want || cl.Message != string(reason.DB) {
+			t.Errorf("%v: close %s %q, want %s %q", c.err, cl.Code, cl.Message, c.want, reason.DB)
+		}
 	}
 }

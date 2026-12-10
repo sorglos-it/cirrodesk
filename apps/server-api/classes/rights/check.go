@@ -2,6 +2,7 @@ package rights
 
 import (
 	"context"
+	"errors"
 
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/httpapi"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/reason"
@@ -163,6 +164,19 @@ func Check(ctx context.Context, db dbapi.Store, l *trust.List, req Request, now 
 		// A task counts once: the ID is spent until it expires, so nobody can
 		// replay a signed task.
 		if err := db.OnceCreate(ctx, dbapi.OnceTask, t.ID, "", t.Expires); err != nil {
+			// dbapi.ErrBusy is the store having rolled every try back, so
+			// almost always nothing was written and the same task may come
+			// again: E_BUSY, decision P8 of 06.12. as at the rights above.
+			// Almost: MariaDB's 1213 has one remainder where the row stands
+			// after all (sqlstore, mariaDialect.Retry); the next try then
+			// meets its key and gets E_VERIFY, and the action never runs
+			// twice, because it runs only after an OnceCreate that worked.
+			// Only ErrBusy and not httpapi.IsBusy: dbwait's deadline can end
+			// a call in the middle of its COMMIT, so whether the task was
+			// spent is open there, and an open question stays E_VERIFY.
+			if errors.Is(err, dbapi.ErrBusy) {
+				return nil, wire.CodeBusy, reason.DB
+			}
 			return nil, wire.CodeVerify, reason.TaskSpent
 		}
 	}
