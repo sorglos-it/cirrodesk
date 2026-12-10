@@ -34,7 +34,7 @@
 //     cannot fail for the thing it is named after. It is replaced here by a
 //     case that logs dora in and asks the MOCK how many proofs it had to
 //     check - a number this side cannot produce by itself.
-import { test, expect, skipWithoutLogin, skipWithoutSeedKeys, skipWithoutShell, skipWithoutPasskey, skipWithoutCDPAuthenticator, standInOn } from "../fixtures/page.js";
+import { test, expect, skipWithoutLogin, skipWithoutSeedKeys, skipWithoutShell, skipWithoutPasskey, skipWithoutCDPAuthenticator, desktopWorld } from "../fixtures/page.js";
 import { PASSWORD, PASSKEY_USERS, TOTP_CODE, USER_NAME } from "../fixtures/logins.js";
 import { putSoftwareAuthenticator, putEmptySoftwareAuthenticator } from "../fixtures/passkey.js";
 
@@ -55,14 +55,11 @@ import { putSoftwareAuthenticator, putEmptySoftwareAuthenticator } from "../fixt
 // Firefox that run there (task 30, Fixrunde 1).
 test.beforeEach(async ({ shell }) => {
   await skipWithoutShell(shell);
-  // The five cases below look at the DESKTOP behind the mask, and since task
-  // 17b the desktop behind it is the real one: net/world.js opens the trust
-  // list on the session this login just made, and the chain of the mock API
-  // cannot fit the anchor of this test server. The stand-in is what those
-  // cases still eat, and standInOn says so - the cases that go through
-  // signIn() get it from there, these type into the mask themselves. It leaves
-  // with shell/fake-link.js.
-  await standInOn(shell);
+  // The five cases below look at the DESKTOP behind the mask. Since A31 it
+  // is the real session's: these cases type into the mask themselves, and the
+  // mock answers that login with the desktop's apps (mock/world.js
+  // desktopApps), the ones the stand-in used to list.
+  await desktopWorld(shell);
 });
 
 async function tellMock(shell, query) {
@@ -689,7 +686,7 @@ test("a broken step is only broken while it is set", async ({ shell }) => {
   // took "badsgi" for something would hand a case a green run it did not
   // earn.
   await shell.goto("/");
-  await standInOn(shell);
+  await desktopWorld(shell);
   await skipWithoutShell(shell);
   await tellMock(shell, "break=badsgi");
   await fillLogin(shell, USER_NAME, PASSWORD);

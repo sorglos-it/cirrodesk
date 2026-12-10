@@ -5,6 +5,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"slices"
 	"testing"
 	"time"
 
@@ -13,6 +14,7 @@ import (
 	"github.com/sorglos-it/cirrodesk/shared/core"
 	"github.com/sorglos-it/cirrodesk/shared/enc"
 	"github.com/sorglos-it/cirrodesk/shared/session"
+	"github.com/sorglos-it/cirrodesk/shared/trust"
 	"github.com/sorglos-it/cirrodesk/shared/wire"
 )
 
@@ -580,6 +582,89 @@ func TestRegistryHoldsASessionWhileItRuns(t *testing.T) {
 			time.Sleep(time.Millisecond)
 		}
 	})
+}
+
+// TestANoticeOfAnAppReachesTheAdminsAlone holds who sees a controller's notice
+// (server.Server.notice). One that names an app goes to the shell of an admin
+// and not to the shell of a user; one without an app goes to both; and one that
+// names an app with no admin logged in reaches nobody, which is the 0 that
+// server.notice writes its line off (TestANoticeOfAControllerLeavesALineWhere-
+// NoShellTakesIt holds the line).
+//
+// trusttest.Genesis holds admins only, so the user is made the way the filter
+// reads one: the second session gets a trust list of its own in which its user
+// holds no admin role. That is login.Live.Trust, the list the session was
+// decided on.
+func TestANoticeOfAnAppReachesTheAdminsAlone(t *testing.T) {
+	h := newServer(t)
+	adminPeer := dialSession(t, h)
+	adminPeer.writeOpen(t, 1, openOf())
+	firstOpened(t, h)
+	userPeer := dialSession(t, h)
+	userPeer.writeOpen(t, 1, openOf())
+	demote(t, firstOpened(t, h).s)
+
+	ofApp := core.Notice{Level: core.NoticeInfo, Text: "Das Entfernen ist fertig", App: "cd.test"}
+	plain := core.Notice{Level: core.NoticeInfo, Text: "Hallo"}
+	notify := func(n core.Notice) int {
+		sent := 0
+		within(t, "NotifyAll", func() { sent = h.Srv.Sessions.NotifyAll(ctx, n) })
+		return sent
+	}
+	if sent := notify(ofApp); sent != 1 {
+		t.Fatalf("a notice of an app reached %d shells, want 1: the admin's", sent)
+	}
+	if got := noticeText(t, adminPeer); got != ofApp.Text {
+		t.Fatalf("the admin got %q", got)
+	}
+	if sent := notify(plain); sent != 2 {
+		t.Fatalf("a notice without an app reached %d shells, want both", sent)
+	}
+	if got := noticeText(t, adminPeer); got != plain.Text {
+		t.Fatalf("the admin got %q", got)
+	}
+	// The first notice on the user's link is the one without an app: the
+	// notice of the app never went there, or it would have come first.
+	if got := noticeText(t, userPeer); got != plain.Text {
+		t.Fatalf("the user got %q first, want only the notice without an app", got)
+	}
+	adminPeer.close()
+	within(t, "waiting for the admin's session to be forgotten", func() {
+		for h.Srv.Sessions.Count() != 1 {
+			time.Sleep(time.Millisecond)
+		}
+	})
+	if sent := notify(ofApp); sent != 0 {
+		t.Fatalf("a notice of an app with no admin logged in reached %d shells", sent)
+	}
+}
+
+// demote gives s a trust list of its own in which the user of s holds the role
+// "user" and not trust.RoleAdmin. The list is a copy: the one the session holds
+// is the cached list of package state, which nothing may write.
+func demote(t *testing.T, s *Session) {
+	t.Helper()
+	l := *s.Live.Trust.List
+	l.Users = slices.Clone(l.Users)
+	id := s.Live.Verified.Cert().User
+	i := slices.IndexFunc(l.Users, func(u trust.User) bool { return u.ID == id })
+	if i < 0 {
+		t.Fatalf("the user %q of the session is not in its list", id)
+	}
+	l.Users[i].Roles = []string{"user"}
+	live := *s.Live
+	live.Trust = trust.Version{List: &l, Hash: live.Trust.Hash}
+	s.Live = &live
+}
+
+// noticeText reads the next notice off p and returns its text.
+func noticeText(t *testing.T, p *peer) string {
+	t.Helper()
+	var n core.Notice
+	if err := json.Unmarshal(wantControl(t, p, wire.CtlNotify).B, &n); err != nil {
+		t.Fatalf("notice: %v", err)
+	}
+	return n.Text
 }
 
 // TestRegistryAddsAndRemoves goes through within for the same reason the case

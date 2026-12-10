@@ -57,7 +57,7 @@ import (
 )
 
 // The clocks of this package. All of them are policy, not protocol: no byte on
-// the line depends on them. They are deliberately of three different lengths,
+// the line depends on them. They are deliberately of four different lengths,
 // and none of them is 30 or 90 seconds (wire.E2EFirstTimeout,
 // link.FirstFrameTimeout, controllers.IdleTimeout): two clocks of the same
 // length turn two error codes into a race, which this project has measured.
@@ -81,6 +81,20 @@ const (
 	// (CallController, Transfer). Such a call has no user waiting at a socket
 	// that would end it, so it is the only thing that ends it.
 	CallTimeout = 50 * time.Second
+
+	// FirstGrantWait bounds the wait for the controller's first GRANT on a
+	// forwarded channel: once for the whole wait, from the start of pump, and
+	// not per frame -- renewed per frame, a controller that sends DATA before
+	// its GRANT would hold the channel as long as it liked. Without a bound a
+	// silent controller held the number of the session and that of the
+	// tunnel until one of them ended, and a CLOSE the shell sent before the
+	// GRANT stayed unread and unanswered all that time, because the shell's
+	// direction starts with the GRANT (U34). The controller sends that GRANT
+	// right after its access check and the Noise accept, with no container
+	// and no other slow work before it, so a short bound meets no real
+	// channel. 15 s because it is the length none of the clocks here or named
+	// above has.
+	FirstGrantWait = 15 * time.Second
 )
 
 // Shell is the browser side of a forwarded channel: the few things package
@@ -132,10 +146,12 @@ type Relay struct {
 	Log     *audit.Log
 
 	// Drain is how long one relay waits for a controller's CLOSE, Wait how long
-	// for credit on a hop; zero or less means CloseDrain and GrantWait. A test
-	// sets them to milliseconds instead of waiting.
+	// for credit on a hop, First how long for the controller's first GRANT;
+	// zero or less means CloseDrain, GrantWait and FirstGrantWait. A test sets
+	// them to milliseconds instead of waiting.
 	Drain time.Duration
 	Wait  time.Duration
+	First time.Duration
 }
 
 // Forwarded is what the dispatcher knows about one channel of the shell.
@@ -446,9 +462,20 @@ func (rl *Relay) pump(ctx context.Context, sh Shell, c *link.Channel, hop Hop, t
 	// is the shell's to enforce (package wire, "Results").
 	bounded := wire.CoreApp(fw.Open.App)
 	first := true
+	// Set once, here: see FirstGrantWait.
+	fctx, fcancel := context.WithTimeout(ctx, rl.first())
+	defer fcancel()
 	for {
-		f, ok := hop.Next(ctx, tc)
+		wctx := ctx
+		if first {
+			wctx = fctx
+		}
+		f, ok := hop.Next(wctx, tc)
 		if !ok {
+			if first && fctx.Err() == context.DeadlineExceeded {
+				// The controller let the bound for its first GRANT pass.
+				return wire.CodeTimeout, nil
+			}
 			// Either the tunnel is gone or the other direction ended the
 			// channel and cancelled this one.
 			return st.ended(), nil

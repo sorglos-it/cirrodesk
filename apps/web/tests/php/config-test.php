@@ -20,6 +20,73 @@ $root = dirname(__DIR__, 4);
 $failed = 0;
 $passed = 0;
 
+// Every PHP warning, notice or deprecation is a failure of this test, whatever
+// the php.ini says about showing or logging them: a warning in the log is a
+// line nobody reads until it hides the one that matters. The handler goes to
+// STDERR on purpose, because a line on stdout would be output.
+// An error silenced with @ stays silent (error_reporting() has no bit for it).
+error_reporting(E_ALL);
+// $selfTest keeps the self-test below from printing a FAIL line for the errors
+// it raises on purpose.
+$selfTest = false;
+set_error_handler(static function (int $no, string $msg, string $file, int $line): bool {
+    global $failed, $selfTest;
+    if ((error_reporting() & $no) === 0) {
+        return false;
+    }
+    $failed++;
+    if (!$selfTest) {
+        fwrite(STDERR, sprintf("FAIL  php: %s (%s:%d)\n", $msg, basename($file), $line));
+    }
+    return true;
+});
+
+// THE HANDLER IS MEASURED BEFORE IT IS TRUSTED. A normal run raises no warning,
+// so a handler that counted nothing would leave every case green: this raises
+// one error of each kind on purpose and demands that the counter of failures
+// rose by exactly one, then puts it back. E_WARNING and E_DEPRECATED are raised for
+// real, not with trigger_error(): E_USER_WARNING and E_USER_DEPRECATED are bits of
+// their own and count even where a php.ini masks the real ones (Debian's 24575
+// masks E_DEPRECATED but not E_USER_DEPRECATED), so with only those a handler that
+// swallows E_WARNING, or a lost error_reporting(E_ALL), would leave this green.
+$selfTests = [
+    E_USER_WARNING => static function (): void { trigger_error('self-test of the error handler', E_USER_WARNING); },
+    E_USER_NOTICE => static function (): void { trigger_error('self-test of the error handler', E_USER_NOTICE); },
+    E_USER_DEPRECATED => static function (): void { trigger_error('self-test of the error handler', E_USER_DEPRECATED); },
+    E_WARNING => static function (): void { $none = []; $none['self-test of the error handler']; },
+    // Called by array_map, not by this file, so strict_types does not turn the null into a TypeError.
+    E_DEPRECATED => static function (): void { array_map('strlen', [null]); },
+];
+foreach ($selfTests as $level => $raise) {
+    $before = $failed;
+    $selfTest = true;
+    $raise();
+    $selfTest = false;
+    $rose = $failed - $before;
+    $failed = $before;
+    if ($rose !== 1) {
+        fwrite(STDERR, sprintf("FAIL  php: the error handler counted %d of 1 error of level %d\n", $rose, $level));
+        exit(1);
+    }
+}
+
+// What the script does, one line a group, also on STDERR: all of stdout is held
+// back until the end (see ob_start below), and a case that hangs until the job
+// is killed would otherwise leave nothing in the log.
+function report(string $group, int $cases): void
+{
+    $line = sprintf("%-9s %d cases\n", $group, $cases);
+    echo $line;
+    fwrite(STDERR, $line);
+}
+
+// Nothing leaves this script before it ends. Page::fail sends headers, and in
+// the CLI the headers count as sent with the first byte of output (implicit_flush
+// is on in the distributions' php.ini), so a case that calls it after a printf
+// raised a warning for every header() it makes. The buffer is flushed at the end
+// of the script, and also when it dies.
+ob_start();
+
 // $got is null where the code under test threw something it must not throw.
 // That is a failure whichever way the case was expected to go: counting it as
 // "refused" would let an unexpected exception pass every case that expects a
@@ -54,7 +121,7 @@ foreach ($grammars as $group => $fn) {
     foreach ($vectors[$group] as $case) {
         check($group, $case['name'], $case['valid'], $fn($case['value']));
     }
-    printf("%-9s %d cases\n", $group, count($vectors[$group]));
+    report($group, count($vectors[$group]));
 }
 
 // --- IPv6 against Go, not against the platform ---------------------------
@@ -91,7 +158,7 @@ $ipv6 = [
 foreach ($ipv6 as [$value, $want]) {
     check('ipv6', $value, $want, Url::validHost($value));
 }
-printf("%-9s %d cases\n", 'ipv6', count($ipv6));
+report('ipv6', count($ipv6));
 
 // --- a grammar function answers, it never throws -------------------------
 
@@ -113,7 +180,7 @@ foreach ($nasty as $value) {
         }
     }
 }
-printf("%-9s %d cases\n", 'robust', count($nasty) * 4);
+report('robust', count($nasty) * 4);
 
 // --- Config against real files -------------------------------------------
 
@@ -240,7 +307,7 @@ $cases = [
 foreach ($cases as [$name, $web, $anchor, $want]) {
     check('config', $name, $want, loads($tmp, $web, $anchor));
 }
-printf("%-9s %d cases\n", 'config', count($cases));
+report('config', count($cases));
 
 // --- 32 bytes as enc.Bytes writes them -----------------------------------
 
@@ -261,7 +328,7 @@ foreach (str_split($b64) as $last) {
     check('bytes32', "anchor hash ending in $last", $want,
         loads($tmp, $goodWeb, '{"seq":1,"hash":"' . $head . $last . '"}'));
 }
-printf("%-9s %d cases\n", 'bytes32', strlen($b64) * 2);
+report('bytes32', strlen($b64) * 2);
 
 // The message of an unknown field has to name it, and nothing else: that is
 // the only reason index.php is allowed to show.
@@ -296,7 +363,7 @@ foreach ($messages as [$web, $want]) {
         printf("      got: %s\n", $got);
     }
 }
-printf("%-9s %d cases\n", 'message', count($messages));
+report('message', count($messages));
 
 // The shipped files must also produce exactly the values /config.json sends.
 $c = Config::load(__DIR__ . '/../web.json', __DIR__ . '/../trust-anchor.json');
@@ -335,7 +402,7 @@ $langs = [
 foreach ($langs as [$header, $want]) {
     check('lang', 'Accept-Language ' . json_encode($header), true, Page::pickLang($header) === $want);
 }
-printf("%-9s %d cases\n", 'lang', count($langs));
+report('lang', count($langs));
 
 // fail() is public: a language that did not come out of pickLang must not reach
 // the attribute as it is, or the next caller with a value from outside has an

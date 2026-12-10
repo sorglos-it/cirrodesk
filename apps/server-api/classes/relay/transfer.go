@@ -264,6 +264,15 @@ func (rl *Relay) wait() time.Duration {
 	return rl.Wait
 }
 
+// first is how long this relay waits for the controller's first GRANT on a
+// forwarded channel; zero or less means FirstGrantWait.
+func (rl *Relay) first() time.Duration {
+	if rl.First <= 0 {
+		return FirstGrantWait
+	}
+	return rl.First
+}
+
 // drain is how long this relay waits for the controller's CLOSE; zero or less
 // means CloseDrain. A test sets it to milliseconds instead of waiting.
 func (rl *Relay) drain() time.Duration {

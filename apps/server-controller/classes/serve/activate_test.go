@@ -175,6 +175,7 @@ func TestEachInstallErrorHasItsOwnCode(t *testing.T) {
 		"no approved source":    {install.ErrSource, wire.CodeVerify},
 		"not allowed":           {install.ErrForbidden, wire.CodeForbidden},
 		"no usable licence":     {install.ErrLicense, wire.CodeLicense},
+		"held by a restore":     {install.ErrBusy, wire.CodeBusy},
 		"wired wrong":           {install.ErrInternal, wire.CodeInternal},
 		"no room on the disk":   {install.ErrDisk, wire.CodeInternal},
 		"not enough free space": {install.ErrSpace, wire.CodeInternal},

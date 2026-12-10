@@ -85,7 +85,7 @@ func (d *Dispatcher) userList(ctx context.Context, rq *Call) ([]byte, error) {
 		// their zero values.
 		row, err := rq.S.DB.UserGet(ctx, u.ID)
 		if err != nil && !errors.Is(err, dbapi.ErrNotFound) {
-			return nil, failWhy(wire.CodeUnreachable, reason.DB)
+			return nil, failDB(err)
 		}
 		out = append(out, core.UserInfo{ID: u.ID, Name: u.Name, Roles: u.Roles,
 			TOTP: len(row.TOTP) > 0, Locked: row.Locked > now, LastLogin: row.LastLogin})
@@ -102,7 +102,7 @@ func (d *Dispatcher) roleRights(ctx context.Context, rq *Call) ([]byte, error) {
 	}
 	all, err := rights.All(ctx, rq.S.DB, v.List)
 	if err != nil {
-		return nil, failWhy(wire.CodeUnreachable, reason.DB)
+		return nil, failDB(err)
 	}
 	return result(all)
 }
@@ -133,10 +133,10 @@ func (d *Dispatcher) setRights(ctx context.Context, rq *Call) ([]byte, error) {
 	// package has, and it reads the roles of the list.
 	before, err := roleRightsOf(ctx, rq, v.List, p.Role)
 	if err != nil {
-		return nil, failWhy(wire.CodeUnreachable, reason.DB)
+		return nil, failDB(err)
 	}
 	if err := rights.Set(ctx, rq.S.DB, *p); err != nil {
-		return nil, failWhy(wire.CodeUnreachable, reason.DB)
+		return nil, failDB(err)
 	}
 	// The seat of a licence: the count is asked AFTER the change, because the
 	// question is whether the installation that comes out of this call is
@@ -148,7 +148,10 @@ func (d *Dispatcher) setRights(ctx context.Context, rq *Call) ([]byte, error) {
 		if err := rights.Set(ctx, rq.S.DB, before); err != nil {
 			// The change stands and could not be undone. That is the one
 			// place here where the answer and the database differ, and it
-			// says so rather than claiming the refusal held.
+			// says so rather than claiming the refusal held. It stays
+			// E_UNREACHABLE even for a busy store, without failDB: E_BUSY
+			// would tell the admin to ask again, and asking again does not
+			// undo what stands.
 			return nil, failWhy(wire.CodeUnreachable, reason.DB)
 		}
 		// The licence said no, and that is the whole of it: how many seats it
@@ -395,7 +398,7 @@ func (d *Dispatcher) pairCode(ctx context.Context, rq *Call) ([]byte, error) {
 	}
 	code, expires, err := d.Controllers.NewPairCode(ctx)
 	if err != nil {
-		return nil, failWhy(wire.CodeUnreachable, reason.DB)
+		return nil, failDB(err)
 	}
 	return result(core.PairCodeResult{Code: code.String(), Expires: expires})
 }
@@ -407,7 +410,7 @@ func (d *Dispatcher) joinCode(ctx context.Context, rq *Call) ([]byte, error) {
 	}
 	code, expires, err := d.Join.NewJoinCode(ctx)
 	if err != nil {
-		return nil, failWhy(wire.CodeUnreachable, reason.DB)
+		return nil, failDB(err)
 	}
 	return result(core.PairCodeResult{Code: code.String(), Expires: expires})
 }
@@ -419,7 +422,7 @@ func (d *Dispatcher) joinCode(ctx context.Context, rq *Call) ([]byte, error) {
 func (d *Dispatcher) pending(ctx context.Context, rq *Call) ([]byte, error) {
 	list, err := rq.S.DB.PendingList(ctx)
 	if err != nil {
-		return nil, failWhy(wire.CodeUnreachable, reason.DB)
+		return nil, failDB(err)
 	}
 	out := make([]core.Pending, 0, len(list))
 	for _, p := range list {
@@ -443,7 +446,7 @@ func (d *Dispatcher) pending(ctx context.Context, rq *Call) ([]byte, error) {
 func (d *Dispatcher) pendingAPI(ctx context.Context, rq *Call) ([]byte, error) {
 	rows, err := rq.S.DB.BlobFrom(ctx, dbapi.BlobJoin, 0)
 	if err != nil {
-		return nil, failWhy(wire.CodeUnreachable, reason.DB)
+		return nil, failDB(err)
 	}
 	out := make([]core.PendingAPI, 0, len(rows))
 	for _, b := range rows {
@@ -529,7 +532,7 @@ func (d *Dispatcher) log(ctx context.Context, rq *Call) ([]byte, error) {
 	}
 	entries, err := d.Log.Query(ctx, *p)
 	if err != nil {
-		return nil, failWhy(wire.CodeUnreachable, reason.DB)
+		return nil, failDB(err)
 	}
 	return result(entries)
 }
