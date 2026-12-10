@@ -341,6 +341,17 @@ func reasonOf(err error) reason.Reason {
 	return reason.ForCode(wire.CodeInternal)
 }
 
+// inputWhy is the sentence for a break of a channel's input. Only E_TOOLARGE
+// is the bound of the action; a stream that stopped (E_TIMEOUT) or broke
+// (E_PROTOCOL) gets the sentence of its own code, or a browser that gave its
+// upload up reads like one that sent too much.
+func inputWhy(code wire.Code) reason.Reason {
+	if code == wire.CodeTooLarge {
+		return reason.TooLarge
+	}
+	return reason.ForCode(code)
+}
+
 // OpenChannel serves one channel the browser opened.
 //
 // It runs in a goroutine of its own (browser.(*Server).channel), and a
@@ -584,8 +595,8 @@ func (d *Dispatcher) run(ctx context.Context, s *browser.Session, c *link.Channe
 	// cannot answer a result for half an upload either.
 	if stream != nil && stream.Code() != "" {
 		// The break of the input and not a check that said no: the stream
-		// names the code, and what it broke is the bound of this action.
-		return stream.Code(), reason.TooLarge
+		// names the code.
+		return stream.Code(), inputWhy(stream.Code())
 	}
 	if err != nil {
 		return codeOf(err), reasonOf(err)
@@ -596,7 +607,7 @@ func (d *Dispatcher) run(ctx context.Context, s *browser.Session, c *link.Channe
 	// sentence true for the next one.
 	if stream != nil {
 		if code := stream.Drain(); code != "" {
-			return code, reason.TooLarge
+			return code, inputWhy(code)
 		}
 	}
 	if action.Flow == core.FlowOut {

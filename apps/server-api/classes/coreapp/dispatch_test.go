@@ -105,6 +105,44 @@ func TestInputBeyondMaxInCloses(t *testing.T) {
 	if cl := c.closed(t); cl.Code != wire.CodeTooLarge {
 		t.Fatalf("close %+v", cl)
 	}
+	if e := fx.waitEntry(t, core.AppUsers, core.ActTrust); e.Detail != string(reason.TooLarge) {
+		t.Fatalf("log entry %q %q, want the bound of the action", e.Result, e.Detail)
+	}
+}
+
+// TestABrokenInputIsNotCalledTooLarge is the case of U51: every break of the
+// input used to be logged as "over the bound of the action", so a browser that
+// gave its upload up in the middle read like one that sent too much. Only
+// E_TOOLARGE is the bound; any other code gets the sentence of its own code.
+// Both exits are held: the break a reading handler meets, and the one the
+// dispatcher meets when it reads away what a handler left.
+func TestABrokenInputIsNotCalledTooLarge(t *testing.T) {
+	ok, err := json.Marshal(wire.Close{Status: wire.StatusOK})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, reads := range []bool{true, false} {
+		fx := newFixture(t)
+		fx.D.Register(core.AppUsers, core.ServiceAPI, core.ActTrust,
+			func(_ context.Context, rq *Call) ([]byte, error) {
+				if !reads {
+					return []byte(`{}`), nil
+				}
+				if _, err := io.ReadAll(rq.In); err != nil {
+					return nil, err
+				}
+				return []byte(`{}`), nil
+			})
+		c := fx.OpenAdmin(t, wire.Open{App: core.AppUsers, Service: core.ServiceAPI,
+			Action: core.ActTrust, Window: wire.MinWindow})
+		// A CLOSE where the EOF belongs: the browser gave the channel up.
+		fx.peer.write(t, wire.Frame{Type: wire.TypeClose, Channel: c.num, Payload: ok})
+		e := fx.waitEntry(t, core.AppUsers, core.ActTrust)
+		if e.Result != string(wire.CodeProtocol) || e.Detail != string(reason.ForCode(wire.CodeProtocol)) {
+			t.Fatalf("handler reads %v: log entry %q %q, want %s %q", reads, e.Result, e.Detail,
+				wire.CodeProtocol, reason.ForCode(wire.CodeProtocol))
+		}
+	}
 }
 
 // TestAnActionWithoutAHandlerIsNotFound holds the second E_NOTFOUND of open:

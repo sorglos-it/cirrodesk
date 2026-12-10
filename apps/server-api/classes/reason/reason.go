@@ -104,6 +104,11 @@ const (
 	NodeAway    Reason = "Der Rechner für diese Aktion ist gerade nicht verbunden."
 	NodeRefused Reason = "Der Rechner hat die Aufgabe abgelehnt."
 
+	// NoAnswer names no culprit on purpose: an E_TIMEOUT comes from a
+	// controller that is connected but silent, and just as well from a browser
+	// that stopped sending its input, so "not connected" was false for both.
+	NoAnswer Reason = "Es kam nicht rechtzeitig eine Antwort."
+
 	// Of a backup: the words of backup.MovedText, held equal by a case.
 	BackupMoved Reason = "Der Sicherungsordner wurde nach dem Start eingehängt oder ersetzt. Bitte den Dienst neu starten."
 
@@ -130,7 +135,7 @@ var all = []Reason{Trust, Defect, Link, DB, Result, Deliver, OwnTask, OwnProof,
 	AdminOnly, ShellClosed, NoRight, AppUnknown, NotRoot, NoTask, NoConfirm, BadTask,
 	TaskSpent, WithParams,
 	UserUnknown, RoleUnknown, RowGone, ProofGone, Factor, FactorBusy, FactorOn, FactorLocked, FactorMoved, TrustRefused,
-	StoreAnswer, Signature, License, NodeAway, NodeRefused, PairProof, JoinProof,
+	StoreAnswer, Signature, License, NodeAway, NodeRefused, NoAnswer, PairProof, JoinProof,
 	JoinWaits, BackupMoved, InsideAPI, InsideNode}
 
 // All returns the whole list. It is a copy, so no caller can bend the list a
@@ -196,8 +201,10 @@ func ForCode(code wire.Code) Reason {
 	switch code {
 	case "":
 		return None
-	case wire.CodeUnreachable, wire.CodeTimeout:
+	case wire.CodeUnreachable:
 		return NodeAway
+	case wire.CodeTimeout:
+		return NoAnswer
 	}
 	return InsideAPI
 }
