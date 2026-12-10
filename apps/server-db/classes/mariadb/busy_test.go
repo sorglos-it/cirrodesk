@@ -30,11 +30,14 @@ const lockWaitTimeout = 1205
 // of one second each and the pauses between them, with room to spare.
 const busyFor = 30 * time.Second
 
-// busyAtLeast is the least it may take: a store that gave up after one or
-// two tries is not the one that repeats. Measured on MariaDB 11.8 with a
-// lock wait of one second, the eight tries took 8.6 to 10.2 s and one try
-// about 1 s; the floor sits well between, so it does not flutter.
-const busyAtLeast = 4 * time.Second
+// busyAtLeast is the least it may take, so a store that gives up after too
+// few tries fails here. Measured on MariaDB 11.8 in WSL with a lock wait of
+// one second (cd-db and cd-dbknoten, 10.12.2026): a try costs a little over
+// 1 s (maxTries 4 took 4.1 s, 5 took 5.2 s), the eight tries 8.58 to 10.2 s.
+// 6 s catches one to five tries and stays 2.5 s below the fastest eight.
+// It is a fixed number on purpose and not derived from maxTries, which is
+// not exported, so it does not move down when the tries do.
+const busyAtLeast = 6 * time.Second
 
 // envDB reads the access the way TestConformance in this directory does, and
 // skips under the same condition, so the job that runs one runs both. It is
