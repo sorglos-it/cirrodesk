@@ -329,7 +329,14 @@ func reasonOf(err error) reason.Reason {
 func (d *Dispatcher) OpenChannel(ctx context.Context, s *browser.Session, c *link.Channel,
 	o wire.Open, raw []byte) {
 	defer func() { _ = guard.Hit(recover(), "coreapp.OpenChannel", c.Num) }()
-	code, node, why := d.serve(ctx, s, c, o, raw)
+	code, node, why, handed := d.serve(ctx, s, c, o, raw)
+	if handed {
+		// The relay wrote the one line of this channel when it closed
+		// (relay.Forward), with the code it ended on; a second line here said
+		// "ok" after it, whatever the controller had answered (U32). The relay
+		// also closed the channel, so nothing is left to do.
+		return
+	}
 	user := s.Live.Verified.Cert().User
 	// The answer is dropped on purpose: audit.ErrDropped means the entry was
 	// written with one field replaced, and a channel that ran must not be
@@ -361,25 +368,27 @@ func (d *Dispatcher) OpenChannel(ctx context.Context, s *browser.Session, c *lin
 // without a word is a false answer of its own, and the browser would wait for
 // a result that is never coming (V1.2 point 50).
 func (d *Dispatcher) serve(ctx context.Context, s *browser.Session, c *link.Channel,
-	o wire.Open, raw []byte) (code wire.Code, node string, why reason.Reason) {
+	o wire.Open, raw []byte) (code wire.Code, node string, why reason.Reason, handed bool) {
 	defer func() {
 		if guard.Hit(recover(), "coreapp.open", c.Num) {
 			// A panic is a defect of ours, so the line says that and names
-			// no check: nothing refused here, something broke.
-			code, node, why = wire.CodeInternal, "", reason.Defect
+			// no check: nothing refused here, something broke. Not handed,
+			// whatever open had done: the line and the close are ours then.
+			code, node, why, handed = wire.CodeInternal, "", reason.Defect, false
 		}
 	}()
 	return d.open(ctx, s, c, o, raw)
 }
 
 // open does the work and returns the code to close with -- "" when the channel
-// ran and closed itself -- the node the channel went to, for the log, and the
-// sentence that says which check said no.
+// ran and closed itself -- the node the channel went to, for the log, the
+// sentence that says which check said no, and whether the channel went to the
+// relay, which then closed it and wrote its line itself.
 func (d *Dispatcher) open(ctx context.Context, s *browser.Session, c *link.Channel,
-	o wire.Open, raw []byte) (wire.Code, string, reason.Reason) {
+	o wire.Open, raw []byte) (wire.Code, string, reason.Reason, bool) {
 	v, err := d.S.Trust(ctx)
 	if err != nil {
-		return wire.CodeUnreachable, "", reason.Trust
+		return wire.CodeUnreachable, "", reason.Trust, false
 	}
 	now := d.S.Now()
 	verified := s.Live.Verified
@@ -388,13 +397,13 @@ func (d *Dispatcher) open(ctx context.Context, s *browser.Session, c *link.Chann
 	}
 	action, ok := core.Lookup(o.App, o.Service, o.Action)
 	if !ok {
-		return wire.CodeNotFound, "", reason.ActionUnknown
+		return wire.CodeNotFound, "", reason.ActionUnknown, false
 	}
 	node := nodeOfTask(o)
 	t, code, why := rights.Check(ctx, d.S.DB, v.List, rights.Request{
 		Action: action, Node: node, Open: o, Session: &verified}, now)
 	if code != "" {
-		return code, node, why
+		return code, node, why, false
 	}
 	d.logTask(ctx, verified.Cert().User, o, t)
 	if action.Service == core.ServiceController {
@@ -405,7 +414,7 @@ func (d *Dispatcher) open(ctx context.Context, s *browser.Session, c *link.Chann
 		// case already, and this says it a second time instead of
 		// dereferencing nil.
 		if t == nil {
-			return wire.CodeConfirm, node, reason.NoTask
+			return wire.CodeConfirm, node, reason.NoTask, false
 		}
 		node = t.Node
 	} else {
@@ -436,25 +445,25 @@ func (d *Dispatcher) open(ctx context.Context, s *browser.Session, c *link.Chann
 	if !ok {
 		if action.Service == core.ServiceController {
 			// The relay writes the log line of a forwarded channel itself
-			// (relay.Forward), so nothing of this one is said twice.
+			// (relay.Forward); handed tells OpenChannel not to write another.
 			d.Relay.Forward(ctx, s, c, o, raw, t, node)
-			return "", node, reason.None
+			return "", node, reason.None, true
 		}
-		return wire.CodeNotFound, node, reason.ActionUnserved
+		return wire.CodeNotFound, node, reason.ActionUnserved, false
 	}
 	granted, admin, err := rights.Of(ctx, d.S.DB, v.List, verified.Cert().User)
 	if err != nil {
-		return wire.CodeUnreachable, node, reason.DB
+		return wire.CodeUnreachable, node, reason.DB, false
 	}
 	code, why = d.run(ctx, s, c, o, action, t, h, granted, admin)
-	return code, node, why
+	return code, node, why, false
 }
 
 // forward resolves an app channel and hands it to the relay. App, manifest and
 // node all come from the row; the OPEN only picked which row to read.
 func (d *Dispatcher) forward(ctx context.Context, s *browser.Session, c *link.Channel, o wire.Open,
 	raw []byte, l *trustList, verified *verifiedSession,
-	now int64) (wire.Code, string, reason.Reason) {
+	now int64) (wire.Code, string, reason.Reason, bool) {
 	row, err := d.S.DB.AppGet(ctx, o.App)
 	switch {
 	case errors.Is(err, dbapi.ErrNotFound):
@@ -463,24 +472,24 @@ func (d *Dispatcher) forward(ctx context.Context, s *browser.Session, c *link.Ch
 		// installation (package rights, Check). The LOG says which of the two
 		// it was -- its reader is an admin of this installation -- and
 		// reason.Screen keeps that sentence off the screen.
-		return wire.CodeForbidden, "", reason.AppUnknown
+		return wire.CodeForbidden, "", reason.AppUnknown, false
 	case err != nil:
-		return wire.CodeUnreachable, "", reason.DB
+		return wire.CodeUnreachable, "", reason.DB, false
 	}
 	m, err := store.ParseManifest(row.Manifest)
 	if err != nil {
 		// A manifest the database cannot hold is a broken row, and a broken
 		// row grants nothing.
-		return wire.CodeForbidden, "", reason.AppUnknown
+		return wire.CodeForbidden, "", reason.AppUnknown, false
 	}
 	t, code, why := rights.Check(ctx, d.S.DB, l, rights.Request{
 		App: &row, Manifest: m, Node: row.Node, Open: o, Session: verified}, now)
 	if code != "" {
-		return code, row.Node, why
+		return code, row.Node, why, false
 	}
 	d.logTask(ctx, verified.Cert().User, o, t)
 	d.Relay.Forward(ctx, s, c, o, raw, t, row.Node)
-	return "", row.Node, reason.None
+	return "", row.Node, reason.None, true
 }
 
 // logTask notes a signed task with its signature. The signature goes in as
