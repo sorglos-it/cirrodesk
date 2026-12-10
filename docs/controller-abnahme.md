@@ -197,11 +197,15 @@ mehr sucht. Jeder Punkt kommt aus dem Bericht der Aufgabe, die ihn gemessen hat.
    beide hochkamen, schreiben danach **gleichzeitig** in dieselbe Datei. **Nicht gemessen.** Die
    Antwort des Datenbankpakets darauf ist `busyTimeout` 10 s plus Wiederholung. Wer zwei
    Controller auf eine Datei lässt, muss das zuerst messen. (Punkt 32.)
-4. **Die Abbild-Referenz fehlt in `dbapi.App`** (Punkt 24). Verliert eine App beim Update ihre
-   Dienste, bleibt ihr Abbild liegen — im **Datenverzeichnis** der App, und `KeptSize` zählt es
-   mit. Das ist seit #372 gewollt (U23, Protokoll des Entwurfs, 07.12.): Gezählt wird, was
-   `delete-data` freigibt, und ein liegengebliebenes Abbild liegt dort. Die Referenz selbst in
-   `dbapi.App` zu ergänzen ist eine Änderung im eingefrorenen `shared/`.
+4. **Die Abbild-Referenz fehlt in `dbapi.App`** (Punkt 24). **Berichtigt am 07.12.2026:** Sie
+   fehlt nicht mehr. Seit #299 (P5, 06.12.2026) hat `dbapi.App` das Feld `Image`
+   (`shared/dbapi/dbapi.go:101-109`). Der Controller schreibt es bei jedem Aktivieren und
+   Aktualisieren, nimmt damit beim Update das Abbild der Version davor weg (`dropOld`,
+   `install/activate.go:619`) und beim Deinstallieren das letzte (`install/remove.go:189`).
+   **Offen bleibt** nur, was danach noch liegen kann: das Abbild einer Zeile von vor P5, die
+   keine Referenz hat, und eines, das podman nicht entfernen konnte (eine Warn-Zeile nennt es).
+   Es liegt im **Datenverzeichnis** der App, und `KeptSize` zählt es mit. Das ist seit #372
+   gewollt (U23, Protokoll des Entwurfs, 07.12.): Gezählt wird, was `delete-data` freigibt.
 5. **Die Lizenz hält keinen App-Kanal auf.** `license.Allowed` ist gebaut und gemessen und
    hängt im Startweg (`node.run` → `Licensed`, `node.Restore`) — aber **nicht** in
    `serve/app.go`. Die Stelle ist im Code benannt („here the licence of the app belongs"), und
