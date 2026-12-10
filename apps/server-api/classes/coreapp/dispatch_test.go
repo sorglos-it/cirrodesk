@@ -91,19 +91,96 @@ func TestInputOfTheLimitIsRead(t *testing.T) {
 	}
 }
 
+// TestInputBeyondMaxInCloses runs with a handler that reads its input and one
+// that leaves it to the dispatcher: the two exits of a broken input
+// (stream.Code and Drain), and both have to name the bound.
 func TestInputBeyondMaxInCloses(t *testing.T) {
-	fx := newFixture(t)
 	action, ok := core.Lookup(core.AppUsers, core.ServiceAPI, core.ActTrust)
 	if !ok {
 		t.Fatal("no action cd.users/api/trust")
 	}
+	for _, reads := range []bool{true, false} {
+		fx := newFixture(t)
+		fx.D.Register(core.AppUsers, core.ServiceAPI, core.ActTrust,
+			func(_ context.Context, rq *Call) ([]byte, error) {
+				if !reads {
+					return []byte(`{}`), nil
+				}
+				if _, err := io.ReadAll(rq.In); err != nil {
+					return nil, err
+				}
+				return []byte(`{}`), nil
+			})
+		c := fx.OpenAdmin(t, wire.Open{App: core.AppUsers, Service: core.ServiceAPI,
+			Action: core.ActTrust, Window: wire.MinWindow})
+		c.sendBytes(t, int(action.MaxIn)+1)
+		if cl := c.closed(t); cl.Code != wire.CodeTooLarge {
+			t.Fatalf("handler reads %v: close %+v", reads, cl)
+		}
+		if e := fx.waitEntry(t, core.AppUsers, core.ActTrust); e.Detail != string(reason.TooLarge) {
+			t.Fatalf("handler reads %v: log entry %q %q, want the bound of the action", reads,
+				e.Result, e.Detail)
+		}
+	}
+}
+
+// TestAnInputWhoseSessionEndsIsNoAnswer is the E_TIMEOUT of browser/input.go
+// (X3 of U51): the session goes away in the middle of an upload, the input's
+// wait ends with it, and the line names nobody -- not "not connected", not "too
+// much", only that no answer came in time.
+func TestAnInputWhoseSessionEndsIsNoAnswer(t *testing.T) {
+	fx := newFixture(t)
 	fx.D.Register(core.AppUsers, core.ServiceAPI, core.ActTrust,
-		func(_ context.Context, _ *Call) ([]byte, error) { return []byte(`{}`), nil })
+		func(_ context.Context, rq *Call) ([]byte, error) {
+			if _, err := io.ReadAll(rq.In); err != nil {
+				return nil, err
+			}
+			return []byte(`{}`), nil
+		})
 	c := fx.OpenAdmin(t, wire.Open{App: core.AppUsers, Service: core.ServiceAPI, Action: core.ActTrust,
 		Window: wire.MinWindow})
-	c.sendBytes(t, int(action.MaxIn)+1)
-	if cl := c.closed(t); cl.Code != wire.CodeTooLarge {
-		t.Fatalf("close %+v", cl)
+	if f := c.read(t); f.Type != wire.TypeGrant {
+		t.Fatalf("first frame %+v", f)
+	}
+	_ = fx.peer.ws.CloseNow()
+	e := fx.waitEntry(t, core.AppUsers, core.ActTrust)
+	if e.Result != string(wire.CodeTimeout) || e.Detail != string(reason.NoAnswer) {
+		t.Fatalf("log entry %q %q, want %s %q", e.Result, e.Detail, wire.CodeTimeout, reason.NoAnswer)
+	}
+}
+
+// TestABrokenInputIsNotCalledTooLarge is the case of U51: every break of the
+// input used to be logged as "over the bound of the action", so a browser that
+// gave its upload up in the middle read like one that sent too much. Only
+// E_TOOLARGE is the bound; any other code gets the sentence of its own code.
+// Both exits are held: the break a reading handler meets, and the one the
+// dispatcher meets when it reads away what a handler left.
+func TestABrokenInputIsNotCalledTooLarge(t *testing.T) {
+	ok, err := json.Marshal(wire.Close{Status: wire.StatusOK})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, reads := range []bool{true, false} {
+		fx := newFixture(t)
+		fx.D.Register(core.AppUsers, core.ServiceAPI, core.ActTrust,
+			func(_ context.Context, rq *Call) ([]byte, error) {
+				if !reads {
+					return []byte(`{}`), nil
+				}
+				if _, err := io.ReadAll(rq.In); err != nil {
+					return nil, err
+				}
+				return []byte(`{}`), nil
+			})
+		c := fx.OpenAdmin(t, wire.Open{App: core.AppUsers, Service: core.ServiceAPI,
+			Action: core.ActTrust, Window: wire.MinWindow})
+		// A CLOSE where the EOF belongs: the browser gave the channel up.
+		fx.peer.write(t, wire.Frame{Type: wire.TypeClose, Channel: c.num, Payload: ok})
+		e := fx.waitEntry(t, core.AppUsers, core.ActTrust)
+		if e.Result != string(wire.CodeProtocol) || e.Detail != string(reason.ForCode(wire.CodeProtocol)) {
+			t.Fatalf("handler reads %v: log entry %q %q, want %s %q", reads, e.Result, e.Detail,
+				wire.CodeProtocol, reason.ForCode(wire.CodeProtocol))
+		}
 	}
 }
 

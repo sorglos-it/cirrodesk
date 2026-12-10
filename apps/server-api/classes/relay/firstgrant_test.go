@@ -27,7 +27,7 @@ func TestASilentControllerEndsAtTheFirstGrantBound(t *testing.T) {
 		fw := forwarded(t, rawOpen(t, "vendor.app", "main", "run", true), "c1")
 		line := logged(rl, sh, sh.channel(t), hop, fw)
 		hop.await(t, "open")
-		wantLine(t, line(t), string(wire.CodeTimeout), reason.ForCode(wire.CodeTimeout))
+		wantLine(t, line(t), string(wire.CodeTimeout), reason.NoAnswer)
 		if answers := shellCloses(sh); len(answers) != 1 || answers[0].kind != "closecode" ||
 			answers[0].code != wire.CodeTimeout {
 			t.Errorf("the shell got %+v, want one CLOSE %s", answers, wire.CodeTimeout)
@@ -53,7 +53,7 @@ func TestAShellThatClosedBeforeTheGrantIsAnsweredAtTheBound(t *testing.T) {
 		line := logged(rl, sh, c, hop, fw)
 		hop.await(t, "open")
 		sh.send(t, c, closeFrame(t, 7, wire.Close{Status: wire.StatusOK}))
-		wantLine(t, line(t), string(wire.CodeTimeout), reason.ForCode(wire.CodeTimeout))
+		wantLine(t, line(t), string(wire.CodeTimeout), reason.NoAnswer)
 		if answers := shellCloses(sh); len(answers) != 1 {
 			t.Errorf("the shell got %+v, want exactly one CLOSE", answers)
 		}
@@ -108,7 +108,7 @@ func TestTheBoundIsOneForTheWholeWait(t *testing.T) {
 				hop.send(wire.Frame{Type: wire.TypeData, Channel: 1, Payload: []byte("x")})
 			}
 		}()
-		wantLine(t, line(t), string(wire.CodeTimeout), reason.ForCode(wire.CodeTimeout))
+		wantLine(t, line(t), string(wire.CodeTimeout), reason.NoAnswer)
 		// The frames after the bound find no reader; the sender ends inside
 		// the bubble all the same.
 		<-sent

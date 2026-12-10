@@ -127,8 +127,13 @@ func TestTheBackstopNamesTheLayerAndNotTheCause(t *testing.T) {
 	if ForCode("") != None {
 		t.Error("a channel that ran got a reason")
 	}
-	if ForCode(wire.CodeUnreachable) != NodeAway || ForCode(wire.CodeTimeout) != NodeAway {
+	if ForCode(wire.CodeUnreachable) != NodeAway {
 		t.Error("a far side that is away is not named as such")
+	}
+	// A timeout blames nobody: the silent side may be a connected controller
+	// or the browser itself, and neither is "not connected".
+	if ForCode(wire.CodeTimeout) != NoAnswer {
+		t.Errorf("ForCode(E_TIMEOUT) = %q, want %q", ForCode(wire.CodeTimeout), NoAnswer)
 	}
 	for _, c := range []wire.Code{wire.CodeInternal, wire.CodeForbidden, wire.CodeVerify,
 		wire.CodeProtocol, wire.CodeConfirm, wire.CodeNotFound, wire.CodeLimit} {
@@ -137,7 +142,8 @@ func TestTheBackstopNamesTheLayerAndNotTheCause(t *testing.T) {
 		}
 	}
 	// Every answer of ForCode is one of the list, or nothing travels.
-	for _, c := range []wire.Code{"", wire.CodeInternal, wire.CodeUnreachable, wire.Code("E_NEW")} {
+	for _, c := range []wire.Code{"", wire.CodeInternal, wire.CodeUnreachable, wire.CodeTimeout,
+		wire.Code("E_NEW")} {
 		if r := ForCode(c); r != None && !Known(r) {
 			t.Errorf("ForCode(%s) answered %q, which is no sentence of the list", c, r)
 		}
