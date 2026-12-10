@@ -62,6 +62,9 @@ export const SEED = Object.freeze({
   apiNoise1: "api-1-noise",
   apiNoise2: "api-2-noise",
   ctlNoise: "ctl-1-noise",
+  // The key of the store "global" in version 1, which signs the catalog every
+  // UI proof of a shipped app carries (A31 step 5a).
+  store: "store-global",
   // Not a key but a pin: 32 bytes that stand for api-2's TLS certificate.
   apiTls2: "api-2-tls",
 });

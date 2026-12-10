@@ -23,8 +23,10 @@ import * as sign from "../../public/assets/js/contracts/sign.js";
 import * as proof from "../../public/assets/js/contracts/proof.js";
 import * as core from "../../public/assets/js/contracts/core.js";
 import { argon2id } from "../../public/assets/vendor/noble-hashes/argon2.js";
+import { sha256 } from "../../public/assets/vendor/noble-hashes/sha2.js";
+import { UIWriter } from "../../public/assets/js/contracts/uitar.js";
 import {
-  USER_NAME, PASSWORD, TOTP_NAME, PASSKEY_NAME, BOTH_NAME, RP_ID, CRED_ID, PKCS8,
+  USER_NAME, PASSWORD, TOTP_NAME, PASSKEY_NAME, BOTH_NAME, HARDCORE_NAME, RP_ID, CRED_ID, PKCS8,
 } from "../fixtures/logins.js";
 
 // The fixtures of the repository, read as the files they are. This is the one
@@ -41,8 +43,8 @@ const testdata = (name) =>
 // through (measured; the reason is written down there). They are re-exported
 // here so mock/api.js keeps reading one file.
 export {
-  USER_NAME, PASSWORD, TOTP_NAME, PASSKEY_NAME, BOTH_NAME, TOTP_CODE, RP_ID, RP_ORIGINS,
-  PASSKEY_USERS,
+  USER_NAME, PASSWORD, TOTP_NAME, PASSKEY_NAME, BOTH_NAME, HARDCORE_NAME, TOTP_CODE, RP_ID,
+  RP_ORIGINS, PASSKEY_USERS,
 } from "../fixtures/logins.js";
 
 // The one-time code of a fresh installation. It comes out of the shared test
@@ -56,10 +58,14 @@ export const USER_ID = b64encode(new Uint8Array(16).fill(0x22));
 const BERND_ID = b64encode(new Uint8Array(16).fill(0x23));
 const CLARA_ID = b64encode(new Uint8Array(16).fill(0x24));
 const DORA_ID = b64encode(new Uint8Array(16).fill(0x25));
+const ERIKA_ID = b64encode(new Uint8Array(16).fill(0x26));
 // The two roles the login cases need. A role cannot be both, which
 // trust.validateList refuses outright, so they are two.
 const ROLE_PASSKEY_ONLY = "nurpasskey";
 const ROLE_PASSWORD_TOO = "beides";
+// A role at trust.LEVEL_HARDCORE, for the one user who has it: every change
+// she makes wants confirming, which is what totp.spec measures (A31 step 5a).
+const ROLE_HARDCORE = "streng";
 
 // The KDF of that password key. m and t are the values Thomas decided on
 // (the contract minimum, a quarter of the work of the old defaults): a test
@@ -183,15 +189,27 @@ export async function buildWorld() {
     id: DORA_ID, name: BOTH_NAME, roles: [ROLE_PASSWORD_TOO],
     keys: [await passkeyKey("dora"), (await passwordKey(PASSWORD, new Uint8Array(16).fill(0x08))).key],
   };
+  const erika = {
+    id: ERIKA_ID, name: HARDCORE_NAME, roles: [ROLE_HARDCORE],
+    keys: [(await passwordKey(PASSWORD, new Uint8Array(16).fill(0x09))).key],
+  };
   // Sorted by name, as the list demands of roles.
   list.roles = [...list.roles,
+    { name: ROLE_HARDCORE, level: trust.LEVEL_HARDCORE, black: [], white: [],
+      passkeyOnly: false, passwordToo: false },
     { name: ROLE_PASSWORD_TOO, level: trust.LEVEL_OFF, black: [], white: [],
       passkeyOnly: false, passwordToo: true },
     { name: ROLE_PASSKEY_ONLY, level: trust.LEVEL_OFF, black: [], white: [],
       passkeyOnly: true, passwordToo: false },
   ].sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
   // Sorted by id, as the list demands; anna's id sorts after both admins'.
-  list.users = [...list.users, anna, bernd, clara, dora];
+  list.users = [...list.users, anna, bernd, clara, dora, erika];
+  // The store of the genesis list keeps its id, name and address; only its key
+  // becomes one this world holds, the way api-1's keys do below. Nobody holds
+  // the key shared/testdata wrote there, so no catalog could be signed for it.
+  const storeSign = await ed25519FromSeed(SEED.store);
+  list.stores = list.stores.map((s) => (s.id === STORE_ID ? { ...s, key: storeSign.pub } : s));
+  if (!list.stores.some((s) => s.id === STORE_ID)) throw new Error("mock: the genesis list has no store " + STORE_ID);
   for (const n of list.nodes) {
     if (n.id === "api-1") { n.sign = apiSign.pub; n.noise = apiNoise.pub; }
     if (n.id === "ctl-1") { n.noise = ctlNoise.pub; }
@@ -273,7 +291,7 @@ export async function buildWorld() {
 
   const chain = utf8(JSON.stringify({ versions: [v1, v2] }));
 
-  return {
+  const w = {
     list,
     installation: list.installation,
     chainBytes: chain,
@@ -287,6 +305,7 @@ export async function buildWorld() {
       [TOTP_NAME, { id: BERND_ID, totp: true }],
       [PASSKEY_NAME, { id: CLARA_ID, totp: false }],
       [BOTH_NAME, { id: DORA_ID, totp: false }],
+      [HARDCORE_NAME, { id: ERIKA_ID, totp: false }],
     ]),
     api: { id: "api-1", sign: apiSign, noise: apiNoise },
     // BOTH IDENTITIES, so a case can have the mock answer as the node that
@@ -309,7 +328,81 @@ export async function buildWorld() {
     controller: { id: "ctl-1", noise: ctlNoise },
     results: results(),
     desktopApps: desktopApps(),
+    store: { id: STORE_ID, sign: storeSign },
   };
+  // The proof of the shipped app is held against the contract HERE, when the
+  // mock starts, the way results() holds every answer: a mock that signed a
+  // proof the shell refuses stops the run at once, not in an app case.
+  const { proof: p, tar } = await signedUI(w, APP, {});
+  const ui = await core.verifyUIProof(core.parseUIProof(p), APP, UI_VERSION, list);
+  if (b64encode(ui) !== b64encode(sha256(tar))) throw new Error("mock: the UI proof does not vouch for the ui-tar");
+  return w;
+}
+
+// THE SIGNED SURFACE OF A SHIPPED APP (A31 step 5a): its ui-tar, written the
+// way store.UIWriter writes one, and a UI proof whose catalog the store of
+// version 1 signed over that ui-tar's SHA-256. The files are the repository's
+// own (apps/web/assets/apps/), read on every call like the /mock/ui/ door of
+// mock/api.js: a run measures the files as they are now.
+//
+// hooks is what the test door set for the session, and each one makes the
+// archive a case needs to see refused:
+//   swap   - the proof vouches for the real archive, a different one is served
+//   entry  - the entry page stands in the archive under this name
+//   module - the entry page's script is a module
+// Everything but swap is signed as served, so a case about the entry rule or
+// the module rule is refused by that rule and not by the checksum first.
+export const STORE_ID = "global";
+export const UI_VERSION = "1.0.0";
+const SHIPPED = new Map([[APP, "terminal"]]);
+const SHIPPED_FILES = ["index.html", "app.css", "app.js"];
+
+function shippedFiles(app) {
+  const dir = SHIPPED.get(app);
+  if (dir === undefined) return null;
+  return new Map(SHIPPED_FILES.map((n) => [n, new Uint8Array(readFileSync(
+    fileURLToPath(new URL(`../../assets/apps/${dir}/${n}`, import.meta.url))))]));
+}
+
+function uiTar(files, entry, asModule) {
+  const out = new UIWriter();
+  out.dir("ui");
+  const page = files.get("index.html");
+  out.file("ui/" + entry, asModule
+    ? utf8(new TextDecoder().decode(page).replace("<script ", '<script type="module" '))
+    : page);
+  for (const name of SHIPPED_FILES) if (name !== "index.html") out.file("ui/" + name, files.get(name));
+  return out.close();
+}
+
+async function catalogOf(store, app, ui) {
+  const payload = utf8(JSON.stringify({
+    store: store.id, seq: 1, issued: 1790000000,
+    apps: [{
+      id: app, name: "Terminal", publisher: "Sorglos IT", description: "Eine Kommandozeile im Browser.",
+      versions: [{
+        version: UI_VERSION, url: "pakete/" + UI_VERSION + ".cd", size: 5000000,
+        sha256: b64encode(new Uint8Array(32).fill(2)), ui: b64encode(ui),
+        encrypted: false, needs: [], minCd: "",
+      }],
+    }],
+  }));
+  const sig = new Uint8Array(await crypto.subtle.sign({ name: "Ed25519" }, store.sign.priv,
+    sign.message(sign.PURPOSE_CATALOG, payload)));
+  return { payload: b64encode(payload), kid: await sign.keyID(store.sign.pub), sig: b64encode(sig) };
+}
+
+// signedUI answers cd.desktop/ui-proof and cd.desktop/ui for app with the
+// session's hooks, or null for an app this repository does not ship.
+export async function signedUI(w, app, hooks) {
+  const files = shippedFiles(app);
+  if (files === null) return null;
+  const vouched = uiTar(files, hooks.entry || "index.html", hooks.module === true);
+  const served = hooks.swap === true ? uiTar(files, "andere.html", false) : vouched;
+  const proof = utf8(JSON.stringify({
+    app, version: UI_VERSION, store: w.store.id, catalog: await catalogOf(w.store, app, sha256(vouched)),
+  }));
+  return { proof, tar: served };
 }
 
 // The answers of the core actions, taken from shared/testdata/core.json and

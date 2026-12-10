@@ -23,6 +23,9 @@ export const PASSWORD = "Heimnetz-2026";
 export const TOTP_NAME = "bernd";
 export const PASSKEY_NAME = "clara";
 export const BOTH_NAME = "dora";
+// A user whose one role is at level hardcore: every change she makes asks for
+// a confirmation (totp.spec, A31 step 5a). Her key is the password above.
+export const HARDCORE_NAME = "erika";
 
 // What bernd's authenticator app shows. A mock has no clock to check it
 // against; what a case measures is that the shell ASKS and sends it on.

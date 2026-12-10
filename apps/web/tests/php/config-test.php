@@ -376,7 +376,7 @@ check('config', 'rp of the test files', true,
 // derived a second time, independently, in tests/contracts/anchor.spec.js -
 // this check only holds that Config::load hands it through unchanged.
 check('config', 'anchor of the test files', true,
-    $c->anchor === ['seq' => 1, 'hash' => 'pRy62CiEG12gvugmTUoTiCgidCSPo4u-4wInAHkFtGc']);
+    $c->anchor === ['seq' => 1, 'hash' => 'U1C09rHtfFFyjeLOJ1PYjWWNG7_BDVJtzJew08hZft4']);
 
 // --- the language of the error pages -------------------------------------
 

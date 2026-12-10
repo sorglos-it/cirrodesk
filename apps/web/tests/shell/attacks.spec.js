@@ -1,4 +1,4 @@
-import { test, expect, signIn, expectDesktop, skipWithoutLogin } from "../fixtures/page.js";
+import { test, expect, signIn, enterDesktop, expectDesktop, skipWithoutLogin, tellMock } from "../fixtures/page.js";
 import { vectors } from "../fixtures/vectors.js";
 import { buildPackage, manifest } from "../fixtures/pkg.js";
 
@@ -92,7 +92,7 @@ function valuesOf(offerB64) {
 test.describe("a user interface that does not fit its proof", () => {
   test.beforeEach(async ({ shell }) => {
     await skipWithoutLogin(shell);
-    await signIn(shell);
+    await enterDesktop(shell, new Set());
     await expectDesktop(shell);
   });
 
@@ -104,9 +104,9 @@ test.describe("a user interface that does not fit its proof", () => {
   const REFUSED = "Die Oberfläche dieser App ist nicht echt. CirroDesk führt sie nicht aus.";
 
   test("is refused twice over, and the honest one still opens", async ({ shell }) => {
-    // The stand-in hands out an archive that does not hash to what the signed
-    // proof says.
-    await shell.evaluate(() => { window.__cdTest.swapUI = true; });
+    // The mock hands out an archive that does not hash to what the signed
+    // proof says (its door's ui=swap).
+    await tellMock(shell, "ui=swap");
 
     await openTerminal(shell);
     await expect(shell.getByRole("alert")).toHaveText(REFUSED);
@@ -139,7 +139,7 @@ test.describe("a user interface that does not fit its proof", () => {
     // That is strictly more than a heading, which a page shows even when its
     // script never ran.
     await shell.getByRole("button", { name: "Schließen" }).click();
-    await shell.evaluate(() => { window.__cdTest.swapUI = false; });
+    await tellMock(shell, "ui=");
     await openTerminal(shell);
     await expect(shell.frameLocator(".appframe").getByRole("textbox", { name: "Eingabe" }))
       .toBeVisible();
