@@ -1,6 +1,6 @@
 import { readFileSync } from "node:fs";
 import {
-  test, expect, signIn, expectDesktop, skipWithoutLogin, skipWithoutShell
+  test, expect, enterDesktop, expectDesktop, skipWithoutLogin, skipWithoutShell
 } from "../fixtures/page.js";
 
 // /config.json carries the addresses of the API servers, the pinned anchor of
@@ -244,7 +244,7 @@ test("a good configuration brings the desktop up and leaves nothing on window", 
   await onPage(page);
   await skipWithoutLogin(page);
   await boot(page, body({}));
-  await signIn(page);
+  await enterDesktop(page, new Set());
   await expectDesktop(page);
   // Nothing reads a global, so nothing puts one there: the configuration is
   // handed on instead.

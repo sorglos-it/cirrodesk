@@ -1,4 +1,4 @@
-import { test, expect, signIn, skipWithoutLogin } from "../fixtures/page.js";
+import { test, expect, enterDesktop, skipWithoutLogin } from "../fixtures/page.js";
 
 // Signing out. Until this case there was no way: the start menu offered
 // "Fenster anordnen" and "Alle schließen" and nothing that ended the session,
@@ -11,7 +11,7 @@ import { test, expect, signIn, skipWithoutLogin } from "../fixtures/page.js";
 // standing on the desktop needs (fixtures/page.js).
 test.beforeEach(async ({ shell }) => {
   await skipWithoutLogin(shell);
-  await signIn(shell);
+  await enterDesktop(shell, new Set());
   await expect(shell.locator("#taskbar")).toBeVisible();
 });
 

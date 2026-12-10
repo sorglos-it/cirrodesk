@@ -16,7 +16,7 @@
 // what it says. It cannot measure the server: the mock stands in for it, and
 // what the mock does is held against busy.go line by line in mock/api.js
 // (sendFault). A number here is a number about the SHELL.
-import { test, expect, skipWithoutLogin, skipWithoutSetup, skipWithoutShell, standInOn } from "../fixtures/page.js";
+import { test, expect, skipWithoutLogin, skipWithoutSetup, skipWithoutShell, desktopWorld } from "../fixtures/page.js";
 import { vectors } from "../fixtures/vectors.js";
 import { PASSWORD, USER_NAME } from "../fixtures/logins.js";
 
@@ -26,7 +26,7 @@ const CODE = vectors("session.json").setup.code;
 
 test.beforeEach(async ({ shell }) => {
   await skipWithoutShell(shell);
-  await standInOn(shell);
+  await desktopWorld(shell);
 });
 
 async function tellMock(shell, query) {
