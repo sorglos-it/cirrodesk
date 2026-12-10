@@ -485,17 +485,17 @@ noch auf. Abwägung: `docs/superpowers/specs/2026-12-06-u19-pruefwerte.md`.
   Dienst hat sich beendet, weil zu lange nichts kam oder ging. Daraus wird `E_IDLE` („Nach langer
   Untätigkeit beendet.“, ohne `exitCode`), kein Absturz. Jeder andere Exit 1 bis 255 ist `E_EXIT`
   mit `exitCode`, ein abgelaufenes Zeitlimit `E_TIMEOUT`, ein Dienst, der nicht startet,
-  `E_UNREACHABLE`, einer, dessen App ein anderer Schritt hält, `E_BUSY` (U52). Eine App, die die Codes ihrer Shell durchreicht, bildet deren eigenes 123 auf
-  einen anderen Fehler ab (das Terminal auf 1). Die Shell zeigt `E_IDLE` nur als Text. Gilt ab
-  Vertragsfassung 1.3 (P8).
+  `E_UNREACHABLE`, einer, dessen App ein anderer Schritt hält, `E_BUSY` (U52). Eine App, die die
+  Codes ihrer Shell durchreicht, bildet deren eigenes 123 auf einen anderen Fehler ab (das Terminal
+  auf 1). Die Shell zeigt `E_IDLE` nur als Text. Gilt ab Vertragsfassung 1.3 (P8).
 - **Belegt** (`E_BUSY`, „Gerade belegt. Bitte in einem Moment erneut versuchen.“): Ein Schritt
   traf auf eine gehaltene Sperre – die Frist der API lief ab (`dbwait.ErrBusy`), der Speicher hat
   seine Wiederholungen bei einem Konflikt verbraucht (`dbapi.ErrBusy`, der Treiberfehler bleibt in
   der Kette), eine andere API hält den Schritt (`state.ErrBusy`) oder auf diesem Rechner hält ein
   anderer Schritt die App oder die Sicherung, wenn sie aktiviert, abgeschaltet, entfernt, gesichert
   oder zurückgesichert werden soll (als CLOSE, ohne `Retry-After`, U48). Ein voller
-  Sicherungsordner bleibt `E_LIMIT`; ein App-Kanal zu einer gehaltenen App endet Ende
-  zu Ende mit `E_BUSY` (U52). Nichts ist kaputt; dieselbe Anfrage gelingt meist einen Moment später.
+  Sicherungsordner bleibt `E_LIMIT`; ein App-Kanal zu einer gehaltenen App endet Ende zu Ende mit
+  `E_BUSY` (U52). Nichts ist kaputt; dieselbe Anfrage gelingt meist einen Moment später.
   Vor dem WebSocket 503 mit `Retry-After` in Sekunden.
   `Retry-After` trägt nur `E_BUSY` (und `E_LOCKED`), nie `E_UNREACHABLE`; die Shell liest am Code,
   ob belegt ist, und am Header nur die Wartezeit, wenn er da ist. Gilt ab Vertragsfassung 1.3 (P9).
