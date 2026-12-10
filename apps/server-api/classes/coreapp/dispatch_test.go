@@ -91,22 +91,36 @@ func TestInputOfTheLimitIsRead(t *testing.T) {
 	}
 }
 
+// TestInputBeyondMaxInCloses runs with a handler that reads its input and one
+// that leaves it to the dispatcher: the two exits of a broken input
+// (stream.Code and Drain), and both have to name the bound.
 func TestInputBeyondMaxInCloses(t *testing.T) {
-	fx := newFixture(t)
 	action, ok := core.Lookup(core.AppUsers, core.ServiceAPI, core.ActTrust)
 	if !ok {
 		t.Fatal("no action cd.users/api/trust")
 	}
-	fx.D.Register(core.AppUsers, core.ServiceAPI, core.ActTrust,
-		func(_ context.Context, _ *Call) ([]byte, error) { return []byte(`{}`), nil })
-	c := fx.OpenAdmin(t, wire.Open{App: core.AppUsers, Service: core.ServiceAPI, Action: core.ActTrust,
-		Window: wire.MinWindow})
-	c.sendBytes(t, int(action.MaxIn)+1)
-	if cl := c.closed(t); cl.Code != wire.CodeTooLarge {
-		t.Fatalf("close %+v", cl)
-	}
-	if e := fx.waitEntry(t, core.AppUsers, core.ActTrust); e.Detail != string(reason.TooLarge) {
-		t.Fatalf("log entry %q %q, want the bound of the action", e.Result, e.Detail)
+	for _, reads := range []bool{true, false} {
+		fx := newFixture(t)
+		fx.D.Register(core.AppUsers, core.ServiceAPI, core.ActTrust,
+			func(_ context.Context, rq *Call) ([]byte, error) {
+				if !reads {
+					return []byte(`{}`), nil
+				}
+				if _, err := io.ReadAll(rq.In); err != nil {
+					return nil, err
+				}
+				return []byte(`{}`), nil
+			})
+		c := fx.OpenAdmin(t, wire.Open{App: core.AppUsers, Service: core.ServiceAPI,
+			Action: core.ActTrust, Window: wire.MinWindow})
+		c.sendBytes(t, int(action.MaxIn)+1)
+		if cl := c.closed(t); cl.Code != wire.CodeTooLarge {
+			t.Fatalf("handler reads %v: close %+v", reads, cl)
+		}
+		if e := fx.waitEntry(t, core.AppUsers, core.ActTrust); e.Detail != string(reason.TooLarge) {
+			t.Fatalf("handler reads %v: log entry %q %q, want the bound of the action", reads,
+				e.Result, e.Detail)
+		}
 	}
 }
 
