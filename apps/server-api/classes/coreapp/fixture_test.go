@@ -6,9 +6,11 @@ import (
 	"crypto/ed25519"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"sync"
 	"testing"
 	"time"
 
@@ -111,9 +113,85 @@ type lyingStore struct {
 	// rights) answer.
 	appGetErr                error
 	appListErr, rightsPutErr func() error
+
+	// busyOn and busyAt make the busyAt-th call of the method busyOn answer
+	// dbapi.ErrBusy without doing anything; calls counts every call of the
+	// methods below, so a case can find the call a handler makes itself.
+	mu     sync.Mutex
+	busyOn string
+	busyAt int
+	calls  map[string]int
+}
+
+// tick counts one call of method and answers the busy error if it is the
+// one that was asked for.
+func (s *lyingStore) tick(method string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.calls == nil {
+		s.calls = map[string]int{}
+	}
+	s.calls[method]++
+	if method == s.busyOn && s.calls[method] == s.busyAt {
+		return fmt.Errorf("lying: %w", dbapi.ErrBusy)
+	}
+	return nil
+}
+
+// countFrom starts the count afresh and makes the at-th call of method busy;
+// at 0 makes none busy.
+func (s *lyingStore) countFrom(method string, at int) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.calls, s.busyOn, s.busyAt = map[string]int{}, method, at
+}
+
+// counted answers how often method was called since countFrom.
+func (s *lyingStore) counted(method string) int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.calls[method]
+}
+
+func (s *lyingStore) BlobGet(ctx context.Context, kind, id string) (dbapi.Blob, error) {
+	if err := s.tick("BlobGet"); err != nil {
+		return dbapi.Blob{}, err
+	}
+	return s.Store.BlobGet(ctx, kind, id)
+}
+
+func (s *lyingStore) BlobFrom(ctx context.Context, kind string, seq uint64) ([]dbapi.Blob, error) {
+	if err := s.tick("BlobFrom"); err != nil {
+		return nil, err
+	}
+	return s.Store.BlobFrom(ctx, kind, seq)
+}
+
+func (s *lyingStore) UserSetTOTP(ctx context.Context, id string, was, next []byte) error {
+	if err := s.tick("UserSetTOTP"); err != nil {
+		return err
+	}
+	return s.Store.UserSetTOTP(ctx, id, was, next)
+}
+
+func (s *lyingStore) PendingList(ctx context.Context) ([]dbapi.Pending, error) {
+	if err := s.tick("PendingList"); err != nil {
+		return nil, err
+	}
+	return s.Store.PendingList(ctx)
+}
+
+func (s *lyingStore) LogQuery(ctx context.Context, q core.LogQuery) ([]core.LogEntry, error) {
+	if err := s.tick("LogQuery"); err != nil {
+		return nil, err
+	}
+	return s.Store.LogQuery(ctx, q)
 }
 
 func (s *lyingStore) AppList(ctx context.Context) ([]dbapi.App, error) {
+	if err := s.tick("AppList"); err != nil {
+		return nil, err
+	}
 	if s.appListErr != nil {
 		if err := s.appListErr(); err != nil {
 			return nil, err
@@ -123,6 +201,9 @@ func (s *lyingStore) AppList(ctx context.Context) ([]dbapi.App, error) {
 }
 
 func (s *lyingStore) BlobPut(ctx context.Context, b dbapi.Blob) error {
+	if err := s.tick("BlobPut"); err != nil {
+		return err
+	}
 	if b.Kind == dbapi.BlobRights && s.rightsPutErr != nil {
 		if err := s.rightsPutErr(); err != nil {
 			return err
@@ -135,10 +216,16 @@ func (s *lyingStore) OnceCreate(ctx context.Context, kind string, value []byte, 
 	if s.noOnce {
 		return errors.New("memstore: the one-time values cannot be written")
 	}
+	if err := s.tick("OnceCreate"); err != nil {
+		return err
+	}
 	return s.Store.OnceCreate(ctx, kind, value, data, expires)
 }
 
 func (s *lyingStore) UserGet(ctx context.Context, id string) (dbapi.User, error) {
+	if err := s.tick("UserGet"); err != nil {
+		return dbapi.User{}, err
+	}
 	u, err := s.Store.UserGet(ctx, id)
 	if err == nil && s.staleUser != nil {
 		u = s.staleUser(u)
