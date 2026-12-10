@@ -1,5 +1,5 @@
 import {
-  test, expect, shellGap, loginGap, passkeyAskGap, hasSessionKeys, signIn, expectDesktop
+  test, expect, shellGap, loginGap, passkeyAskGap, hasSessionKeys, enterDesktop, expectDesktop
 } from "../fixtures/page.js";
 
 // What the boot of the shell has to end in, on every engine there is.
@@ -37,7 +37,7 @@ import {
 // is decided by the MEASURED gaps of this engine, never by its name.
 test("the shell either brings the desktop up or says why it cannot", async ({ shell }) => {
   if (await hasSessionKeys(shell)) {
-    await signIn(shell);
+    await enterDesktop(shell, new Set());
     await expectDesktop(shell);
     await expect(shell.getByRole("button", { name: "Start" })).toBeVisible();
     return;
