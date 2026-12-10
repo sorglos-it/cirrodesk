@@ -53,11 +53,11 @@ func TestABusyStoreClosesACoreChannelWithBusy(t *testing.T) {
 	}
 }
 
-// TestABusyStoreBeforeTheHandlerIsBusy is case (c): the two reads of the
-// dispatcher itself, before any handler runs -- the rights of a core channel
-// (rights.Of) and the row of an app channel (AppGet) -- follow the same rule.
-// rights.Check reads the rights first and answers on its own, so the store
-// fails from the second read on, which is the dispatcher's.
+// TestABusyStoreBeforeTheHandlerIsBusy is case (c): the reads before any
+// handler runs follow the same rule -- rights.Check's, the first of every
+// channel; the dispatcher's own read of the rights of a core channel
+// (rights.Of), where the store fails from the second read on; and the row of
+// an app channel (AppGet).
 func TestABusyStoreBeforeTheHandlerIsBusy(t *testing.T) {
 	for _, busy := range []bool{true, false} {
 		err, want := errors.New("x"), wire.CodeUnreachable
@@ -78,6 +78,15 @@ func TestABusyStoreBeforeTheHandlerIsBusy(t *testing.T) {
 			if reads != 2 {
 				t.Fatalf("%d reads of the apps, want rights.Check's and the dispatcher's", reads)
 			}
+			if cl.Code != want || cl.Message != string(reason.DB) {
+				t.Fatalf("close %s %q, want %s %q", cl.Code, cl.Message, want, reason.DB)
+			}
+		})
+		t.Run(fmt.Sprintf("rights.Check busy=%v", busy), func(t *testing.T) {
+			fx := newFixture(t)
+			fx.Lying.appListErr = func() error { return err }
+			cl := fx.Open(t, wire.Open{App: core.AppDesktop, Service: core.ServiceAPI,
+				Action: core.ActMe, Window: wire.MinWindow}).closed(t)
 			if cl.Code != want || cl.Message != string(reason.DB) {
 				t.Fatalf("close %s %q, want %s %q", cl.Code, cl.Message, want, reason.DB)
 			}
