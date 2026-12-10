@@ -661,7 +661,7 @@ export const BUILT_IN = Object.freeze({
   "backup.job.ok": "done",
   "backup.job.error": "error",
   "backup.forbidden": "You lack the rights for this on this machine. Only an administrator with root rights may do it.",
-  "backup.busy": "A backup or restore is already running on this machine. Please wait and try again.",
+  "backup.busy": "Another step is running on this machine for this app or for the backups. Please wait and try again.",
   "backup.space": "The backup folder does not have enough free space. Please make room and try again.",
   "backup.notfound": "This backup or app no longer exists on this machine. Please reload the list.",
   "backup.confirm": "This has to be confirmed. Please try again.",

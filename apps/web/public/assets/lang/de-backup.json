@@ -26,7 +26,7 @@
   "backup.job.ok": "fertig",
   "backup.job.error": "Fehler",
   "backup.forbidden": "Dafür fehlen die Rechte auf diesem Rechner. Das darf nur ein Verwalter mit Root-Recht.",
-  "backup.busy": "Auf diesem Rechner läuft schon eine Sicherung oder Rücksicherung. Bitte warten und dann erneut versuchen.",
+  "backup.busy": "Auf diesem Rechner läuft gerade ein anderer Schritt an dieser App oder an den Sicherungen. Bitte warten und dann erneut versuchen.",
   "backup.space": "Im Sicherungsordner ist nicht genug Platz frei. Bitte Platz schaffen und dann erneut versuchen.",
   "backup.notfound": "Diese Sicherung oder App gibt es auf diesem Rechner nicht mehr. Bitte die Liste neu laden.",
   "backup.confirm": "Das muss bestätigt werden. Bitte erneut versuchen.",

@@ -137,8 +137,8 @@ test("restore-app is critical: confirmed over the task, signed for its node", as
 // Held and full are two codes since U48, and each has its own sentence: the
 // one passes by waiting, the other needs room made.
 for (const [code, said, other] of [
-  ["E_BUSY", "läuft schon eine Sicherung oder Rücksicherung", "nicht genug Platz"],
-  ["E_LIMIT", "nicht genug Platz", "läuft schon"],
+  ["E_BUSY", "läuft gerade ein anderer Schritt an dieser App oder an den Sicherungen", "nicht genug Platz"],
+  ["E_LIMIT", "nicht genug Platz", "anderer Schritt"],
 ]) {
   test(`a machine that answers ${code} says so in the window's own words`, async ({ page }) => {
     await backup(page, { backupRefuse: code, backupSaid: "ignoriert" });

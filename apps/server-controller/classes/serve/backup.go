@@ -71,7 +71,7 @@ func (s *Server) backupCode(err error) *wire.Close {
 		// Held, not full: E_BUSY, so the window can say which (U48), and to
 		// every peer (P8, decision of 06.12.2026).
 		cl = wire.Error(wire.CodeBusy)
-		cl.Message = "Auf diesem Rechner läuft schon eine Sicherung oder Rücksicherung."
+		cl.Message = "Auf diesem Rechner hält gerade ein anderer Schritt die App oder die Sicherungen."
 	case errors.Is(err, backup.ErrSpace):
 		// Full stays E_LIMIT: waiting does not free the folder.
 		cl = wire.Error(wire.CodeLimit)
