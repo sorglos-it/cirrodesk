@@ -41,3 +41,11 @@ apps/server-api TestAnchorIsForRootAlone
 
 # A controller without root cannot start a container for another user.
 apps/server-controller/classes/runtime TestWithoutRootNoContainerStartsForAnotherUser
+
+# A quiet link behind the real Apache lives only with the ping (U50). It skips
+# itself without an apache2 program, and a runner that loses the program must
+# turn red here, not green: the ping is only measured against that program.
+# Apache runs as the ordinary user in a temporary ServerRoot; as root it would
+# drop to its own user and could not read the folder, so the root job does not
+# run this package.
+apps/server-api/classes/link TestAQuietLinkBehindApacheLivesOnlyWithAPing

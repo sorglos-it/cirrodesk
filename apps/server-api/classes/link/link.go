@@ -128,7 +128,10 @@ const (
 	// timeout, where 2.4.52 takes the smaller). With a ping of the back end every
 	// 30 s both held for 310 s, and with Timeout 3 s a ping every 1 s and every
 	// 2,5 s held. Without the ping a shell that is left alone dies with
-	// E_UNREACHABLE for no reason a person can see.
+	// E_UNREACHABLE for no reason a person can see. The numbers are in
+	// docs/messung-apache-stille.md, the script that made them is
+	// tools/apache-stille.sh, and TestAQuietLinkBehindApacheLivesOnlyWithAPing
+	// holds the reason against a real Apache on every run.
 	//
 	// 20 s because it is well under the smaller of the two limits (three pings
 	// fit into 65 s, so two may be lost) and because it is none of the lengths
