@@ -56,7 +56,7 @@ ist es noch nicht** — was fehlt, steht in [`was-fehlt.md`](was-fehlt.md).
 | Was | Stand am 06.12.2026 | Gemessen mit |
 |---|---|---|
 | `main` | `d3eb674e`, 2325 Commits | `git rev-list --count origin/main` |
-| Offene Pull Requests | außer dem, der diese Fassung bringt, **drei:** #396 (U51, alle Freigaben da), #397 (U49, Vertrag frei, CI und Prüfer stehen aus) und #398 (KLEIN395-1); der PR zu U55 kommt von cd-ctl | `gh pr list -R sorglos-it/cirrodesk` |
+| Offene Pull Requests | außer dem, der diese Fassung bringt, **vier:** #396 (U51, alle Freigaben da), #397 (U49, Vertrag frei, CI und Prüfer stehen aus), #398 (KLEIN395-1) und #399 (U55, in Prüfung) | `gh pr list -R sorglos-it/cirrodesk` |
 | Zuletzt zusammengeführt | am 10.12. Zug 55 (#391, #392, #384), #394 und Zug 56 (#393, #395); davor am 10.12. Zug 52 (#378, #379, #380), #383, Zug 53 (#388, #385, #389) und Zug 54 (#387, #386, #390, #381); davor am 07.12. Zug 47 (#369), Zug 48 (#372, #375), #374 und Zug 49 (#373), am 10.12. Zug 50 (#371, #377, #376) und Zug 51 (#382); davor Zug 43 (#357, #354, #348, #361), Zug 44 (#359, #363, #364), #362, Zug 45 (#360, #367) und Zug 46 (#358, #356, #366, #365, #368, #370); davor Zug 40 (#350, #349, #352), Zug 41 (#337, #353), #351 und Zug 42 (#355); davor am 07.12. #308, #336, #339, #338, #341, #345, #344, #314, Zug 38 (#340, #342, #343, #347) und Zug 39 (#346); davor #330 und #335 in der Nacht zum 07.12., #264–#334 am 06.12. (#322 über #329), #263 am 02.12., #243–#262 am 19. und 20.11. | `gh pr list --state merged` |
 | Prüfung auf GitHub | Zug 56 (Lauf 48657969394, Zweig `zug-56`, Kopf `4e938acf`, Versuch 1) prüfte den Baum `6cc1fab8`, den `d3eb674e` hat. **Alle zehn Jobs grün**, die Fuzz-Teile laufen dort nicht. Go: 4517 Fälle, 37 übersprungen; mit `-race` 4374, 37 übersprungen; als root 1553, 9 übersprungen, die sechs Pflichtfälle liefen („must run: 6 listed, 0 did not pass“); im normalen Job liefen die acht Pflichtfälle aus `tools/ci-must-run-user.txt` („must run: 8 listed, 0 did not pass“); MariaDB 22, neu ist der echte 1205 aus #384, die Mindestzahl ist darum 22; im Selbsttest des Zählwerks 23 Mutanten tot, 2 Kontrollen lebendig. Web: chromium 737, firefox 732, webkit 727 von 745 Fällen bestanden, je 0 rot, kein Flattern. Zug 55 (Lauf 48652773111, Kopf `c428812a`, Baum `ef2dcbdc` wie `1c8cbf72`) war mit denselben Go- und MariaDB-Zahlen grün, Web 735, 730 und 725 von 743, je 0 flatternd. Die Läufe auf `main` `31fa53d5` (48649213300) und `c51b86a9` (48657653472) waren in allen 14 Jobs grün, auch in allen vier Fuzz-Teilen; der auf `d3eb674e` (48662083930) lief noch, als diese Fassung entstand | `gh run view 48657969394`, Job-Logs |
 | Veröffentlicht | 0.2.0 (19.10.), 0.2.1 und **0.2.2** (beide 23.10.) | `gh release list` |
@@ -139,8 +139,8 @@ das Blatt gibt den Stand vom 24.10. wieder und nennt dort noch `Updater: nil`.
 3. **`FuzzUnpack` auf `main` (A33): erledigt.** Es war nur das Aufräumen des Falls, kein Ausbruch.
    Den Fall berichtigt #339, Meldung und Eingabe zeigt `tools/ci-fuzz.sh` seit #338; der Lauf
    47732072200 auf `01a43354` war mit allen vier Fuzz-Teilen grün.
-4. **Offen:** U51 (#396), der API-Teil von U49 (#397) und KLEIN395-1 (#398).
-   **Danach:** U55 (cd-ctl, der PR kommt gleich); K384-1 (cd-db); A31 Schritt 5 (cd-u19). Seit der
+4. **Offen:** U51 (#396), der API-Teil von U49 (#397), KLEIN395-1 (#398) und U55 (#399).
+   **Danach:** K384-1 (cd-db); A31 Schritt 5 (cd-u19). Seit der
    Fassung vor `25eb0635` in `main`: U38 (#357), U24, U25 und S12 (#354), A22 (3)
    und (4) samt U31 (2) (#348), U41 (#361), U39 (#359), U26 (#363), die letzte Prüfung in `pin.sh` (#364),
    A31 Schritt 2b (#360), das HTML-Verbot (#367), U42 (#358), U36 und U45 (#356), der Temp-Ordner für
