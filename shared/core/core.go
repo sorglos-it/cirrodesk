@@ -83,7 +83,7 @@ const (
 // (U49). Not measured; it is the sum of the controller's own deadlines with a
 // margin:
 //
-//   - seven steps of 2 min each (install.stepWait): Running, Stop, the stop
+//   - seven steps of 2 min each (install.StepWait): Running, Stop, the stop
 //     after a cgroup kill (U53), rm, rmi, DropData, DropUser;
 //   - the grace over the cgroup, runtime.StopGrace (10 s);
 //   - the rest of runtime's own bounds, about 15 s: the kill behind each stop
