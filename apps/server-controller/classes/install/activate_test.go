@@ -1335,7 +1335,7 @@ func TestTheUndosOfAnUpdateOutliveAChannelThatBrokeOff(t *testing.T) {
 }
 
 // EACH UNDO HAS A DEADLINE OF ITS OWN. A podman that hangs in one undo - here
-// the removal of the image - costs that undo its undoWait and nothing more:
+// the removal of the image - costs that undo its stepWait and nothing more:
 // the runtime directory, the data and the user after it are still taken back.
 // Without a deadline the undos would hang for ever (synctest reports the
 // bubble as stuck); with one deadline for all of them, the ones after the
@@ -1350,8 +1350,8 @@ func TestEachUndoHasADeadlineOfItsOwn(t *testing.T) {
 		if _, err := s.activate(); err == nil {
 			t.Fatal("Activate came off although the floor failed")
 		}
-		if got := time.Since(start); got != undoWait {
-			t.Errorf("the undos took %v, want the one undoWait of the image that hung", got)
+		if got := time.Since(start); got != stepWait {
+			t.Errorf("the undos took %v, want the one stepWait of the image that hung", got)
 		}
 		for _, want := range []string{"DropRun", "DropData", "DropUser"} {
 			if !slices.Contains(s.sys.calls, want) {
