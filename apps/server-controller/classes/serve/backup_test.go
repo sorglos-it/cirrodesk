@@ -55,7 +55,7 @@ func TestBackupActions(t *testing.T) {
 		t.Fatalf("a run that is a path: %v, reached %q", cl, f.app)
 	}
 	for err, want := range map[error]wire.Code{
-		backup.ErrBusy:                          wire.CodeLimit,
+		backup.ErrBusy:                          wire.CodeBusy,
 		fmt.Errorf("x: %w", backup.ErrSpace):    wire.CodeLimit,
 		cbackup.ErrNewer:                        wire.CodeForbidden,
 		cbackup.ErrNoApp:                        wire.CodeNotFound,

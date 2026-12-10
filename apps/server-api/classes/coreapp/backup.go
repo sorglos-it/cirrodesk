@@ -51,7 +51,13 @@ func backupFail(err error) error {
 	if errors.Is(err, backup.ErrMoved) {
 		return failWhy(wire.CodeInternal, reason.BackupMoved)
 	}
-	if errors.Is(err, backup.ErrBusy) || errors.Is(err, backup.ErrSpace) {
+	// Held and full are told apart, so the window can say which (U48). E_BUSY
+	// goes to every peer, as E_IDLE does: the first cd release has P10 on every
+	// part (P8, decision of 06.12.2026).
+	if errors.Is(err, backup.ErrBusy) {
+		return fail(wire.CodeBusy)
+	}
+	if errors.Is(err, backup.ErrSpace) {
 		return fail(wire.CodeLimit)
 	}
 	return fail(wire.CodeInternal)

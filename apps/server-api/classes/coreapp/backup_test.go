@@ -33,10 +33,13 @@ func TestBackupActionsOfTheAPI(t *testing.T) {
 		c := with.OpenAdmin(t, wire.Open{App: core.AppBackup, Service: core.ServiceAPI, Action: a, Window: wire.MinWindow})
 		c.result(t)
 	}
-	f.err = backup.ErrBusy
-	c := with.OpenAdmin(t, wire.Open{App: core.AppBackup, Service: core.ServiceAPI, Action: core.ActBackup, Window: wire.MinWindow})
-	if cl := c.closed(t); cl.Code != wire.CodeLimit {
-		t.Fatalf("busy: %+v", cl)
+	// Held and full are told apart (U48): the one passes, the other needs room.
+	for err, want := range map[error]wire.Code{backup.ErrBusy: wire.CodeBusy, backup.ErrSpace: wire.CodeLimit} {
+		f.err = err
+		c := with.OpenAdmin(t, wire.Open{App: core.AppBackup, Service: core.ServiceAPI, Action: core.ActBackup, Window: wire.MinWindow})
+		if cl := c.closed(t); cl.Code != want {
+			t.Fatalf("%v: %+v, want %s", err, cl, want)
+		}
 	}
 	f.err = fmt.Errorf("lock: %w", backup.ErrMoved)
 	for _, a := range []string{core.ActBackup, core.ActList} {
