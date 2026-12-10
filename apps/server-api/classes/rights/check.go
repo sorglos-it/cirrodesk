@@ -3,6 +3,7 @@ package rights
 import (
 	"context"
 
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/httpapi"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/reason"
 	"github.com/sorglos-it/cirrodesk/shared/core"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
@@ -79,6 +80,15 @@ func Check(ctx context.Context, db dbapi.Store, l *trust.List, req Request, now 
 	user := req.Session.Cert().User
 	granted, admin, err := Of(ctx, db, l, user)
 	if err != nil {
+		// A busy store is E_BUSY, the rule of the HTTP path
+		// (httpapi.FailCoded): a held lock passes in a moment, so the shell
+		// may ask again. It goes to every peer without a check of its
+		// version: decision P8 of 06.12. sends new codes once every part has
+		// P10, and the first cd release does. It tells a caller nothing about
+		// any right: the read fails before one is known, for every user alike.
+		if httpapi.IsBusy(err) {
+			return nil, wire.CodeBusy, reason.DB
+		}
 		// A row the database cannot hold is not "no rights": nothing opens
 		// until an admin has set it again.
 		return nil, wire.CodeUnreachable, reason.DB
