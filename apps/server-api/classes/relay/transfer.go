@@ -35,7 +35,7 @@ func (rl *Relay) CallController(ctx context.Context, hop Hop, app, service, acti
 	if code != "" {
 		return nil, code
 	}
-	return rl.call(ctx, hop, payload, bytes.NewReader(in))
+	return rl.call(ctx, hop, payload, bytes.NewReader(in), CallTimeout)
 }
 
 // Transfer opens a channel to a controller for a core action with flow
@@ -60,7 +60,7 @@ func (rl *Relay) Transfer(ctx context.Context, hop Hop, app, service, action str
 	}
 	// The header and the file are one byte stream on this hop and may be cut
 	// at any point; core.ReadTransfer reads the header by its length prefix.
-	return rl.call(ctx, hop, payload, io.MultiReader(&hb, file))
+	return rl.call(ctx, hop, payload, io.MultiReader(&hb, file), CallTimeout)
 }
 
 // ownOpen builds the payload of an OPEN the API sends for itself and checks it
@@ -110,11 +110,15 @@ func ownOpen(app, service, action string, params json.RawMessage, task *sign.Env
 	return payload, ""
 }
 
-// call opens the channel, sends in and collects the result.
-func (rl *Relay) call(ctx context.Context, hop Hop, payload []byte, in io.Reader) ([]byte, wire.Code) {
+// call opens the channel, sends in and collects the result within wait.
+//
+// The bound comes in as an argument because only here can it be made longer:
+// a caller's own deadline on ctx can only shorten it.
+func (rl *Relay) call(ctx context.Context, hop Hop, payload []byte, in io.Reader,
+	wait time.Duration) ([]byte, wire.Code) {
 	// A call the API makes for itself has no user at a socket whose end would
 	// end it, so this clock is the only thing that does.
-	cctx, cancel := context.WithTimeout(ctx, CallTimeout)
+	cctx, cancel := context.WithTimeout(ctx, wait)
 	defer cancel()
 	tc, err := hop.Open(wire.DefaultWindow)
 	if err != nil {

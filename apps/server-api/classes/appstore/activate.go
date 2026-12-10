@@ -47,6 +47,10 @@ type Sender interface {
 	Transfer(ctx context.Context, node, action string, params json.RawMessage, head core.Transfer,
 		file io.Reader, task *sign.Envelope, client []byte, pr, confirm *proof.Proof) ([]byte, wire.Code)
 	// Call opens a core action of flow call on node and returns the result.
+	// It bounds the wait itself: for a removal the caller hands it a context
+	// that never ends (Deactivate, Uninstall, DeleteData), so an
+	// implementation without a bound of its own would wait for good. The one
+	// in package server goes through relay.CallAs and its callWait.
 	Call(ctx context.Context, node, action string, params json.RawMessage,
 		task *sign.Envelope, client []byte, pr, confirm *proof.Proof) ([]byte, wire.Code)
 }

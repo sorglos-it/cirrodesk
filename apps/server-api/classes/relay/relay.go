@@ -45,6 +45,7 @@ import (
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/audit"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/browser"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/controllers"
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/dbwait"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/guard"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/link"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/reason"
@@ -81,6 +82,13 @@ const (
 	// (CallController, Transfer). Such a call has no user waiting at a socket
 	// that would end it, so it is the only thing that ends it.
 	CallTimeout = 50 * time.Second
+
+	// removeMargin is what a removal (callWait) waits beyond core.RemoveWait:
+	// the way back through the tunnel, the row the controller writes after its
+	// last step, and the CLOSE. It is small because RemoveWait already holds
+	// more than 5 min over the controller's own deadlines. Not measured. 20 s
+	// because none of the clocks here or named above has that length.
+	removeMargin = 20 * time.Second
 
 	// FirstGrantWait bounds the wait for the controller's first GRANT on a
 	// forwarded channel: once for the whole wait, from the start of pump, and
@@ -216,12 +224,17 @@ func (rl *Relay) Forward(ctx context.Context, s *browser.Session, c *link.Channe
 
 // logChannel writes the one line of a forwarded channel, once both directions
 // have ended (U32). The dispatcher writes none of its own for such a channel.
+// It writes on a round of its own, cut loose from the session, as the
+// dispatcher does: a channel the end of its session ended is still a channel
+// that ran, and a line missing for it is a gap in the log.
 func (rl *Relay) logChannel(ctx context.Context, user, app, action, node string,
 	code wire.Code, why reason.Reason) {
 	if rl.Log == nil {
 		return
 	}
-	_ = rl.Log.Channel(ctx, user, app, action, node, code, why)
+	lctx, cancel := dbwait.Round(context.WithoutCancel(ctx))
+	defer cancel()
+	_ = rl.Log.Channel(lctx, user, app, action, node, code, why)
 }
 
 // forward finds the tunnel and runs the channel; it answers the code and the
