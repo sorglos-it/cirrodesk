@@ -179,6 +179,9 @@ test("a code that is no code of six digits sends nothing", async ({ page }) => {
 
 test("begin while the factor came on elsewhere says to switch it off first", async ({ page }) => {
   const win = await open(page);
+  // The window reads "who am I" as it opens; the factor goes on elsewhere only
+  // after that, or the window would just show it on (measured: webkit, 2 of 10).
+  await expect(win).toContainText("Die Anmeldung in zwei Schritten ist aus.");
   await tellMock(page, "factor=on");
   await win.getByRole("button", { name: "Einschalten" }).click();
   await expect(note(win)).toHaveText(
