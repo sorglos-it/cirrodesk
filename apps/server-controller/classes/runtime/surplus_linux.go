@@ -94,6 +94,41 @@ func killUID(pid int, uid uint32) error {
 	return nil
 }
 
+// termTask sends SIGTERM to one task of an app's cgroup, and only while it
+// still is one (TermCgroup).
+//
+// Never kill(2) on the bare number: between reading cgroup.procs and the
+// signal the task may end and the kernel may hand its number to another
+// process. The handle (pidfd_open) names the process it was opened on and no
+// other; the cgroup is read after it is open, and the signal goes to the
+// handle, so a number that went to somebody else gets nothing (ESRCH). There
+// is no fallback to the bare number: pidfd_open needs Linux 5.3 and
+// pidfd_send_signal 5.1, and cgroup.kill, which KillCgroup needs anyway,
+// 5.14. That is also why this is not os.FindProcess: where pidfd_open fails,
+// Go's FindProcess falls back to the bare number without a word
+// (os/exec_unix.go, findProcess).
+func termTask(pid int, rel string) error {
+	if pid <= 1 {
+		return fmt.Errorf("the number %d is never a task of an app", pid)
+	}
+	fd, _, errno := syscall.Syscall(sysPidfdOpen, uintptr(pid), 0, 0)
+	if errno != 0 {
+		if errno == syscall.ESRCH {
+			return nil
+		}
+		return fmt.Errorf("pidfd_open %d: %w", pid, errno)
+	}
+	defer syscall.Close(int(fd))
+	if !inCgroupOf(pid, rel) {
+		return nil
+	}
+	if _, _, errno := syscall.Syscall6(sysPidfdSendSignal, fd,
+		uintptr(syscall.SIGTERM), 0, 0, 0, 0); errno != 0 && errno != syscall.ESRCH {
+		return fmt.Errorf("pidfd_send_signal %d: %w", pid, errno)
+	}
+	return nil
+}
+
 // The two numbers are the same on every architecture Linux offers them on;
 // they are written out here because the standard library does not name them.
 const (
