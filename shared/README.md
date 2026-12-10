@@ -512,8 +512,9 @@ noch auf. Abwägung: `docs/superpowers/specs/2026-12-06-u19-pruefwerte.md`.
   (Ausnahme: `transfer` mit Aufgabe, unten unter „Kern-Apps und Aufgaben“), CLOSE mit demselben
   Code. Die Freigabe führt sie je Strecke selbst und gibt dem Controller nie mehr frei, als sie
   halten kann, bis der Browser es abnimmt. Ihre erste GRANT an den Browser schickt sie erst nach
-  der ersten GRANT des Controllers (oder sie gibt dessen CLOSE weiter); auf Ende-zu-Ende-Kanälen
-  kopiert sie Noise-Nachricht 2 aus dessen GRANT hinein.
+  der ersten GRANT des Controllers (oder sie gibt dessen CLOSE weiter); kommt die erste GRANT des
+  Controllers nicht binnen einer festen Frist, beendet die API den Kanal mit `E_TIMEOUT`. Auf
+  Ende-zu-Ende-Kanälen kopiert sie Noise-Nachricht 2 aus dessen GRANT hinein.
 - **Beim Controller:** `tunnel.VerifyOpen` prüft das OPEN samt Client-Zertifikat
   (`session.VerifyClient`). Der Benutzer eines Kanals ist nur `Opened.Session.Cert().User`; das OPEN
   selbst binden nur der Prolog (Ende zu Ende) und die Unterschrift der Aufgabe. Eine Rolle mit
