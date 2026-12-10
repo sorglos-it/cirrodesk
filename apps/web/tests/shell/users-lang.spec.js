@@ -1,4 +1,4 @@
-import { test, expect, signIn, expectDesktop, skipWithoutLogin } from "../fixtures/page.js";
+import { test, expect, enterDesktop, expectDesktop, skipWithoutLogin } from "../fixtures/page.js";
 
 // S12, Benutzer und Rechte: the tabs and the users table are the browser's
 // language. The dock button is found by the app's id, not its name, because
@@ -20,7 +20,7 @@ for (const [locale, tabs, cols] of [
     test("the users app's tabs and table are in this language", async ({ page }) => {
       await page.goto("/");
       await skipWithoutLogin(page);
-      await signIn(page);
+      await enterDesktop(page, new Set());
       await expectDesktop(page);
       await page.locator('#dock .dapp[data-app="cd.users"]').click();
       const app = page.locator(".usersapp");

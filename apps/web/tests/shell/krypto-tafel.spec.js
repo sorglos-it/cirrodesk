@@ -31,7 +31,7 @@
 // What it prints is the finding. Delete it when the table in
 // docs/krypto-grenzen-browser.md is filled and nobody needs to measure again.
 
-import { test, expect, standInOn } from "../fixtures/page.js";
+import { test, expect, desktopWorld } from "../fixtures/page.js";
 import { USER_NAME, PASSWORD, PASSKEY_NAME } from "../fixtures/logins.js";
 import { putSoftwareAuthenticator } from "../fixtures/passkey.js";
 
@@ -373,15 +373,14 @@ test("die Fähigkeiten dieser Engine, Zelle für Zelle", async ({ shell }, info)
   console.log(`TAFELJSON ${info.project.name} ${JSON.stringify(table)}`);
 });
 
-// THE STAND-IN, for the same reason shell/login.spec.js sets it in a
-// beforeEach: since task 17b the shell takes the REAL session, and the mock
-// API answers five actions where a desktop needs two dozen. Without it a
-// login fails in the ENGINE THAT CAN DO EVERYTHING - measured, first run of
-// this file: chromium reached "CirroDesk konnte nicht geladen werden." and that was
-// my fixture, not CirroDesk. It is named here and in every line this file prints,
-// because a figure from a run with a stand-in is a figure about a stand-in.
+// THE DESKTOP WORLD, for the same reason shell/login.spec.js asks for it in
+// a beforeEach: the mock answers the login with the desktop's apps (A31).
+// Until A31 this was the stand-in, because the mock answered five actions
+// where a desktop needs two dozen - measured, first run of this file: without
+// it chromium reached "CirroDesk konnte nicht geladen werden." Every figure
+// here is now one about the real session.
 test.beforeEach(async ({ shell }) => {
-  await standInOn(shell);
+  await desktopWorld(shell);
 });
 
 test("kommt eine Anmeldung durch - Passwort und Passkey getrennt", async ({ shell }, info) => {
@@ -389,10 +388,9 @@ test("kommt eine Anmeldung durch - Passwort und Passkey getrennt", async ({ shel
   const g = await gates(shell);
   console.log(`ANMELDUNG ${e} | Tore | ${JSON.stringify(g)}`);
 
-  // The screen a person meets, read AFTER the boot has ended. The stand-in is
-  // set, so this is the mask of a page whose session is faked - which changes
-  // nothing about which of the three endings the boot takes, because all three
-  // gates are measured before any session exists.
+  // The screen a person meets, read AFTER the boot has ended. Which of the
+  // three endings the boot takes does not depend on the session, because all
+  // three gates are measured before any session exists.
   const start = await settled(shell);
   console.log(`ANMELDUNG ${e} | Schirm beim Start | ${JSON.stringify(start)}`);
 
