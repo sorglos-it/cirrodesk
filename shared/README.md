@@ -495,7 +495,8 @@ noch auf. Abwägung: `docs/superpowers/specs/2026-12-06-u19-pruefwerte.md`.
   anderer Schritt die App oder die Sicherung, wenn sie aktiviert, abgeschaltet, entfernt, gesichert
   oder zurückgesichert werden soll (als CLOSE, ohne `Retry-After`, U48). Ein voller
   Sicherungsordner bleibt `E_LIMIT`; ein App-Kanal zu einer gehaltenen App wartet bis zu 12 s
-  auf die Sperre und endet dann Ende zu Ende mit `E_BUSY` (U52, U55). Nichts ist kaputt; dieselbe Anfrage gelingt meist einen Moment später.
+  auf die Sperre; ist sie dann noch gehalten, endet er Ende zu Ende mit `E_BUSY` (U52, U55).
+  Nichts ist kaputt; dieselbe Anfrage gelingt meist einen Moment später.
   Vor dem WebSocket 503 mit `Retry-After` in Sekunden.
   `Retry-After` trägt nur `E_BUSY` (und `E_LOCKED`), nie `E_UNREACHABLE`; die Shell liest am Code,
   ob belegt ist, und am Header nur die Wartezeit, wenn er da ist. Gilt ab Vertragsfassung 1.3 (P9).
