@@ -172,9 +172,14 @@ func TestThePingStopsWithTheLink(t *testing.T) {
 	}
 	for name, end := range ends {
 		t.Run(name, func(t *testing.T) {
-			l, _, _, done := pingPeer(t, Options{PingEvery: 10 * time.Millisecond}, true)
+			// An hour between pings: no tick ever comes, so the only thing that can
+			// end the loop is the end of the link itself. With a short interval the
+			// loop ends on its own at the next tick, because the ping of a dead
+			// link fails -- and the mutant that forgets to stop it goes unseen.
+			// No reader either: the reader of a link ends it with drop() after a
+			// failed read, which would stop the loop through the back door.
+			l, _, _, done := pingPeer(t, Options{PingEvery: time.Hour}, true)
 			defer done()
-			readLink(l)
 			time.Sleep(30 * time.Millisecond)
 			select {
 			case <-l.live.Done():
