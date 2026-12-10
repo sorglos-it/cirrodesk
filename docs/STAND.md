@@ -131,15 +131,15 @@ das Blatt gibt den Stand vom 24.10. wieder und nennt dort noch `Updater: nil`.
    Den Fall berichtigt #339, Meldung und Eingabe zeigt `tools/ci-fuzz.sh` seit #338; der Lauf
    47732072200 auf `01a43354` war mit allen vier Fuzz-Teilen grün.
 4. **Offen:** U48 (#381), der echte 1205 (#384),
-   der Rest von U7 samt `rights.Check` (#385), U34 (#386), U50 (#387), U46 samt U53 und P382-2 (#388), der Selbsttest
-   von `config-test.php` (#389) und A31 Schritt 4 (#390).
-   **Danach:** der API-Teil von U49 (cd-dbknoten); U52 (cd-wire, nach U48); U54 (cd-migrate, erst der Plan, gebaut nach #385); U51 (cd-zaehler, nach U34). Seit der
+   U34 (#386), U50 (#387) und A31 Schritt 4 (#390).
+   **Danach:** der API-Teil von U49 (cd-dbknoten); U52 (cd-wire, nach U48); U54 (cd-migrate, erst der Plan); U51 (cd-zaehler, nach U34). Seit der
    Fassung vor `25eb0635` in `main`: U38 (#357), U24, U25 und S12 (#354), A22 (3)
    und (4) samt U31 (2) (#348), U41 (#361), U39 (#359), U26 (#363), die letzte Prüfung in `pin.sh` (#364),
    A31 Schritt 2b (#360), das HTML-Verbot (#367), U42 (#358), U36 und U45 (#356), der Temp-Ordner für
    `config-test.php` (#366), die Diagnosezeile für U28 (#365), U44 (#368), die Mindestzahl des MariaDB-Jobs (#370), U40 (#369), U23 (#372, #375), U43 (#373), U32 (#371), U29 (#377), der Fall zur
-   Diagnosezeile von U28 (#376), U47 (#382), jede PHP-Warnung macht `config-test` rot (#378), A31 Schritt 3 (#379) und
-   die Notizen mit App nur an Verwalter (#380).
+   Diagnosezeile von U28 (#376), U47 (#382), jede PHP-Warnung macht `config-test` rot (#378), A31 Schritt 3 (#379),
+   die Notizen mit App nur an Verwalter (#380), U46 samt U53 und P382-2 (#388), der Rest von U7 samt `rights.Check`
+   (#385) und der Selbsttest von `config-test.php` (#389).
 5. **Ohne Thomas baubar:** die Liste am Ende von [`was-fehlt.md`](was-fehlt.md), Abschnitt „Stand am
    06.12.2026", nach Teilen geordnet. **Erst nachsehen, dann anfangen** — eine Zeile kann längst zu
    sein.
