@@ -56,6 +56,7 @@
       cut: "Die Verbindung wurde abgeschnitten.",
       again: "Zum Weiterarbeiten das Fenster schließen und neu öffnen.",
       idle: "Nach langer Untätigkeit beendet.",
+      busy: "Die App ist gerade belegt: Ein anderer Schritt hält sie.",
       input: "Eingabe",
       bar: "Sondertasten", ctrlc: "Strg+C",
       up: "Pfeil hoch", down: "Pfeil runter", left: "Pfeil links", right: "Pfeil rechts",
@@ -67,6 +68,7 @@
       cut: "The connection was cut off.",
       again: "To carry on, close the window and open it again.",
       idle: "Ended after a long time without activity.",
+      busy: "The app is busy: another step is holding it.",
       input: "Input",
       bar: "Special keys", ctrlc: "Ctrl+C",
       up: "Arrow up", down: "Arrow down", left: "Arrow left", right: "Arrow right",
@@ -78,6 +80,7 @@
       cut: "La connexion a été coupée.",
       again: "Pour continuer, veuillez fermer la fenêtre et la rouvrir.",
       idle: "Terminé après une longue période d'inactivité.",
+      busy: "L'app est occupée : une autre opération la retient.",
       input: "Saisie",
       bar: "Touches spéciales", ctrlc: "Ctrl+C",
       up: "Flèche haut", down: "Flèche bas", left: "Flèche gauche", right: "Flèche droite",
@@ -89,6 +92,7 @@
       cut: "La connessione è stata interrotta.",
       again: "Per continuare, chiudi la finestra e riaprila.",
       idle: "Terminato dopo un lungo periodo di inattività.",
+      busy: "L'app è occupata: un'altra operazione la sta usando.",
       input: "Immissione",
       bar: "Tasti speciali", ctrlc: "Ctrl+C",
       up: "Freccia su", down: "Freccia giù", left: "Freccia sinistra", right: "Freccia destra",
@@ -100,6 +104,7 @@
       cut: "La conexión se ha cortado.",
       again: "Para continuar, cierre la ventana y vuelva a abrirla.",
       idle: "Finalizado tras mucho tiempo sin actividad.",
+      busy: "La app está ocupada: otro paso la está usando.",
       input: "Entrada",
       bar: "Teclas especiales", ctrlc: "Ctrl+C",
       up: "Flecha arriba", down: "Flecha abajo", left: "Flecha izquierda", right: "Flecha derecha",
@@ -791,6 +796,9 @@
       // was cut, and no alarm has to announce it.
       if (status === "ok") say(T.ended);
       else if (code === "E_IDLE") say(T.idle + " " + T.again);
+      // E_BUSY: another step holds the app, and its container was never
+      // started (U52). Nothing was cut either.
+      else if (code === "E_BUSY") say(T.busy + " " + T.again);
       else {
         say(T.again);
         fail(reason(said));

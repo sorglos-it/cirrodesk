@@ -495,7 +495,7 @@ const (
 	// its retries, another API holds the step, or another step on this
 	// machine holds the app or the backup when it is to be activated,
 	// deactivated, removed, backed up or restored (U48); an app channel to a
-	// held app answers E_UNREACHABLE (U52). Nothing is broken and the same
+	// held app ends end to end with E_BUSY (U52). Nothing is broken and the same
 	// request may work in a moment; the HTTP answer is 503 with
 	// Retry-After, a CLOSE carries none. Before P9 such a step read as
 	// E_UNREACHABLE or E_INTERNAL, so a busy database looked like a dead one

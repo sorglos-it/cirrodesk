@@ -220,6 +220,23 @@ test("a terminal that ended for being idle says so, and raises no alarm", async 
   await expect(t.input).toBeDisabled();
 });
 
+test("a terminal whose app another step holds says so, and raises no alarm", async ({ shell }) => {
+  // E_BUSY: a restore, an activation or a removal holds the app, and the
+  // controller started nothing (U52). Nothing was cut, so the app says what
+  // is the matter and how to go on, not "abgeschnitten".
+  await shell.evaluate(() => {
+    window.__cdTest.terminalCut = true;
+    window.__cdTest.terminalSaid = "Gerade belegt. Bitte in einem Moment erneut versuchen.";
+    window.__cdTest.terminalCode = "E_BUSY";
+  });
+  const t = await terminal(shell);
+  await expect(t.frame.locator(".hint")).toHaveText(
+    "Die App ist gerade belegt: Ein anderer Schritt hält sie. Zum Weiterarbeiten das Fenster schließen und neu öffnen.");
+  await expect(t.frame.getByRole("alert")).toHaveCount(0);
+  await expect(t.frame.locator("body")).not.toContainText("abgeschnitten");
+  await expect(t.input).toBeDisabled();
+});
+
 test("a stream that ends with ok is not an error", async ({ shell }) => {
   // The other half of the case above, and the one that makes it able to fail:
   // the app must not cry "cut" at every ending. Strg+D on an empty line goes
