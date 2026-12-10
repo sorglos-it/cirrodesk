@@ -564,6 +564,12 @@ aus der Vertrauensliste. Die Shell findet den Controller in `core.DesktopApp` (F
   `deactivate`, `uninstall`, `delete-data`, `install`, `migrate`), diese immer mit Aufgabe
   (`core.ShellOpens`); `stage`, `license` und `cd.users/controller/trust` öffnet nur die API,
   ohne Benutzer, und lehnt ein OPEN der Shell dafür mit `E_FORBIDDEN` ab.
+- **Entfernen läuft zu Ende** (`deactivate`, `uninstall`, `delete-data`): Hält der Controller die
+  App, läuft das Entfernen zu Ende, auch wenn sein Kanal vorher endet, und spätestens nach
+  `core.RemoveWait` (20 min) ist es vorbei. Wird es erst nach dem Ende des Kanals fertig oder
+  bleibt es dann an einem Schritt stehen, sagt der Controller das den Verwaltern mit einer Notiz
+  (`notify`, Feld `app`). Die Aktion noch einmal auszulösen bringt die Übersicht der API in Ordnung
+  und setzt fort, wo das Entfernen stehen blieb (U46).
 - **`transfer` mit Aufgabe** (`activate`): Die Shell schickt nach der ersten GRANT sofort EOF und
   keine DATA (sonst `E_PROTOCOL`). Die API schreibt auf der Tunnel-Strecke selbst den Kopf
   `core.Transfer` und die Datei, dann EOF; dort gilt `MaxIn`. Ergebnis und CLOSE des Controllers

@@ -27,6 +27,7 @@ import (
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/serve"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/state"
 	"github.com/sorglos-it/cirrodesk/shared/config"
+	"github.com/sorglos-it/cirrodesk/shared/core"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi/memstore"
 	"github.com/sorglos-it/cirrodesk/shared/enc"
@@ -1251,4 +1252,32 @@ type brokenRead struct {
 
 func (b brokenRead) BlobGet(context.Context, string, string) (dbapi.Blob, error) {
 	return dbapi.Blob{}, b.err
+}
+
+// The notice of a removal that outlived its channel (install.Deps.Notify)
+// goes out on the tunnel as notify, through the Reporter of the server; an
+// installer without one says nothing.
+func TestTheNoticesOfARemovalGoOutOnTheTunnel(t *testing.T) {
+	var sent []core.Notice
+	var types []string
+	rep := NewReporter(ReportConfig{Send: func(typ string, body any) error {
+		types = append(types, typ)
+		n, _ := body.(core.Notice)
+		sent = append(sent, n)
+		return nil
+	}})
+	i := installer{cfg: &config.Controller{}, version: "1.2.3", report: rep}
+	d := i.removing(t.Context(), nil, nil)
+	if d.Notify == nil {
+		t.Fatal("a removal of an installer with a reporter says nothing")
+	}
+	d.Notify("info", "Fertig.", "org.sorglos.notes")
+	want := core.Notice{Level: "info", Text: "Fertig.", App: "org.sorglos.notes"}
+	if !slices.Equal(types, []string{wire.CtlNotify}) || !slices.Equal(sent, []core.Notice{want}) {
+		t.Fatalf("sent %v %+v, want one notify %+v", types, sent, want)
+	}
+	i.report = nil
+	if i.removing(t.Context(), nil, nil).Notify != nil {
+		t.Fatal("an installer without a reporter has a Notify")
+	}
 }

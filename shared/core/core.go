@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/sorglos-it/cirrodesk/shared/enc"
 	"github.com/sorglos-it/cirrodesk/shared/session"
@@ -75,6 +76,24 @@ const (
 	// to the same walls as the install it comes before (P7 (a)).
 	ActMigrate = "migrate"
 )
+
+// RemoveWait is how long a removal (ActDeactivate, ActUninstall,
+// ActDeleteData) can take at most on the controller: it runs to its end even
+// after its channel did (U46), and the API waits this long for its answer
+// (U49). Not measured; it is the sum of the controller's own deadlines with a
+// margin:
+//
+//   - seven steps of 2 min each (install.stepWait): Running, Stop, the stop
+//     after a cgroup kill (U53), rm, rmi, DropData, DropUser;
+//   - the grace over the cgroup, runtime.StopGrace (10 s);
+//   - the rest of runtime's own bounds, about 15 s: the kill behind each stop
+//     (2 x 5 s), the wait for an empty cgroup, and waitDelay of every call
+//     that runs into its deadline;
+//
+// together 14 min 25 s. The margin of more than 5 min is for the database of
+// the controller, whose calls have no deadline of their own, and the tunnel.
+// install.TestTheDeadlinesOfARemovalStayUnderRemoveWait holds the sum under it.
+const RemoveWait = 20 * time.Minute
 
 // What the opener of a FlowIn channel may send (Action.MaxIn).
 const (

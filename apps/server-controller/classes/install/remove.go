@@ -14,12 +14,24 @@
 // All three hold the app (Deps.Guard) for their whole length, the same lock an
 // activation, an update, a restore and the start of a container by an app
 // channel take. Held by somebody else, they change nothing and answer ErrBusy.
+//
+// ONCE THEY HOLD IT, they run to the end even if their channel ends first
+// (U46): the API gives up after relay.CallTimeout, and a removal cut off
+// there would leave a row that says inactive, a container, an image or a
+// runtime directory that nobody sees, until an admin happens to try again.
+// The task is signed and stands; the 50 s are the patience of the caller,
+// not a no of the admin. Every step that waits on something outside this
+// program has a deadline of its own (stepWait), so a podman that hangs costs
+// that step and not the ones after it; core.RemoveWait is the sum. What
+// finishes or stops after the channel ended is told to the admins (outlived),
+// since its answer reaches nobody.
 package install
 
 import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/access"
 	"github.com/sorglos-it/cirrodesk/apps/server-controller/classes/runtime"
@@ -46,7 +58,7 @@ var ErrNotFound = errors.New("install: no such app on this controller")
 // answers ok. An app this controller has no installed row of is ErrNotFound:
 // there is nothing to deactivate, and a row that only keeps data (Version "")
 // is no installed app.
-func (m *Manager) Deactivate(ctx context.Context, d access.Decision) ([]byte, error) {
+func (m *Manager) Deactivate(ctx context.Context, d access.Decision) (_ []byte, err error) {
 	app, _, err := m.removal(d, core.ActDeactivate)
 	if err != nil {
 		return nil, err
@@ -55,6 +67,9 @@ func (m *Manager) Deactivate(ctx context.Context, d access.Decision) ([]byte, er
 	if err != nil {
 		return nil, err
 	}
+	ch := ctx
+	ctx = context.WithoutCancel(ctx)
+	defer func() { m.outlived(ch, app, core.ActDeactivate, err) }()
 	defer release()
 	row, err := m.d.State.App(ctx, app)
 	if errors.Is(err, dbapi.ErrNotFound) || (err == nil && row.Version == "") {
@@ -90,7 +105,7 @@ func (m *Manager) Deactivate(ctx context.Context, d access.Decision) ([]byte, er
 // repeat after a failure between the row and the user finds exactly that.
 // With KeepData and no row there is nothing to keep a record of, and nothing is
 // touched.
-func (m *Manager) Uninstall(ctx context.Context, d access.Decision) ([]byte, error) {
+func (m *Manager) Uninstall(ctx context.Context, d access.Decision) (_ []byte, err error) {
 	app, keep, err := m.removal(d, core.ActUninstall)
 	if err != nil {
 		return nil, err
@@ -99,6 +114,9 @@ func (m *Manager) Uninstall(ctx context.Context, d access.Decision) ([]byte, err
 	if err != nil {
 		return nil, err
 	}
+	ch := ctx
+	ctx = context.WithoutCancel(ctx)
+	defer func() { m.outlived(ch, app, core.ActUninstall, err) }()
 	defer release()
 	row, err := m.d.State.App(ctx, app)
 	found := err == nil
@@ -118,7 +136,7 @@ func (m *Manager) Uninstall(ctx context.Context, d access.Decision) ([]byte, err
 	// Borne and not fatal, as in setUp: a container that is not there is an
 	// error of the engine (runtime.Engine.Remove), and an app without services
 	// never had one.
-	_ = m.d.Engine.Remove(ctx, name)
+	_ = within(ctx, func(ctx context.Context) error { return m.d.Engine.Remove(ctx, name) })
 	m.dropImage(ctx, app, name, row, found)
 	if err := m.d.Sys.DropRun(name); err != nil {
 		return nil, m.gone(app, core.ActUninstall, stepRun, err)
@@ -134,7 +152,8 @@ func (m *Manager) Uninstall(ctx context.Context, d access.Decision) ([]byte, err
 	}
 	// The size is a report on what stays, not a step of the removal: one
 	// that cannot be measured is said, and the uninstall stands with 0, not
-	// measured, in the row and in the answer (core.UninstallResult).
+	// measured, in the row and in the answer (core.UninstallResult). It needs
+	// no stepWait: runtime.KeptSize bounds itself (15 s).
 	size, err := m.d.Sys.KeptSize(ctx, app)
 	if err != nil {
 		m.log().Warn("the size of the data an uninstalled app keeps could not be measured",
@@ -186,7 +205,9 @@ func (m *Manager) dropImage(ctx context.Context, app, name string, row dbapi.App
 			"app", app)
 		return
 	}
-	if err := m.d.Engine.RemoveImage(ctx, name, row.Image); err != nil {
+	if err := within(ctx, func(ctx context.Context) error {
+		return m.d.Engine.RemoveImage(ctx, name, row.Image)
+	}); err != nil {
 		m.log().Warn("the image of an uninstalled app could not be removed and stays in the store of its user",
 			"app", app, "image", row.Image, "reason", reasonFor(err))
 	}
@@ -198,7 +219,7 @@ func (m *Manager) dropImage(ctx context.Context, app, name string, row dbapi.App
 //
 // No row is ok, and what is left under its data directory and its user go all
 // the same, for the reason Uninstall gives.
-func (m *Manager) DeleteData(ctx context.Context, d access.Decision) ([]byte, error) {
+func (m *Manager) DeleteData(ctx context.Context, d access.Decision) (_ []byte, err error) {
 	app, _, err := m.removal(d, core.ActDeleteData)
 	if err != nil {
 		return nil, err
@@ -207,6 +228,9 @@ func (m *Manager) DeleteData(ctx context.Context, d access.Decision) ([]byte, er
 	if err != nil {
 		return nil, err
 	}
+	ch := ctx
+	ctx = context.WithoutCancel(ctx)
+	defer func() { m.outlived(ch, app, core.ActDeleteData, err) }()
 	defer release()
 	row, err := m.d.State.App(ctx, app)
 	if err != nil && !errors.Is(err, dbapi.ErrNotFound) {
@@ -215,7 +239,11 @@ func (m *Manager) DeleteData(ctx context.Context, d access.Decision) ([]byte, er
 	if err == nil && row.Version != "" {
 		return nil, ErrForbidden
 	}
-	if running, err := m.d.Engine.Running(ctx, runtime.UserName(app)); err == nil && running {
+	var running bool
+	if err := within(ctx, func(ctx context.Context) (err error) {
+		running, err = m.d.Engine.Running(ctx, runtime.UserName(app))
+		return err
+	}); err == nil && running {
 		return nil, ErrForbidden
 	}
 	// What an earlier life of the container left in its cgroup ends before
@@ -234,13 +262,13 @@ func (m *Manager) DeleteData(ctx context.Context, d access.Decision) ([]byte, er
 // leaves the row and the user, a failure after the row leaves a user with
 // nothing, and neither is data without a row or a row without a user.
 func (m *Manager) purge(ctx context.Context, app, act string) error {
-	if err := m.d.Sys.DropData(ctx, app); err != nil {
+	if err := within(ctx, func(ctx context.Context) error { return m.d.Sys.DropData(ctx, app) }); err != nil {
 		return m.gone(app, act, stepData, err)
 	}
 	if err := m.d.State.DeleteApp(ctx, app); err != nil && !errors.Is(err, dbapi.ErrNotFound) {
 		return m.gone(app, act, stepRow, err)
 	}
-	if err := m.d.Sys.DropUser(ctx, app); err != nil {
+	if err := within(ctx, func(ctx context.Context) error { return m.d.Sys.DropUser(ctx, app) }); err != nil {
 		return m.gone(app, act, stepUser, err)
 	}
 	return nil
@@ -321,32 +349,111 @@ func (m *Manager) hangup(app string) {
 // The warning comes only where tasks were there: the cgroup after a boot is
 // empty, and that is said by nobody.
 //
-// Known and not handled here: after a cgroup.kill podman's own record says
-// running until its next stop, which fails (125, "conmon exited
-// prematurely") and only then sets it to exited. So the rm of an uninstall
-// right after this fails once, and so does the Stop of the next Activate; a
-// second try goes through. Tasks that go on SIGTERM leave podman's record
-// right. Measured on 07.12.2026 in WSL with podman 5.4.2.
+// After a cgroup.kill that met tasks, podman's own record still says running
+// until its next stop, which fails (125, "conmon exited prematurely") and only
+// then sets it to exited (measured on 07.12.2026 in WSL with podman 5.4.2,
+// cd-sicherung). Left so, the rm of an uninstall right after this fails, and
+// so does the Stop of the next Activate. So halt gives podman that stop at
+// once (U53), and its failure is the expected one and goes unsaid: all it is
+// for is the record. Tasks that went on SIGTERM leave the record right, and
+// the stop then finds a container that exited and answers at once; it runs
+// all the same, since TermCgroup cannot say which of the two it was.
+//
+// Every call to podman has a deadline of its own (stepWait): Running, Stop
+// and the stop after the kill. Stop bounds its own kill (runtime.Podman.Stop),
+// TermCgroup and EndCgroup bound themselves.
 func (m *Manager) halt(ctx context.Context, app string) error {
 	name := runtime.UserName(app)
-	running, err := m.d.Engine.Running(ctx, name)
+	var running bool
+	err := within(ctx, func(ctx context.Context) (err error) {
+		running, err = m.d.Engine.Running(ctx, name)
+		return err
+	})
 	if err == nil && running {
-		err = m.d.Engine.Stop(ctx, name)
+		err = within(ctx, func(ctx context.Context) error { return m.d.Engine.Stop(ctx, name) })
 	}
+	tasks := 0
 	if err != nil {
-		if n, terr := m.d.Sys.TermCgroup(name); n > 0 || terr != nil {
+		var terr error
+		if tasks, terr = m.d.Sys.TermCgroup(name); tasks > 0 || terr != nil {
 			m.log().Warn("podman did not stop the app; its tasks got SIGTERM over its cgroup, and what stayed is killed",
-				"app", app, "tasks", n, "reason", reasonFor(errors.Join(err, terr)))
+				"app", app, "tasks", tasks, "reason", reasonFor(errors.Join(err, terr)))
 		}
 	}
-	return m.d.Sys.EndCgroup(name)
+	if err := m.d.Sys.EndCgroup(name); err != nil {
+		return err
+	}
+	if tasks > 0 {
+		_ = within(ctx, func(ctx context.Context) error { return m.d.Engine.Stop(ctx, name) })
+	}
+	return nil
 }
 
-// gone writes the one line of a removal that stopped, and hands the error back.
-// Warn and not Error: nothing is taken back, and a repeat of the same task goes
-// on from here.
+// within runs one step of a removal on a deadline of its own (stepContext):
+// ctx is the one the removal runs on, which its channel can no longer end.
+func within(ctx context.Context, step func(ctx context.Context) error) error {
+	sctx, cancel := stepContext(ctx)
+	defer cancel()
+	return step(sctx)
+}
+
+// gone writes the one line of a removal that stopped, and hands the error back
+// with the step it stopped at (stopped). Warn and not Error: nothing is taken
+// back, and the same action again goes on from here. "The same action", not
+// "the same task": a task runs once (access.UseTask), so a repeat is a new one
+// the admin signs.
 func (m *Manager) gone(app, act string, at step, err error) error {
-	m.log().Warn("an app was not taken back completely; the same task again goes on from here",
+	m.log().Warn("an app was not taken back completely; the same action again goes on from here",
 		"app", app, "action", act, "step", string(at), "reason", reasonFor(err))
-	return err
+	return &stopped{at: at, err: err}
+}
+
+// stopped is the error of a removal that stopped at a step. It is the error
+// underneath to everything else (errors.Is), and the step to outlived.
+type stopped struct {
+	at  step
+	err error
+}
+
+func (s *stopped) Error() string { return s.err.Error() }
+func (s *stopped) Unwrap() error { return s.err }
+
+// actionWords and stepWords are all a notice of a removal is made of: fixed
+// German words, and never the text of an error - that can carry a path or the
+// word of a program, and the notice goes to every admin's shell.
+var (
+	actionWords = map[string]string{
+		core.ActDeactivate: "Das Abschalten",
+		core.ActUninstall:  "Das Deinstallieren",
+		core.ActDeleteData: "Das Löschen der aufgehobenen Daten",
+	}
+	stepWords = map[step]string{
+		stepRow:       "Eintrag",
+		stepContainer: "Container",
+		stepRun:       "Laufzeitordner",
+		stepData:      "Daten",
+		stepUser:      "Systembenutzer",
+	}
+)
+
+// outlived tells the admins of a removal that came to its end after its
+// channel ch had ended (Deps.Notify): its answer reached nobody, and the API
+// still shows the app as it was before. A removal that finished says so as
+// info, one that stopped at a step says the step as warn; both ask for the
+// action again, which the API needs to set its own row right and which goes on
+// from wherever this one stopped. Anything else - an error before anything
+// changed - says nothing.
+func (m *Manager) outlived(ch context.Context, app, act string, err error) {
+	if m.d.Notify == nil || ch.Err() == nil {
+		return
+	}
+	var s *stopped
+	switch {
+	case err == nil:
+		m.d.Notify("info", actionWords[act]+" ist fertig geworden, nachdem die Verbindung abgebrochen war. "+
+			"Bitte noch einmal auslösen, damit die Übersicht stimmt.", app)
+	case errors.As(err, &s):
+		m.d.Notify("warn", fmt.Sprintf("%s ist nach dem Abbruch der Verbindung beim Schritt „%s“ stehen geblieben. "+
+			"Bitte noch einmal auslösen.", actionWords[act], stepWords[s.at]), app)
+	}
 }
