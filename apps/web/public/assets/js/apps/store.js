@@ -120,6 +120,11 @@ const MODES = [[catalog.MODE_AUTO, "store.mode.auto"], [catalog.MODE_SEMI, "stor
 // What the controller has to be for an app with services to run on it.
 const ROLE_SERVICES = "services";
 
+// How long a removal may stay silent before the person is told it is still
+// running (rootTask). It only shows a sentence and ends nothing: the API waits
+// up to core.RemoveWait for the controller (U49), and so does this window.
+const STILL_RUNNING_MS = 5000;
+
 // sizeText says how much data an app left, or "" where nobody knows. keptData
 // is bytes: the controller measures the whole data directory (DataDirOf) when an
 // uninstall keeps the data, answers it in core.UninstallResult{keptData}, and the
@@ -158,6 +163,10 @@ class Store {
     this.turn = 0;
     // The app whose kept data the row is asking about (drawInstalled), "" if none.
     this.asking = "";
+    // The apps whose removal is running (rootTask): their rows keep every
+    // button off until the answer, so a second press cannot sign a second task
+    // that the controller would only refuse while the first one runs.
+    this.removing = new Set();
     // Where the keyboard lands after the next drawing (see refocus), "" if nowhere.
     this.want = "";
     this.at = TAB_APPS;
@@ -507,6 +516,7 @@ class Store {
     const box = el("div", "rows");
     for (const i of rows) {
       const r = el("div", "row instrow");
+      r.dataset.app = i.id;
       const main = el("div", "rowmain");
       // A row with no version is not an app any more: it is what uninstalling
       // with keepData left behind (the API says so with version ""). It can
@@ -559,6 +569,7 @@ class Store {
         b.addEventListener("click", () => this.remove(i));
         side.append(b);
       }
+      if (this.removing.has(i.id)) for (const x of side.querySelectorAll("button")) x.disabled = true;
       r.append(main, side);
       box.append(r);
     }
@@ -572,7 +583,7 @@ class Store {
     // this a "critical" task (core.critical), and the policy of the trust
     // list decides whether it has to be confirmed.
     const ok = await this.rootTask(A.uninstall, { app: i.id, keepData: false }, i.node,
-      t("store.inst.removed"));
+      t("store.inst.removed"), undefined, i.id);
     if (ok) {
       this.cache.installed = undefined;
       this.ctx.changed?.tell(APPS);
@@ -585,7 +596,8 @@ class Store {
   // active=false and leaves the directory where it is), so unlike remove() it
   // is not "critical" and needs nothing but the signature of the task.
   async deactivate(i) {
-    const ok = await this.rootTask(A.deactivate, { app: i.id }, i.node, t("store.inst.deactivated"));
+    const ok = await this.rootTask(A.deactivate, { app: i.id }, i.node, t("store.inst.deactivated"),
+      undefined, i.id);
     if (ok) {
       this.cache.installed = undefined;
       this.ctx.changed?.tell(APPS);
@@ -600,7 +612,8 @@ class Store {
   // question gone, so a second press is a new question and never a repeat.
   async wipe(i) {
     this.asking = "";
-    const ok = await this.rootTask(A.deleteData, { app: i.id }, i.node, t("store.inst.wiped"));
+    const ok = await this.rootTask(A.deleteData, { app: i.id }, i.node, t("store.inst.wiped"),
+      undefined, i.id);
     if (ok) this.cache.installed = undefined;
     // Gone: the list starts again at its first button. Refused: the row is
     // still there and its button is where it was.
@@ -1044,9 +1057,24 @@ class Store {
   // `refused` names the sentence for a refusal that has none of its own
   // (E_FORBIDDEN keeps store.node.noroot): migrateFirst needs one that says the
   // install did not start.
-  async rootTask(action, params, node, done, refused = "store.node.refused") {
+  //
+  // `removing` names the app of a removal (uninstall, deactivate,
+  // delete-data), "" for every other task. A removal may take minutes: the
+  // controller runs it to its end and the API waits up to core.RemoveWait for
+  // the answer (U49). So its row is locked until the answer, a sentence says
+  // after a few seconds that it is still running, and an answer that never
+  // came (E_TIMEOUT, or the connection gone) does not say "refused, try
+  // again": the removal may well be going on, and a repeat is only needed if
+  // the app is still there once it is over.
+  async rootTask(action, params, node, done, refused = "store.node.refused", removing = "") {
     const signed = await this.signedTask(action, params, node);
     if (signed === null) return false;
+    let slow = 0;
+    if (removing !== "") {
+      this.removing.add(removing);
+      this.lockRow(removing, true);
+      slow = setTimeout(() => this.say("info", t("store.inst.stillrunning")), STILL_RUNNING_MS);
+    }
     try {
       // With a task the OPEN carries no params of its own: only the signed
       // ones count.
@@ -1062,6 +1090,12 @@ class Store {
       // the general sentence below.
       if (e?.code === CODES.FORBIDDEN) {
         this.say("error", t("store.node.noroot"));
+        return false;
+      }
+      if (removing !== "" && (e?.code === CODES.TIMEOUT || e?.code === CODES.UNREACHABLE)) {
+        // The list is read anew next time: what it shows may be over.
+        this.cache.installed = undefined;
+        this.say("error", t("store.inst.maybestill"));
         return false;
       }
       // THE SENTENCE OF THE SERVER, WHERE IT HAS ONE, and it is marked as
@@ -1080,9 +1114,25 @@ class Store {
       this.say("error", t(refused) +
         (serverSays(e) === "" ? "" : " " + t("store.node.says", { text: serverSays(e) })));
       return false;
+    } finally {
+      if (removing !== "") {
+        clearTimeout(slow);
+        this.removing.delete(removing);
+        this.lockRow(removing, false);
+      }
     }
     this.say("info", done);
     return true;
+  }
+
+  // lockRow switches the buttons of the row of app off or on again, at once
+  // and without drawing the list anew (drawInstalled keeps them off while
+  // this.removing names the app).
+  lockRow(app, off) {
+    for (const r of this.panel.querySelectorAll(".instrow")) {
+      if (r.dataset.app !== app) continue;
+      for (const x of r.querySelectorAll("button")) x.disabled = off;
+    }
   }
 
   // signedTask signs the action and, where the trust list asks for it, gets

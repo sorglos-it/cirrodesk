@@ -2,5 +2,7 @@
   "store.upd.needsmigration": "In attesa del server di database",
   "store.upd.nomigrate": "Il server di database non ha ancora pronta questa versione. Riprova più tardi.",
   "store.upd.migrated": "Il database è aggiornato.",
-  "store.upd.migratefailed": "Non è stato possibile aggiornare il database. La nuova versione non è stata installata. Riprova."
+  "store.upd.migratefailed": "Non è stato possibile aggiornare il database. La nuova versione non è stata installata. Riprova.",
+  "store.inst.stillrunning": "Il computer ci sta ancora lavorando. Può richiedere alcuni minuti; la panoramica sarà corretta appena avrà finito.",
+  "store.inst.maybestill": "Il computer non ha risposto. Forse sta ancora lavorando; la panoramica sarà corretta appena avrà finito. Riprova solo se nel frattempo non è cambiato nulla."
 }
