@@ -153,6 +153,13 @@ test("a list that changes while a button at the menu's foot has the focus leaves
   await expect(shell.locator("#smtotp")).toBeFocused();
 });
 
+test("a list that changes while the menu is open keeps the keyboard on the same tile, not the first", async ({ shell }) => {
+  await shell.getByRole("button", { name: "Start" }).click();
+  await shell.getByRole("menuitem", { name: "Terminal", exact: true }).focus();
+  await swapList(shell, KEPT_IDS);
+  await expect(shell.getByRole("menuitem", { name: "Terminal", exact: true })).toBeFocused();
+});
+
 test("Escape closes the start menu from wherever the focus sits in it", async ({ shell }) => {
   for (const focus of ["#smsearch", "#smlist .smitem", "#smfoot button"]) {
     await shell.getByRole("button", { name: "Start" }).click();
