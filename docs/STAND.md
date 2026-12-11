@@ -1,9 +1,13 @@
 # Stand: CirroDesk
 
-**Zuletzt aktualisiert:** 11.12.2026 · gemessen am 11.12.2026 an `origin/main` **`20b741be`** (Merge
-von PR #397, 2364 Commits)
+**Zuletzt aktualisiert:** 11.12.2026 · gemessen am 11.12.2026 an `origin/main` **`4d645708`** (Merge
+von PR #405, 2369 Commits)
 
-> **Die Fassung davor beschrieb `25285061`** (11.12.2026, PR #404, Zug 58). Seitdem kamen drei Pull Requests nach
+> **Die Fassung davor beschrieb `20b741be`** (11.12.2026, PR #406, Zug 59). Seitdem kamen zwei Pull Requests nach
+> `main`: #406 mit der Fassung davor und im Zug 60b #405 (U28, zwei Diagnosezeilen im Mock). Zug 60 mit #403 und
+> #405 war rot und ist nicht zusammengeführt.
+>
+> **Die Fassung vor `20b741be` beschrieb `25285061`** (11.12.2026, PR #404, Zug 58). Seitdem kamen drei Pull Requests nach
 > `main`: #404 mit der Fassung davor, im Zug 59 #401 und #397. Was sie geschlossen haben, steht in
 > [`was-fehlt.md`](was-fehlt.md) bei U7 (K384-1, K401-1) und U49.
 >
@@ -63,10 +67,10 @@ ist es noch nicht** — was fehlt, steht in [`was-fehlt.md`](was-fehlt.md).
 
 | Was | Stand am 06.12.2026 | Gemessen mit |
 |---|---|---|
-| `main` | `20b741be`, 2364 Commits | `git rev-list --count origin/main` |
-| Offene Pull Requests | außer dem, der diese Fassung bringt, **zwei:** #403 (A31 Schritt 5a, cd-u19; grün, Anker, Store und Signatur frei vom Koordinator, die Web-Prüfung von cd-web-klein läuft) und #405 (U28, zwei Diagnosezeilen im Mock, cd-web-terminal; Prüfer cd-tools und der Koordinator) | `gh pr list -R sorglos-it/cirrodesk` |
-| Zuletzt zusammengeführt | am 11.12. #404 und Zug 59 (#401, #397); davor am 10.12. Zug 57b (#402, #396), #400 und am 11.12. Zug 58 (#398, #399); davor am 10.12. Zug 55 (#391, #392, #384), #394 und Zug 56 (#393, #395); davor am 10.12. Zug 52 (#378, #379, #380), #383, Zug 53 (#388, #385, #389) und Zug 54 (#387, #386, #390, #381); davor am 07.12. Zug 47 (#369), Zug 48 (#372, #375), #374 und Zug 49 (#373), am 10.12. Zug 50 (#371, #377, #376) und Zug 51 (#382); davor Zug 43 (#357, #354, #348, #361), Zug 44 (#359, #363, #364), #362, Zug 45 (#360, #367) und Zug 46 (#358, #356, #366, #365, #368, #370); davor Zug 40 (#350, #349, #352), Zug 41 (#337, #353), #351 und Zug 42 (#355); davor am 07.12. #308, #336, #339, #338, #341, #345, #344, #314, Zug 38 (#340, #342, #343, #347) und Zug 39 (#346); davor #330 und #335 in der Nacht zum 07.12., #264–#334 am 06.12. (#322 über #329), #263 am 02.12., #243–#262 am 19. und 20.11. | `gh pr list --state merged` |
-| Prüfung auf GitHub | Zug 59 (Lauf 48774739399, Zweig `zug-59`, Kopf `cddcba3d`, Versuch 1) prüfte den Baum `262b5a34`, den `20b741be` hat. **Alle zehn Jobs grün**, die Fuzz-Teile laufen dort nicht; jeder Go-Job lief mit go1.27.5, und `govulncheck` meldet „No vulnerabilities found“. Go: 4555 Fälle, 37 übersprungen; mit `-race` 4412, 37 übersprungen; als root 1561, 9 übersprungen, die sechs Pflichtfälle liefen („must run: 6 listed, 0 did not pass“); im normalen Job liefen die acht Pflichtfälle aus `tools/ci-must-run-user.txt` („must run: 8 listed, 0 did not pass“); MariaDB 22; im Selbsttest des Zählwerks 23 Mutanten tot, 2 Kontrollen lebendig. Web: chromium 744, firefox 739, webkit 734 von 752 Fällen bestanden, je 0 rot, kein Flattern. Der Lauf auf `main` `25285061` (48766884149) war in allen 14 Jobs grün. Der auf `fa823d7f` (48772645367, nach #404) war rot: WebKit hatte einen flatternden Fall, `shell/world.spec.js:1253`, mit dem Muster aus U28 (30,7 s Stille bei `php -S`). Der auf `20b741be` (48777588604) lief noch, als diese Fassung entstand | `gh run view 48774739399`, Job-Logs |
+| `main` | `4d645708`, 2369 Commits | `git rev-list --count origin/main` |
+| Offene Pull Requests | außer dem, der diese Fassung bringt, **einer:** #403 (A31 Schritt 5a, cd-u19; Anker, Store und Signatur frei vom Koordinator, Web-FREI von cd-web-klein; in Arbeit ist die Pflicht P403-1 nach dem roten Zug 60) | `gh pr list -R sorglos-it/cirrodesk` |
+| Zuletzt zusammengeführt | am 11.12. #406 und Zug 60b (#405); davor am 11.12. #404 und Zug 59 (#401, #397); davor am 10.12. Zug 57b (#402, #396), #400 und am 11.12. Zug 58 (#398, #399); davor am 10.12. Zug 55 (#391, #392, #384), #394 und Zug 56 (#393, #395); davor am 10.12. Zug 52 (#378, #379, #380), #383, Zug 53 (#388, #385, #389) und Zug 54 (#387, #386, #390, #381); davor am 07.12. Zug 47 (#369), Zug 48 (#372, #375), #374 und Zug 49 (#373), am 10.12. Zug 50 (#371, #377, #376) und Zug 51 (#382); davor Zug 43 (#357, #354, #348, #361), Zug 44 (#359, #363, #364), #362, Zug 45 (#360, #367) und Zug 46 (#358, #356, #366, #365, #368, #370); davor Zug 40 (#350, #349, #352), Zug 41 (#337, #353), #351 und Zug 42 (#355); davor am 07.12. #308, #336, #339, #338, #341, #345, #344, #314, Zug 38 (#340, #342, #343, #347) und Zug 39 (#346); davor #330 und #335 in der Nacht zum 07.12., #264–#334 am 06.12. (#322 über #329), #263 am 02.12., #243–#262 am 19. und 20.11. | `gh pr list --state merged` |
+| Prüfung auf GitHub | Zug 60b (Lauf 48784631977, Zweig `zug-60b`, Kopf `3ea7e6f4`, Versuch 1) prüfte den Baum `1dda133b`, den `4d645708` hat. **Alle zehn Jobs grün**, die Fuzz-Teile laufen dort nicht; jeder Go-Job lief mit go1.27.5, und `govulncheck` meldet „No vulnerabilities found“. Go: 4555 Fälle, 37 übersprungen; mit `-race` 4412, 37 übersprungen; als root 1561, 9 übersprungen, die sechs Pflichtfälle liefen („must run: 6 listed, 0 did not pass“); im normalen Job liefen die acht Pflichtfälle aus `tools/ci-must-run-user.txt` („must run: 8 listed, 0 did not pass“); MariaDB 22; im Selbsttest des Zählwerks 23 Mutanten tot, 2 Kontrollen lebendig. Web: chromium 748, firefox 743, webkit 738 von 756 Fällen bestanden, je 0 rot, kein Flattern. Zug 60 (Lauf 48781550549, #403 und #405, Kopf `737d82ea`) war rot und ist nicht zusammengeführt: Firefox 742 bestanden, 13 übersprungen, 1 flatternd (`shell/desktop-keyboard.spec.js:53`, siehe A31 in [`was-fehlt.md`](was-fehlt.md)); die übrigen Jobs hatten dieselben Go-Zahlen und waren grün. Der Lauf auf `main` `20b741be` (48777588604) war in allen 14 Jobs grün, mit den vier Fuzz-Teilen. Der auf `eb723c31` (48784546474, nach #406, nur `docs/`) brach ab, weil der Merge von #405 in derselben Concurrency-Gruppe folgte; 13 Jobs waren bis dahin grün. Der auf `4d645708` (48787509347) lief noch, als diese Fassung entstand | `gh run view 48784631977`, Job-Logs |
 | Veröffentlicht | 0.2.0 (19.10.), 0.2.1 und **0.2.2** (beide 23.10.) | `gh release list` |
 | Entscheidungsbuch | bis **Punkt 102** | [`vertraege-v1.2.md`](vertraege-v1.2.md) |
 | Playwright (Web-Prüfsatz) | **1.65.0** seit #192 (09.11.2026). Der Sprung von 1.55.1 machte aus rund 290 übersprungenen Fällen je Engine gemessene. Für Firefox belegt, warum: Firefox 141 (zu 1.55.1) warf bei `exportKey("jwk")` eines Ed25519-Schlüssels `OperationError`, Firefox 159 (zu 1.65.0) nicht | `apps/web/tests/package-lock.json`; Nachricht von `681d4880` (#192) |
@@ -147,10 +151,11 @@ das Blatt gibt den Stand vom 24.10. wieder und nennt dort noch `Updater: nil`.
 3. **`FuzzUnpack` auf `main` (A33): erledigt.** Es war nur das Aufräumen des Falls, kein Ausbruch.
    Den Fall berichtigt #339, Meldung und Eingabe zeigt `tools/ci-fuzz.sh` seit #338; der Lauf
    47732072200 auf `01a43354` war mit allen vier Fuzz-Teilen grün.
-4. **Offen:** A31 Schritt 5a (#403) und die zwei Diagnosezeilen im Mock für U28 (#405).
+4. **Offen:** A31 Schritt 5a (#403) mit der Pflicht P403-1, danach Zug 61.
    **Danach:** A31 Schritt 5b (cd-u19, Plan frei); ob `toolchain` in `go.mod` auf go1.27.5 steigt (Thomas).
-   **Partner-Sitzungen:** nach `#a` geschlossen sind cd-doku, cd-wire, cd-zaehler und cd-web-apache; als Nächste
-   cd-db, cd-dbknoten und cd-web-teilfehlt; cd-ctl und cd-migrate warten auf Thomas. Seit der
+   **Partner-Sitzungen:** nach `#a` geschlossen sind cd-doku, cd-wire, cd-zaehler, cd-web-apache, cd-db, cd-dbknoten,
+   cd-web-teilfehlt, cd-tools und cd-web-terminal (alle seine Zweige sind in `main`: #365, #376, #395, #398, #405); cd-u19 und cd-web-klein arbeiten an P403-1
+   und danach an 5b; cd-ctl und cd-migrate warten auf Thomas. Seit der
    Fassung vor `25eb0635` in `main`: U38 (#357), U24, U25 und S12 (#354), A22 (3)
    und (4) samt U31 (2) (#348), U41 (#361), U39 (#359), U26 (#363), die letzte Prüfung in `pin.sh` (#364),
    A31 Schritt 2b (#360), das HTML-Verbot (#367), U42 (#358), U36 und U45 (#356), der Temp-Ordner für
@@ -159,7 +164,7 @@ das Blatt gibt den Stand vom 24.10. wieder und nennt dort noch `Updater: nil`.
    die Notizen mit App nur an Verwalter (#380), U46 samt U53 und P382-2 (#388), der Rest von U7 samt `rights.Check`
    (#385), der Selbsttest von `config-test.php` (#389), U50 (#387), U34 (#386), A31 Schritt 4 (#390), U48 (#381), die Kommentare zu wiederholten Galera-Fehlern (#391), U54 (#392), der echte 1205
    (#384), U52 (#393), K377-1, K376-1 und K376-2 (#395), Go 1.27.5 in der Linux-Prüfung (#402), U51 (#396),
-   KLEIN395-1 (#398), U55 (#399), K384-1 mit K401-1 (#401) und U49 (#397).
+   KLEIN395-1 (#398), U55 (#399), K384-1 mit K401-1 (#401), U49 (#397) und die Diagnosezeilen für U28 (#405).
 5. **Ohne Thomas baubar:** die Liste am Ende von [`was-fehlt.md`](was-fehlt.md), Abschnitt „Stand am
    06.12.2026", nach Teilen geordnet. **Erst nachsehen, dann anfangen** — eine Zeile kann längst zu
    sein.
