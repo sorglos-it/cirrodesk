@@ -444,6 +444,11 @@ func TestAnAppWithoutALicenceReachesNoContainer(t *testing.T) {
 // data being swapped or come back after a stop. It ends E_BUSY (U52).
 func TestAHeldAppIsNotStarted(t *testing.T) {
 	envHere(t)
+	// The wait for the guard (U55) over a real tunnel would cost the whole
+	// chanWait in real time; its length is TestAChannelWaitsNoLongerThanChanWait's.
+	old := chanWait
+	chanWait = 100 * time.Millisecond
+	t.Cleanup(func() { chanWait = old })
 	w := newWorld(t)
 	l := &lines{}
 	w.rebuild(func(d *Deps) {

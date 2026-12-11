@@ -213,15 +213,33 @@ function post(path, size) {
   });
 }
 
+// session.MaxRequest of shared/session, written out and not taken from
+// contracts/session.js: no case holds that copy against Go, so this number is
+// the one anchor that turns red when the mock's bound moves on its own.
+const MAX_REQUEST = 64 << 10;
+
 // K377-1: a body over session.MaxRequest is E_TOOLARGE with 413 at the setup
 // and at both login steps, which is what the API's httpapi.Body answers there
-// - not the E_INTERNAL of a failure the mock could not name. The test door
-// makes the installation fresh first, or the setup would be 404 before it
-// ever read a byte.
+// - not the E_INTERNAL of a failure the mock could not name. A body of exactly
+// MaxRequest bytes is still taken, as httpapi.Body takes it ("len(b) >
+// session.MaxRequest"); what the path then makes of the spaces is its own
+// business. The test door makes the installation fresh first, or the setup
+// would be 404 before it ever read a byte.
 test("a body over MaxRequest is E_TOOLARGE at the setup and at both login steps", async () => {
   expect((await post("/api/v1/mock?setup=1", 0)).status).toBeLessThan(300);
-  const MAX_REQUEST = 64 << 10;
   for (const path of ["/api/v1/setup", "/api/v1/login/start", "/api/v1/login/finish"]) {
+    const at = await post(path, MAX_REQUEST);
+    expect(at.status, `${path} at the bound`).not.toBe(413);
+    expect(at.code, `${path} at the bound`).not.toBe("E_TOOLARGE");
     expect(await post(path, MAX_REQUEST + 1), path).toEqual({ status: 413, code: "E_TOOLARGE" });
   }
+});
+
+// The mark is what makes E_TOOLARGE, not any failure: anything else that ends
+// up in route()'s catch stays E_INTERNAL. A read that breaks off cannot show
+// it - Node answers such a request 400 itself before the catch is reached
+// (measured) - so this takes the test door that adds a passkey, which already
+// parses its body: one space is no JSON.
+test("any other failure behind a body stays E_INTERNAL", async () => {
+  expect(await post("/api/v1/mock?addkey=anna", 1)).toEqual({ status: 500, code: "E_INTERNAL" });
 });
