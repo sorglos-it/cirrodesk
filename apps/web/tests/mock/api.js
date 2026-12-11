@@ -277,6 +277,67 @@ function proxyTrack(req, res) {
   return track;
 }
 
+// TWO MORE LINES FOR U28, for the two places the trace above cannot see: (c)
+// the page went out and WebKit did nothing with it - then res finished and
+// proxyTrack stays silent - and (d) the request never reached the mock. With
+// one worker (playwright.config.js) a hang is 30 s in which nothing at all
+// comes in, so the silence itself is the trigger: the first request after
+// quietMs without any arrival or finish writes one line naming what came last
+// and the newest page (a GET that asks for HTML) with its in and out. A page
+// that went out is (c); a page that is not the one the case loaded is (d). The
+// second line splits (d): a connection that never carried a request and lived
+// quietMs writes one line with what it read - none, nothing, or half a head.
+// Paths go out without their query, so no code or token reaches the log. Only
+// the newest event and page are kept, and per socket one mark that goes with
+// it.
+export const QUIET_MS = 20000;
+
+// quietBound takes CD_MOCK_QUIET_MS: a positive whole number of milliseconds,
+// anything else QUIET_MS - a typo must not log every request.
+export function quietBound(text) {
+  return /^[1-9]\d{0,8}$/.test(text ?? "") ? Number(text) : QUIET_MS;
+}
+
+function quietEar(quietMs) {
+  const asked = new WeakSet();
+  let at = 0;
+  let last = null;
+  let page = "-";
+  const path = (req) => String(req.url).split("?")[0];
+  return {
+    // heard is told of every request, res is absent for an upgrade.
+    heard(req, res) {
+      const now = Date.now();
+      asked.add(req.socket);
+      if (last !== null && now - at >= quietMs) {
+        process.stderr.write(`${new Date(now).toISOString()} mock: quiet ${now - at}ms`
+          + ` before ${req.method} ${path(req)}; last ${last}; page ${page}\n`);
+      }
+      at = now;
+      last = `${req.method} ${path(req)} in ${stamp()}`;
+      if (res === undefined) return;
+      const isPage = req.method === "GET" && /^text\/html\b/.test(req.headers.accept ?? "");
+      const pageIn = isPage ? `GET ${path(req)} in ${stamp()}` : "";
+      if (isPage) page = `${pageIn} out -`;
+      res.on("finish", () => {
+        at = Date.now();
+        last = `${req.method} ${path(req)} out ${stamp()}`;
+        if (isPage) page = `${pageIn} out ${stamp()} bytesWritten ${req.socket?.bytesWritten ?? "-"}`;
+      });
+    },
+    connection(socket) {
+      const opened = Date.now();
+      const accepted = stamp();
+      socket.on("close", () => {
+        if (asked.has(socket) || Date.now() - opened < quietMs) return;
+        process.stderr.write(`${new Date().toISOString()} mock: connection without request`
+          + ` accepted ${accepted} closed ${stamp()}`
+          + ` bytesRead ${socket.bytesRead} bytesWritten ${socket.bytesWritten}\n`);
+      });
+    },
+  };
+}
+
 // The GUID of RFC 6455, section 1.3. It is NOT written from memory: the line
 // below is held against the RFC's own example on every start (accept()), and
 // it was wrong for the first three hours of this file - "…-95CA-5AB0DC85B11F"
@@ -965,7 +1026,7 @@ class Conn {
 
 // --------------------------------------------------------------- the server
 
-export async function startMockAPI({ world, port, phpPort }) {
+export async function startMockAPI({ world, port, phpPort, quietMs = QUIET_MS }) {
   const w = world ?? await buildWorld();
   w.secrets = w.secrets ?? [];
   const sessions = new Map();     // cookie token -> session state
@@ -1381,7 +1442,9 @@ export async function startMockAPI({ world, port, phpPort }) {
     origins: [`http://localhost:${port}`, `http://127.0.0.1:${port}`],
   };
 
+  const ear = quietEar(quietMs);
   const server = createServer((req, res) => {
+    ear.heard(req, res);
     route(req, res).catch((e) => {
       // A body over its bound is E_TOOLARGE wherever it is read, as the real
       // API's httpapi.Body answers it for setup and both login steps (K377-1).
@@ -1857,7 +1920,9 @@ export async function startMockAPI({ world, port, phpPort }) {
     req.pipe(out);
   }
 
+  server.on("connection", (socket) => ear.connection(socket));
   server.on("upgrade", (req, socket) => {
+    ear.heard(req);
     const url = new URL(req.url, "http://127.0.0.1");
     const state = sessions.get(cookieToken(req));
     const key = req.headers["sec-websocket-key"] ?? "";
@@ -1922,6 +1987,6 @@ export async function startMockAPI({ world, port, phpPort }) {
 if (argv[1] !== undefined && import.meta.url === pathToFileURL(argv[1]).href) {
   const port = Number(process.env.CD_MOCK_PORT) || 8099;
   const phpPort = Number(process.env.CD_PHP_PORT) || (port + 1);
-  await startMockAPI({ port, phpPort });
+  await startMockAPI({ port, phpPort, quietMs: quietBound(process.env.CD_MOCK_QUIET_MS) });
   process.stdout.write(`mock api on ${port}, php behind on ${phpPort}\n`);
 }
