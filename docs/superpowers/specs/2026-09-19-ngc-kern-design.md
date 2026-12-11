@@ -1203,6 +1203,8 @@ Sperre in der Datenbank.
 | 11.12.2026 | **Ein Merge nach `main` bricht den laufenden main-Lauf ab (Concurrency, `cancel-in-progress`, `.github/workflows/linux.yml:46-48`). Der Koordinator führt darum nichts zusammen, solange der main-Lauf eines Commits läuft, der Code ändert. Der main-Lauf eines Commits, der nur `docs/` ändert, darf abbrechen, weil der nächste Lauf denselben Code prüft (Koordinator).** Angewandt bei #406 (gewartet auf 48777588604 mit den Fuzz-Teilen) und bei #405 (Abbruch von 48784546474 auf `eb723c31`). |
 | 11.12.2026 | **Ein Fehler der Shell, der Menschen trifft, bekommt einen eigenen PR mit eigenem Fall, auch wenn ein Test-PR ihn aufgedeckt hat (Koordinator).** Angewandt bei P403-1: #408 vor #403 statt einer Wartezeile in #403. |
 | 11.12.2026 | **Innerhalb eines Zugs werden die PRs direkt nacheinander zusammengeführt; der main-Lauf des letzten Merges prüft den ganzen Zug. Die Regel „kein Merge, solange der main-Lauf eines Code-Commits läuft“ gilt zwischen Zügen, nicht innerhalb eines Zugs (Koordinator).** Angewandt bei Zug 59 (#401, #397) und Zug 61 (#408, #403). Sie ergänzt die Zeile vom 11.12. zu den main-Läufen. |
+| 11.12.2026 | **Ein Notbehelf, der einen Test an einem bekannten Fehler vorbeiführt, kommt als eigener kleiner PR vor allen anderen, damit kein Lauf mehr daran scheitert; der Fix des Fehlers nimmt ihn wieder heraus (Koordinator).** Angewandt bei #410 (Wartezeile in `desktop-keyboard.spec.js:53` für U56). |
+| 11.12.2026 | **Eine Karte, die auf Thomas wartet, kann der Koordinator einem freien Partner geben; die Karte wird dann zurückgezogen (Koordinator).** Angewandt bei U56: cd-web-klein statt der Karte cd-terminal-fokus. |
 
 ## 7. Fremdcode-Kandidaten
 
