@@ -742,6 +742,12 @@ export async function fakeWorld() {
     }
   };
 
+  // knob slowRoot: the milliseconds deactivate, uninstall and delete-data
+  // take before they answer, as a controller does that stops and removes a
+  // container (U49: up to core.RemoveWait).
+  const slowRoot = () => new Promise((done) => setTimeout(done,
+    Number.isInteger(knobs.slowRoot) && knobs.slowRoot > 0 ? knobs.slowRoot : 0));
+
   // The admin's second factor (knob totpOn: switched on from the start).
   // A TEST HOOK as well: a case switches the factor on behind the window's
   // back, which is what another session of the same person does.
@@ -925,18 +931,23 @@ export async function fakeWorld() {
     // app stays, switched off, and so does its data. An app it does not know
     // is E_NOTFOUND, as at the API.
     "cd.store/deactivate": async (_body, _params, taskBytes) => {
+      await slowRoot();
       refuseRoot();
       const row = installed.find((r) => r.id === taskApp(taskBytes));
       if (row === undefined) throw new ChannelError(CODES.NOTFOUND, "");
       row.active = false;
       return enc.encode("{}");
     },
-    "cd.store/uninstall": async () => enc.encode("{}"),
+    "cd.store/uninstall": async () => {
+      await slowRoot();
+      return enc.encode("{}");
+    },
     // Only what an uninstall with keepData left is deleted - a row with no
     // version. An app that is installed answers E_FORBIDDEN, so a data
     // directory in use can never be pulled out from under it. Asked twice,
     // the second answer is {} again: the data is gone either way.
     "cd.store/delete-data": async (_body, _params, taskBytes) => {
+      await slowRoot();
       refuseRoot();
       const at = installed.findIndex((r) => r.id === taskApp(taskBytes));
       if (at < 0) return enc.encode("{}");

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/audit"
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/dbwait"
 	"github.com/sorglos-it/cirrodesk/shared/core"
 	"github.com/sorglos-it/cirrodesk/shared/dbapi"
 	"github.com/sorglos-it/cirrodesk/shared/wire"
@@ -31,15 +32,17 @@ func (st *Stores) Deactivate(ctx context.Context, rq DeactivateRequest) (wire.Co
 	if err != nil {
 		return wire.CodeInternal, err
 	}
-	if _, code := st.Send.Call(ctx, rq.Node, core.ActDeactivate, params,
+	if _, code := st.Send.Call(context.WithoutCancel(ctx), rq.Node, core.ActDeactivate, params,
 		rq.Task, rq.Client, rq.Proof, rq.Confirm); code != "" {
 		return code, nil
 	}
+	wctx, cancel := afterRemoval(ctx)
+	defer cancel()
 	row.Active, row.Updated = false, st.S.Now()
-	if err := st.S.DB.AppPut(ctx, row); err != nil {
+	if err := st.S.DB.AppPut(wctx, row); err != nil {
 		return wire.CodeInternal, err
 	}
-	return st.noteApp(ctx, rq.Carried, row.ID, "deaktiviert")
+	return st.noteApp(wctx, rq.Carried, row.ID, "deaktiviert")
 }
 
 // Uninstall removes an app from its controller (cd.store/controller/uninstall)
@@ -89,17 +92,19 @@ func (st *Stores) Uninstall(ctx context.Context, rq UninstallRequest) (wire.Code
 	if err != nil {
 		return wire.CodeInternal, err
 	}
-	res, code := st.Send.Call(ctx, rq.Node, core.ActUninstall, params,
+	res, code := st.Send.Call(context.WithoutCancel(ctx), rq.Node, core.ActUninstall, params,
 		rq.Task, rq.Client, rq.Proof, rq.Confirm)
 	if code != "" {
 		return code, nil
 	}
+	wctx, cancel := afterRemoval(ctx)
+	defer cancel()
 	if row.Version != "" {
 		key := UIKey(row.ID, row.Version)
-		if err := st.S.DB.BlobDelete(ctx, dbapi.BlobUI, key); err != nil {
+		if err := st.S.DB.BlobDelete(wctx, dbapi.BlobUI, key); err != nil {
 			return wire.CodeInternal, err
 		}
-		if err := st.S.DB.BlobDelete(ctx, dbapi.BlobApproval, key); err != nil {
+		if err := st.S.DB.BlobDelete(wctx, dbapi.BlobApproval, key); err != nil {
 			return wire.CodeInternal, err
 		}
 	}
@@ -115,15 +120,15 @@ func (st *Stores) Uninstall(ctx context.Context, rq UninstallRequest) (wire.Code
 			slog.Warn("the answer of an uninstall did not read, the kept data counts as not measured",
 				"app", row.ID, "node", rq.Node)
 		}
-		if err := st.S.DB.AppPut(ctx, dbapi.App{ID: row.ID, Store: row.Store, Node: row.Node,
+		if err := st.S.DB.AppPut(wctx, dbapi.App{ID: row.ID, Store: row.Store, Node: row.Node,
 			KeptData: kept.KeptData, Updated: st.S.Now()}); err != nil {
 			return wire.CodeInternal, err
 		}
 		note = "deinstalliert, Daten behalten"
-	} else if err := st.S.DB.AppDelete(ctx, row.ID); err != nil {
+	} else if err := st.S.DB.AppDelete(wctx, row.ID); err != nil {
 		return wire.CodeInternal, err
 	}
-	return st.noteApp(ctx, rq.Carried, row.ID, note)
+	return st.noteApp(wctx, rq.Carried, row.ID, note)
 }
 
 // rowFor returns the row of an installed app for one request.
@@ -147,6 +152,22 @@ func (st *Stores) rowFor(ctx context.Context, c Carried, app string) (dbapi.App,
 		return dbapi.App{}, wire.CodeForbidden, nil
 	}
 	return row, "", nil
+}
+
+// afterRemoval is the context of what a removal writes after the controller
+// said yes: the row and the log entry. It is a round of its own
+// (dbwait.Round) and cut loose from ctx, because by then the app is gone from
+// its node, and a row that still names it would show an app that is not there.
+// The admin may have left during the wait (U49), and the rest of the call's
+// own bound may be next to nothing: neither may decide whether the row
+// follows the node.
+//
+// The call itself runs on context.WithoutCancel(ctx) for the same reason, and
+// its bound is the Sender's (relay.callWait). rowFor before it stays on ctx:
+// whoever left before rowFor starts nothing. Whoever leaves after it has
+// signed the removal, and it runs.
+func afterRemoval(ctx context.Context) (context.Context, context.CancelFunc) {
+	return dbwait.Round(context.WithoutCancel(ctx))
 }
 
 // noteApp writes the log entry of one app step. audit.ErrDropped says a field

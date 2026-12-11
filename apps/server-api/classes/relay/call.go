@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"time"
 
+	"github.com/sorglos-it/cirrodesk/shared/core"
 	"github.com/sorglos-it/cirrodesk/shared/proof"
 	"github.com/sorglos-it/cirrodesk/shared/sign"
 	"github.com/sorglos-it/cirrodesk/shared/wire"
@@ -32,5 +34,21 @@ func (rl *Relay) CallAs(ctx context.Context, hop Hop, app, service, action strin
 	if code != "" {
 		return nil, code
 	}
-	return rl.call(ctx, hop, payload, bytes.NewReader(nil))
+	return rl.call(ctx, hop, payload, bytes.NewReader(nil), callWait(app, service, action))
+}
+
+// callWait is the bound of one CallAs. A removal runs on the controller to
+// its end even after its channel did (U46) and can take up to
+// core.RemoveWait, so the API waits that long for its answer (U49) and does
+// not tell the admin "refused" while the app is still being taken away.
+// Everything else keeps CallTimeout: the install and migrate of an update and
+// the licences have nobody waiting that long.
+func callWait(app, service, action string) time.Duration {
+	if app == core.AppStore && service == core.ServiceController {
+		switch action {
+		case core.ActDeactivate, core.ActUninstall, core.ActDeleteData:
+			return core.RemoveWait + removeMargin
+		}
+	}
+	return CallTimeout
 }

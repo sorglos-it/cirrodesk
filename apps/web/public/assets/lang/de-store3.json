@@ -2,5 +2,7 @@
   "store.upd.needsmigration": "Wartet auf den Datenbankserver",
   "store.upd.nomigrate": "Der Datenbankserver hat diese Fassung noch nicht bereit. Bitte es später noch einmal versuchen.",
   "store.upd.migrated": "Die Datenbank ist auf dem neuen Stand.",
-  "store.upd.migratefailed": "Die Datenbank konnte nicht auf den neuen Stand gebracht werden. Die neue Fassung wurde nicht installiert. Bitte es noch einmal versuchen."
+  "store.upd.migratefailed": "Die Datenbank konnte nicht auf den neuen Stand gebracht werden. Die neue Fassung wurde nicht installiert. Bitte es noch einmal versuchen.",
+  "store.inst.stillrunning": "Der Rechner arbeitet noch daran. Das kann einige Minuten dauern; die Übersicht stimmt, sobald er fertig ist.",
+  "store.inst.maybestill": "Vom Rechner kam keine Antwort. Er ist vielleicht noch dabei; die Übersicht stimmt, sobald er fertig ist. Ein neuer Versuch ist nur nötig, wenn sich dort danach nichts geändert hat."
 }

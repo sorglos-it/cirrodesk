@@ -43,6 +43,7 @@ import (
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/audit"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/browser"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/controllers"
+	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/dbwait"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/guard"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/httpapi"
 	"github.com/sorglos-it/cirrodesk/apps/server-api/classes/link"
@@ -330,6 +331,21 @@ func codeOf(err error) wire.Code {
 	return wire.CodeInternal
 }
 
+// logLine writes the one line of a channel the dispatcher served. The answer
+// is dropped on purpose (see OpenChannel).
+//
+// It writes on a round of its own, cut loose from the session: a channel
+// that ran while the admin left (a removal waits up to core.RemoveWait, U49)
+// is still a channel that ran, and a line missing for it is a gap in the
+// log. It is bounded by dbwait.RoundWait, and the lines of one session by
+// its channels.
+func (d *Dispatcher) logLine(ctx context.Context, user, app, action, node string,
+	code wire.Code, why reason.Reason) {
+	lctx, cancel := dbwait.Round(context.WithoutCancel(ctx))
+	defer cancel()
+	_ = d.Log.Channel(lctx, user, app, action, node, code, why)
+}
+
 // reasonOf returns the sentence an error carries. An error that is none of
 // ours gets the backstop of E_INTERNAL, which is the code codeOf answers for
 // it: the two functions agree on the same error by construction.
@@ -385,7 +401,7 @@ func (d *Dispatcher) OpenChannel(ctx context.Context, s *browser.Session, c *lin
 	// "E_INTERNAL" was all anybody could read of a decision that had a name
 	// (measured 19.-21.10.2026 on the Debian machine, three refusals in a
 	// row).
-	_ = d.Log.Channel(ctx, user, o.App, o.Action, node, code, why)
+	d.logLine(ctx, user, o.App, o.Action, node, code, why)
 	if code != "" {
 		// The screen gets the narrower list: reason.Screen keeps the one
 		// sentence out that would tell a user without a right whether an app

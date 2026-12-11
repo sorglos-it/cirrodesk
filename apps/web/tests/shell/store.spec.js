@@ -1098,6 +1098,76 @@ test("a refused deactivation says why and leaves the app on", async ({ page }) =
   await expect(row.getByRole("button", { name: /deaktivieren/ })).toHaveCount(1);
 });
 
+// ------------------------------------------------ a removal that takes long
+//
+// U49: the controller runs a removal to its end, and the API waits up to
+// core.RemoveWait for the answer. The shell has no clock of its own on the
+// channel, so these cases measure what the person SEES meanwhile: a sentence
+// after a few seconds and a row whose buttons stay off, and, for an answer
+// that never came, a sentence that does not send them into a repeat.
+const STILL = "Der Rechner arbeitet noch daran.";
+const MAYBE = "Vom Rechner kam keine Antwort. Er ist vielleicht noch dabei";
+
+// The hint is a timer, and a timer outlives its answer unless it is cleared:
+// a removal that answers at once must not say "still running" afterwards,
+// over the answer it already gave.
+test("a removal that answers at once never says it is still running", async ({ page }) => {
+  await installedTab(page);
+  const row = rowOf(page, "org.sorglos.terminal");
+  await row.getByRole("button", { name: "org.sorglos.terminal deaktivieren" }).click();
+  await expect(page.getByRole("alert")).toContainText("Die App ist deaktiviert.");
+  // Past STILL_RUNNING_MS (5 s) with room.
+  await page.waitForTimeout(6500);
+  await expect(page.getByRole("alert").filter({ hasText: STILL })).toHaveCount(0);
+  await expect(page.getByRole("alert")).toContainText("Die App ist deaktiviert.");
+});
+
+test("a removal that takes long says so and keeps its row locked", async ({ page }) => {
+  await installedTab(page, { slowRoot: 6500 });
+  const row = rowOf(page, "org.sorglos.terminal");
+  const off = row.getByRole("button", { name: "org.sorglos.terminal deaktivieren" });
+  await off.click();
+  // Locked at once, and every button of the row with it.
+  await expect(off).toBeDisabled();
+  await expect(row.getByRole("button", { name: /entfernen|Entfernen|Remove/ })).toBeDisabled();
+  await expect(page.getByRole("alert")).toContainText(STILL, { timeout: 6000 });
+  // The answer comes after all, and it is the answer that is shown.
+  await expect(page.getByRole("alert")).toContainText("Die App ist deaktiviert.", { timeout: 10000 });
+  await expect(row).toContainText("Ausgeschaltet");
+});
+
+test("an uninstall that takes long keeps its row locked until the answer", async ({ page }) => {
+  await installedTab(page, { slowRoot: 6500 });
+  const row = rowOf(page, "org.sorglos.terminal");
+  await row.getByRole("button", { name: /entfernen|Entfernen|Remove/ }).click();
+  const box = page.getByRole("dialog", { name: "Bitte bestätigen" });
+  if (await box.isVisible().catch(() => false)) await answerConfirm(page);
+  await expect(row.getByRole("button").first()).toBeDisabled();
+  await expect(page.getByRole("alert")).toContainText(STILL, { timeout: 6000 });
+});
+
+for (const code of ["E_TIMEOUT", "E_UNREACHABLE"]) {
+  test(`a removal without an answer (${code}) says it may still be running`, async ({ page }) => {
+    await installedTab(page, { refuseRoot: code });
+    const row = rowOf(page, "org.sorglos.terminal");
+    await row.getByRole("button", { name: "org.sorglos.terminal deaktivieren" }).click();
+    await expect(page.getByRole("alert").filter({ hasText: MAYBE })).toBeVisible();
+    await expect(page.getByRole("alert").filter({ hasText: "Bitte es noch einmal versuchen" })).toHaveCount(0);
+    // The row is free again: the answer is in, whatever it was.
+    await expect(row.getByRole("button", { name: "org.sorglos.terminal deaktivieren" })).toBeEnabled();
+  });
+}
+
+test("a deletion of kept data without an answer says it may still be running", async ({ page }) => {
+  await installedTab(page, { ...SIZED, refuseRoot: "E_TIMEOUT" });
+  const row = rowOf(page, "de.example.alt");
+  await row.getByRole("button", { name: "Aufgehobene Daten von de.example.alt löschen" }).click();
+  await row.getByRole("button", { name: "Aufgehobene Daten von de.example.alt endgültig löschen" }).click();
+  const box = page.getByRole("dialog", { name: "Bitte bestätigen" });
+  if (await box.isVisible().catch(() => false)) await answerConfirm(page);
+  await expect(page.getByRole("alert").filter({ hasText: MAYBE })).toBeVisible();
+});
+
 test("kept data is a row of its own with one button, and the question names the size", async ({ page }) => {
   await installedTab(page, SIZED);
   const row = rowOf(page, "de.example.alt");

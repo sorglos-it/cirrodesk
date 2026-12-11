@@ -47,12 +47,14 @@ func (st *Stores) DeleteData(ctx context.Context, rq DeleteDataRequest) (wire.Co
 	if err != nil {
 		return wire.CodeInternal, err
 	}
-	if _, code := st.Send.Call(ctx, rq.Node, core.ActDeleteData, params,
+	if _, code := st.Send.Call(context.WithoutCancel(ctx), rq.Node, core.ActDeleteData, params,
 		rq.Task, rq.Client, rq.Proof, rq.Confirm); code != "" {
 		return code, nil
 	}
-	if err := st.S.DB.AppDelete(ctx, row.ID); err != nil {
+	wctx, cancel := afterRemoval(ctx)
+	defer cancel()
+	if err := st.S.DB.AppDelete(wctx, row.ID); err != nil {
 		return wire.CodeInternal, err
 	}
-	return st.noteApp(ctx, rq.Carried, row.ID, "aufgehobene Daten gelöscht")
+	return st.noteApp(wctx, rq.Carried, row.ID, "aufgehobene Daten gelöscht")
 }

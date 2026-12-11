@@ -2,5 +2,7 @@
   "store.upd.needsmigration": "En attente du serveur de base de données",
   "store.upd.nomigrate": "Le serveur de base de données n'a pas encore cette version prête. Veuillez réessayer plus tard.",
   "store.upd.migrated": "La base de données est à jour.",
-  "store.upd.migratefailed": "La base de données n'a pas pu être mise à jour. La nouvelle version n'a pas été installée. Veuillez réessayer."
+  "store.upd.migratefailed": "La base de données n'a pas pu être mise à jour. La nouvelle version n'a pas été installée. Veuillez réessayer.",
+  "store.inst.stillrunning": "La machine y travaille encore. Cela peut prendre quelques minutes ; la vue d'ensemble sera juste une fois terminé.",
+  "store.inst.maybestill": "La machine n'a pas répondu. Elle est peut-être encore en train de travailler ; la vue d'ensemble sera juste une fois terminé. Ne réessayez que si rien n'y a changé d'ici là."
 }
