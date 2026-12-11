@@ -687,7 +687,8 @@ class MockChannel {
 
 // ------------------------------------------------------------- a session link
 
-class Conn {
+// Exported for mock/conn.spec.js, which holds single answers without a socket.
+export class Conn {
   constructor(socket, world, state) {
     this.socket = socket;
     this.world = world;
@@ -996,6 +997,11 @@ class Conn {
   async totp(ch, key) {
     const f = this.state.factor;
     const of = (name) => `${core.APP_DESKTOP}/${core.SERVICE_API}/${name}`;
+    // Not one of the four: none of its business, and above all not its task
+    // to hold - a refusal here would answer for an action it does not know.
+    if (![core.ACT_ME, core.ACT_TOTP_BEGIN, core.ACT_TOTP_CONFIRM, core.ACT_TOTP_OFF].some((a) => key === of(a))) {
+      return false;
+    }
     // At level hardcore the code travels in a signed task with the person's
     // confirmation, and the OPEN has no params of its own (shell/totp.js). The
     // confirmation is held against the trust list for the user who logged in,
