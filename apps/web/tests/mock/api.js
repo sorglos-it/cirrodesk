@@ -977,6 +977,14 @@ class Conn {
       if (core.validateParams(core.lookupByKey(core.APP_DESKTOP, ch.open.action), params)) app = params.app;
     } catch { /* app stays null */ }
     if (typeof app !== "string") { await ch.fail(wire.CODES.PROTOCOL); return true; }
+    // `ui=hold` of the door: the interface comes when the case says so (go=1)
+    // - the moment a slow store or a slow link would pick, but one a case can
+    // stand in front of. Held ONCE: the answer after it, and every app after
+    // that, come at once.
+    if (this.state.ui.hold) {
+      this.state.ui.hold = false;
+      await new Promise((go) => { this.state.go = go; });
+    }
     const got = await signedUI(this.world, app, this.state.ui);
     if (got === null) { await ch.fail(wire.CODES.NOTFOUND); return true; }
     await ch.data(key === of(core.ACT_UI) ? got.tar : got.proof);
@@ -1578,6 +1586,7 @@ export async function startMockAPI({ world, port, phpPort, quietMs = QUIET_MS })
           if (ui !== null) {
             state.ui.swap = ui === "swap";
             state.ui.module = ui === "module";
+            state.ui.hold = ui === "hold";
           }
           if (entry !== null) state.ui.entry = /^[a-z.]{1,32}$/.test(entry) ? entry : "";
         }
@@ -1933,7 +1942,7 @@ export async function startMockAPI({ world, port, phpPort, quietMs = QUIET_MS })
       apps: appsNext, notices: 0, conn: null,
       factor: { on: factorNext, begun: null, fails: 0 }, begin: beginNext,
       meDown: false, sent: [], go: null,
-      user: known.id, ui: { swap: false, module: false, entry: "" }, appChannels: 0, lists: 0,
+      user: known.id, ui: { swap: false, module: false, hold: false, entry: "" }, appChannels: 0, lists: 0,
     });
     appsNext = "";
     factorNext = false;
