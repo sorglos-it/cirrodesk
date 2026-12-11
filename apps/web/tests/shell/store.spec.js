@@ -1108,6 +1108,20 @@ test("a refused deactivation says why and leaves the app on", async ({ page }) =
 const STILL = "Der Rechner arbeitet noch daran.";
 const MAYBE = "Vom Rechner kam keine Antwort. Er ist vielleicht noch dabei";
 
+// The hint is a timer, and a timer outlives its answer unless it is cleared:
+// a removal that answers at once must not say "still running" afterwards,
+// over the answer it already gave.
+test("a removal that answers at once never says it is still running", async ({ page }) => {
+  await installedTab(page);
+  const row = rowOf(page, "org.sorglos.terminal");
+  await row.getByRole("button", { name: "org.sorglos.terminal deaktivieren" }).click();
+  await expect(page.getByRole("alert")).toContainText("Die App ist deaktiviert.");
+  // Past STILL_RUNNING_MS (5 s) with room.
+  await page.waitForTimeout(6500);
+  await expect(page.getByRole("alert").filter({ hasText: STILL })).toHaveCount(0);
+  await expect(page.getByRole("alert")).toContainText("Die App ist deaktiviert.");
+});
+
 test("a removal that takes long says so and keeps its row locked", async ({ page }) => {
   await installedTab(page, { slowRoot: 6500 });
   const row = rowOf(page, "org.sorglos.terminal");
