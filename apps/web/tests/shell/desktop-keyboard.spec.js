@@ -61,6 +61,46 @@ test("an app opens from the menu with Enter and with the space bar", async ({ sh
   await expect(shell.locator(".win")).toHaveCount(2);
 });
 
+// THE LIST COMES BACK WHILE THE MENU IS OPEN. The shell asks for the apps
+// again whenever its window gets the focus back, and an app runs in a frame of
+// its own, so a click from an app into the start menu is exactly that.
+// Building the tiles anew dropped the one holding the focus, and the space bar
+// went to <body> (CI run 48781550549, firefox); and it built them for an empty
+// search, whatever had been typed.
+//
+// reloadList marks the tiles there are now and sends "the window has the
+// focus back" until they are new ones: the shell asks at most once in 1.5 s,
+// so a single event can fall into that floor.
+async function reloadList(shell) {
+  await shell.evaluate(() => { for (const it of document.querySelectorAll("#smlist .smitem")) it.dataset.before = "1"; });
+  await expect.poll(() => shell.evaluate(() => {
+    window.dispatchEvent(new Event("focus"));
+    const it = document.querySelector("#smlist .smitem");
+    return it !== null && it.dataset.before === undefined;
+  })).toBe(true);
+}
+
+test("a list that comes back while the menu is open leaves the keyboard on its tile", async ({ shell }) => {
+  await shell.getByRole("button", { name: "Start" }).click();
+  await shell.getByRole("menuitem", { name: "App-Store", exact: true }).focus();
+  await reloadList(shell);
+  expect(await shell.evaluate(() => document.activeElement.textContent)).toBe("App-Store");
+  await shell.keyboard.press(" ");
+  await expect(shell.locator(".win", { hasText: "App-Store" })).toBeVisible();
+});
+
+test("a list that comes back while the menu is open keeps what was typed into the search", async ({ shell }) => {
+  await shell.getByRole("button", { name: "Start" }).click();
+  await shell.keyboard.type("rech");
+  await expect(shell.locator("#smlist .smitem")).toHaveCount(1);
+  const hit = await shell.locator("#smlist .smitem").textContent();
+  await reloadList(shell);
+  await expect(shell.locator("#smsearch")).toHaveValue("rech");
+  await expect(shell.locator("#smlist .smitem")).toHaveCount(1);
+  await expect(shell.locator("#smlist .smitem")).toHaveText(hit);
+  expect(await shell.evaluate(() => document.activeElement.id)).toBe("smsearch");
+});
+
 test("Escape closes the start menu from wherever the focus sits in it", async ({ shell }) => {
   for (const focus of ["#smsearch", "#smlist .smitem", "#smfoot button"]) {
     await shell.getByRole("button", { name: "Start" }).click();

@@ -668,6 +668,13 @@ class Desktop {
 
   renderMenu(filter) {
     const f = String(filter ?? "").trim().toLowerCase();
+    // A list can come back while the menu is open - load() runs each time the
+    // window gets the focus back, so a click from an app into the menu is
+    // enough - and building the tiles anew drops the one holding the focus,
+    // which leaves the keyboard on <body> (CI run 48781550549, firefox: the
+    // space bar meant for "App-Store" went nowhere). So it goes back to the
+    // same app's tile, or to the search when that app is gone.
+    const had = this.list.contains(document.activeElement) ? document.activeElement.dataset.app : null;
     clear(this.list);
     const hits = this.appList.filter((a) => !f || a.name.toLowerCase().includes(f) || a.id.includes(f));
     if (!hits.length) {
@@ -682,16 +689,19 @@ class Desktop {
       // measured - the same line renderEmpty draws, for the same reason.
       if (f) this.list.append(el("div", "smempty", t("desk.nohits")));
       else if (this.loaded) this.list.append(el("div", "smempty", t("desk.empty")));
+      if (had !== null) this.search.focus();
       return;
     }
     for (const a of hits) this.list.append(this.menuItem(a));
     // The tiles are built anew on every keystroke in the search, so the one
     // tab stop has to be set anew with them.
     this.markActive(0);
+    if (had !== null) (this.items().find((it) => it.dataset.app === had) ?? this.search).focus();
   }
 
   menuItem(a) {
     const it = el("div", "smitem");
+    it.dataset.app = a.id;
     it.setAttribute("role", "menuitem");
     // -1 for now; markActive hands the one 0 out once the list is complete.
     it.tabIndex = -1;
@@ -785,7 +795,8 @@ class Desktop {
     this.loaded = true;
     this.renderDock();
     this.renderEmpty();
-    this.renderMenu("");
+    // What the person typed into the search stays what the menu shows.
+    this.renderMenu(this.search.value);
   }
 
   // The icons fill columns from the left and stop at the desktop's edge. Past
