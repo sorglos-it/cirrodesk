@@ -787,12 +787,21 @@ class Desktop {
       this.notice("error", t("desk.appsfailed"));
       return;
     }
+    // THE SAME LIST AGAIN BUILDS NOTHING. load() runs on every return to the
+    // window, and a click on a dock button or a tile that starts in another
+    // window is a return at the moment of the press: the list is back about
+    // 40 ms later, and a person's click takes 80 to 150. The buttons built
+    // anew in between are not the ones the mouse comes up on, and the click
+    // is gone. Only after a list was seen before: the first answer has to
+    // build the empty desktop's sentence even when it is empty.
+    const same = this.loaded && JSON.stringify(list) === JSON.stringify(this.appList);
     this.appList = list;
     // A list came back, and it is this that lets the empty desktop show its
     // sentence. It is set HERE and never unset: once a list has been seen, a
     // later request that fails does not turn the desktop back into a page
     // that has not loaded yet.
     this.loaded = true;
+    if (same) return;
     this.renderDock();
     this.renderEmpty();
     // What the person typed into the search stays what the menu shows.

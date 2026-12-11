@@ -328,6 +328,7 @@ export async function buildWorld() {
     controller: { id: "ctl-1", noise: ctlNoise },
     results: results(),
     desktopApps: desktopApps(),
+    desktopAppsMore: desktopApps(true),
     store: { id: STORE_ID, sign: storeSign },
   };
   // The proof of the shipped app is held against the contract HERE, when the
@@ -441,7 +442,7 @@ function results() {
 //
 // Held against core.parseResult HERE, when the mock starts, so a broken list
 // stops the run at once and not in the middle of a case.
-function desktopApps() {
+function desktopApps(more = false) {
   const app = (o) => ({ icon: "", entry: "", actions: [], state: "ok", core: false, node: "", ...o });
   const list = [
     app({ id: "cd.store", name: "App-Store", version: "1.0.0", width: 760, height: 520, core: true }),
@@ -455,6 +456,9 @@ function desktopApps() {
     app({ id: "de.example.boese", name: "<img src=x onerror=alert(1)>Böse", version: "0.1.0",
       width: 400, height: 300 }),
   ];
+  // `list=more` of the door: the same list after an app was installed, for the
+  // case that holds that a CHANGED list is still built anew.
+  if (more) list.push(app({ id: "de.example.neu", name: "Neu installiert", version: "1.0.0", width: 400, height: 300 }));
   const bytes = utf8(JSON.stringify(list));
   core.parseResult(core.lookupByKey(core.APP_DESKTOP, core.ACT_APPS), bytes);
   return bytes;
