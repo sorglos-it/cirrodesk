@@ -1,4 +1,4 @@
-import { test, expect, expectDesktop, skipWithoutLogin, enterDesktop, sendNotice } from "../fixtures/page.js";
+import { test, expect, expectDesktop, skipWithoutLogin, enterDesktop, sendNotice, tellMock } from "../fixtures/page.js";
 
 // Getting through the desktop with the keyboard alone, and what a screen
 // reader is told. The people this is built for include the ones who never
@@ -71,7 +71,13 @@ test("an app opens from the menu with Enter and with the space bar", async ({ sh
 // reloadList marks the tiles there are now and sends "the window has the
 // focus back" until they are new ones: the shell asks at most once in 1.5 s,
 // so a single event can fall into that floor.
+//
+// THE LIST HAS TO BE ANOTHER ONE: the shell builds nothing for the same list
+// (shell/desktop-reload.spec.js), and tiles that never become new ones would
+// be waited for until the case times out. The door gives the app that was
+// "installed" meanwhile.
 async function reloadList(shell) {
+  await tellMock(shell, "list=more");
   await shell.evaluate(() => { for (const it of document.querySelectorAll("#smlist .smitem")) it.dataset.before = "1"; });
   await expect.poll(() => shell.evaluate(() => {
     window.dispatchEvent(new Event("focus"));

@@ -943,9 +943,15 @@ class Conn {
     if (await this.totp(ch, key)) return;
     if (await this.ui(ch, key)) return;
     // `apps=desktop` (the test door) gave this session the desktop's list.
-    const body = key === `${core.APP_DESKTOP}/${core.SERVICE_API}/${core.ACT_APPS}` && this.state.apps === "desktop"
-      ? this.world.desktopApps
-      : this.world.results.get(key);
+    const isApps = key === `${core.APP_DESKTOP}/${core.SERVICE_API}/${core.ACT_APPS}`;
+    // Every answer of the list, for the door's ask=lists: a case waits for the
+    // shell to have asked again before it lets go of the mouse.
+    if (isApps) this.state.lists++;
+    const body = isApps && this.state.apps === "more"
+      ? this.world.desktopAppsMore
+      : isApps && this.state.apps === "desktop"
+        ? this.world.desktopApps
+        : this.world.results.get(key);
     if (body === undefined) { await ch.fail(wire.CODES.NOTFOUND); return; }
     await ch.data(body);
     // failAfterData: data first and then an error, so a receiver that kept
@@ -1575,6 +1581,13 @@ export async function startMockAPI({ world, port, phpPort, quietMs = QUIET_MS })
           }
           if (entry !== null) state.ui.entry = /^[a-z.]{1,32}$/.test(entry) ? entry : "";
         }
+        // `list=more|desktop` changes the list the STANDING session is given
+        // from the next ask on: an app was installed, or it is as it was.
+        const list = url.searchParams.get("list");
+        if (list !== null) {
+          if (state === undefined) { sendError(res, wire.CODES.NOTFOUND); return; }
+          state.apps = list === "more" ? "more" : "desktop";
+        }
         if (factor !== null || medown !== null || go !== null) {
           if (state === undefined) { sendError(res, wire.CODES.NOTFOUND); return; }
           if (factor !== null) state.factor.on = factor === "on";
@@ -1662,6 +1675,7 @@ export async function startMockAPI({ world, port, phpPort, quietMs = QUIET_MS })
       // by a space, so the asking side has almost nothing to parse.
       // The second factor of this session, as a word, and what its totp
       // channels opened with: one line each, "name params", as JSON.
+      if (url.searchParams.get("ask") === "lists") { res.end(String(state?.lists ?? 0)); return; }
       if (url.searchParams.get("ask") === "channels") { res.end(String(state?.appChannels ?? 0)); return; }
       if (url.searchParams.get("ask") === "factor") { res.end(state?.factor.on === true ? "on" : "off"); return; }
       if (url.searchParams.get("ask") === "sent") { res.end(JSON.stringify(state?.sent ?? [])); return; }
@@ -1919,7 +1933,7 @@ export async function startMockAPI({ world, port, phpPort, quietMs = QUIET_MS })
       apps: appsNext, notices: 0, conn: null,
       factor: { on: factorNext, begun: null, fails: 0 }, begin: beginNext,
       meDown: false, sent: [], go: null,
-      user: known.id, ui: { swap: false, module: false, entry: "" }, appChannels: 0,
+      user: known.id, ui: { swap: false, module: false, entry: "" }, appChannels: 0, lists: 0,
     });
     appsNext = "";
     factorNext = false;
