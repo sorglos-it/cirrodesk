@@ -6,7 +6,7 @@ von PR #403, 2381 Commits)
 > **Die Fassung davor beschrieb `4d645708`** (11.12.2026, PR #407, Zug 60b). Seitdem kamen drei Pull Requests nach
 > `main`: #407 mit der Fassung davor und im Zug 61 #408 (das Startmenü behält Fokus und Suche, wenn die Liste der
 > Apps neu kommt) und #403 (A31 Schritt 5a). Was sie geschlossen haben, steht in [`was-fehlt.md`](was-fehlt.md) bei A31
-> (Schritt 5a, P403-1); neu sind U56 und U57.
+> (Schritt 5a, P403-1); neu sind U56, U57 und U58.
 >
 > **Die Fassung vor `4d645708` beschrieb `20b741be`** (11.12.2026, PR #406, Zug 59). Seitdem kamen zwei Pull Requests nach
 > `main`: #406 mit der Fassung davor und im Zug 60b #405 (U28, zwei Diagnosezeilen im Mock). Zug 60 mit #403 und
@@ -158,7 +158,7 @@ das Blatt gibt den Stand vom 24.10. wieder und nennt dort noch `Updater: nil`.
    47732072200 auf `01a43354` war mit allen vier Fuzz-Teilen grün.
 4. **Offen:** A31 Schritt 5b (cd-u19, Plan frei), mit den Kleinpunkten aus #405 und #408; U57 im eigenen PR von
    cd-web-klein (die Shell baut Dock, Desktop und Menü nur neu, wenn sich die Liste geändert hat).
-   **Danach:** U56 (Karte cd-terminal-fokus, wartet auf Thomas); ob `toolchain` in `go.mod` auf go1.27.5 steigt (Thomas).
+   **Danach:** U56 und U58 (Karten cd-terminal-fokus und cd-verbindung, warten auf Thomas); ob `toolchain` in `go.mod` auf go1.27.5 steigt (Thomas).
    **Partner-Sitzungen:** nach `#a` geschlossen sind cd-doku, cd-wire, cd-zaehler, cd-web-apache, cd-db, cd-dbknoten,
    cd-web-teilfehlt, cd-tools und cd-web-terminal (alle seine Zweige sind in `main`: #365, #376, #395, #398, #405); cd-u19 arbeitet an 5b,
    cd-web-klein an U57; cd-ctl und cd-migrate warten auf Thomas. Seit der
