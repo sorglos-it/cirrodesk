@@ -1,5 +1,5 @@
 import { mkdirSync } from "node:fs";
-import { test, expect, signIn, expectDesktop, skipWithoutLogin } from "../fixtures/page.js";
+import { test, expect, signIn, expectDesktop, skipWithoutLogin, enterDesktop, sendNotice } from "../fixtures/page.js";
 import { serveApps } from "../fixtures/apps.js";
 
 // A gallery of the screens docs/gestaltung.md decides about, so the decisions
@@ -45,7 +45,8 @@ test("the desktop, the start menu and the three densities", async ({ page }) => 
   await page.setViewportSize(WIDE);
   await page.goto("/");
   await skipWithoutLogin(page);
-  await signIn(page);
+  // Since A31 step 5b on the real session, with the desktop list.
+  await enterDesktop(page, new Set());
   await expectDesktop(page);
   // Point 7: nothing chosen, so the machine decides - and the fixture's
   // machine is set to light (playwright.config.js). Before this the desktop
@@ -74,7 +75,8 @@ test("the desktop on a phone", async ({ page }) => {
   await page.setViewportSize(PHONE);
   await page.goto("/");
   await skipWithoutLogin(page);
-  await signIn(page);
+  // Since A31 step 5b on the real session, with the desktop list.
+  await enterDesktop(page, new Set());
   await expectDesktop(page);
   await shot(page, "08-handy-schreibtisch");
   // Point 1: the way to the apps that survives under 640 px.
@@ -92,10 +94,10 @@ test("the desktop with no apps on it", async ({ page }) => {
   await page.setViewportSize(WIDE);
   // Point 3: the exceptional case. One sentence and one button, and it must
   // not read as a fault.
-  await serveApps(page, []);
   await page.goto("/");
   await skipWithoutLogin(page);
-  await signIn(page);
+  await serveApps(page, []);
+  await signIn(page, { standIn: false });
   await expectDesktop(page);
   await shot(page, "11-leerer-schreibtisch");
   await page.getByRole("button", { name: "Start" }).click();
@@ -107,11 +109,13 @@ test("the desktop with no apps on it", async ({ page }) => {
 
 test("a message over the window it belongs to", async ({ page }) => {
   await page.setViewportSize(WIDE);
-  // The default list of the stand-in, not a list of this test's own: the
-  // picture needs the Terminal AND the App-Store side by side.
+  // The desktop list of the mock's world (mock/world.js desktopApps), not a
+  // list of this test's own: the picture needs the Terminal AND the App-Store
+  // side by side.
   await page.goto("/");
   await skipWithoutLogin(page);
-  await signIn(page);
+  // Since A31 step 5b on the real session, with the desktop list.
+  await enterDesktop(page, new Set());
   await expectDesktop(page);
   // Two windows, so the picture shows the thing the decision is about: the
   // message covers ONE of them and the other goes on being usable.
@@ -124,9 +128,9 @@ test("a message over the window it belongs to", async ({ page }) => {
   await page.waitForTimeout(350);
   // Point 4. Sent the way an app's own message arrives, through the notify
   // body of the control channel, with the app it belongs to named in it.
-  await page.evaluate(() => window.__cdSendNotice(
+  expect(await sendNotice(page,
     "error", "Das hat der Rechner nicht angenommen. Bitte es noch einmal versuchen.",
-    "org.sorglos.terminal"));
+    "org.sorglos.terminal")).toEqual({ ok: true, code: "" });
   await page.waitForTimeout(150);
   await shot(page, "14-meldung-im-fenster");
 });
@@ -135,7 +139,8 @@ test("a window pushed at the edge", async ({ page }) => {
   await page.setViewportSize(PHONE);
   await page.goto("/");
   await skipWithoutLogin(page);
-  await signIn(page);
+  // Since A31 step 5b on the real session, with the desktop list.
+  await enterDesktop(page, new Set());
   await expectDesktop(page);
   await page.getByRole("button", { name: "Start" }).click();
   await page.getByRole("menuitem", { name: "Terminal", exact: true }).click();

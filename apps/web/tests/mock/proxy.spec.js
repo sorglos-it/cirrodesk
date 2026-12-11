@@ -294,6 +294,10 @@ test.describe("silence", () => {
   // is no silence either: the clock runs from its finish, not its arrival.
   test("a silence after a page that went out names the page with in and out", async () => {
     expect(await get(quiet.port, "/slow")).toBe("200 ok");
+    // The first request of a fresh mock follows no silence, only its start:
+    // there is nothing before it to name. /slow answers 450 ms late, so a line
+    // written at its arrival has long reached err by now.
+    expect(err, "no line before the first request").not.toContain("before GET /slow");
     expect(await get(quiet.port, "/ok-under")).toBe("200 ok");
     expect(await get(quiet.port, "/ok-page?code=123456", html)).toBe("200 ok");
     expect(await get(quiet.port, "/ok-soon")).toBe("200 ok");

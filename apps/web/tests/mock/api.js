@@ -687,7 +687,8 @@ class MockChannel {
 
 // ------------------------------------------------------------- a session link
 
-class Conn {
+// Exported for mock/conn.spec.js, which holds single answers without a socket.
+export class Conn {
   constructor(socket, world, state) {
     this.socket = socket;
     this.world = world;
@@ -942,16 +943,17 @@ class Conn {
     }
     if (await this.totp(ch, key)) return;
     if (await this.ui(ch, key)) return;
-    // `apps=desktop` (the test door) gave this session the desktop's list.
+    // The test door chose this session's list: `apps=desktop` the desktop's,
+    // `list=more` the same with one app installed since, `apps=custom` a list
+    // of the case's own, as bytes.
     const isApps = key === `${core.APP_DESKTOP}/${core.SERVICE_API}/${core.ACT_APPS}`;
     // Every answer of the list, for the door's ask=lists: a case waits for the
     // shell to have asked again before it lets go of the mouse.
     if (isApps) this.state.lists++;
-    const body = isApps && this.state.apps === "more"
-      ? this.world.desktopAppsMore
-      : isApps && this.state.apps === "desktop"
-        ? this.world.desktopApps
-        : this.world.results.get(key);
+    const body = isApps && this.state.apps instanceof Uint8Array ? this.state.apps
+      : isApps && this.state.apps === "more" ? this.world.desktopAppsMore
+        : isApps && this.state.apps === "desktop" ? this.world.desktopApps
+          : this.world.results.get(key);
     if (body === undefined) { await ch.fail(wire.CODES.NOTFOUND); return; }
     await ch.data(body);
     // failAfterData: data first and then an error, so a receiver that kept
@@ -996,6 +998,11 @@ class Conn {
   async totp(ch, key) {
     const f = this.state.factor;
     const of = (name) => `${core.APP_DESKTOP}/${core.SERVICE_API}/${name}`;
+    // Not one of the four: none of its business, and above all not its task
+    // to hold - a refusal here would answer for an action it does not know.
+    if (![core.ACT_ME, core.ACT_TOTP_BEGIN, core.ACT_TOTP_CONFIRM, core.ACT_TOTP_OFF].some((a) => key === of(a))) {
+      return false;
+    }
     // At level hardcore the code travels in a signed task with the person's
     // confirmation, and the OPEN has no params of its own (shell/totp.js). The
     // confirmation is held against the trust list for the user who logged in,
@@ -1189,7 +1196,8 @@ export async function startMockAPI({ world, port, phpPort, quietMs = QUIET_MS })
   // the NEXT login w.desktopApps for cd.desktop/apps - the apps
   // shell/fake-link.js lists - and the switch is empty again as soon as a
   // login took it, so it does not leak into the case after. Any other word,
-  // `apps=` too, empties it.
+  // `apps=` too, empties it. `apps=custom` (A31 step 5b) hands it a list of
+  // the case's own instead, as the bytes of the door's body.
   //
   // "THE NEXT LOGIN" HOLDS ONLY BECAUSE playwright.config.js RUNS workers: 1.
   // One mock answers the whole run; with two workers a case could set the
@@ -1209,6 +1217,10 @@ export async function startMockAPI({ world, port, phpPort, quietMs = QUIET_MS })
   // A notice the door sends down a session (`notice=1`, the body is the
   // notice): at most this many bytes each and this many per session.
   const MAX_NOTICE_BODY = 1024;
+  // `notice=raw` sends its body without core.parseNotice, so the shell is the
+  // one that has to drop what the contract does not hold with. Its bound is
+  // over the contract's MAX_NOTICE, or a body too long for it never arrives.
+  const MAX_RAW_NOTICE_BODY = 8192;
   const MAX_NOTICES = 32;
   // The key of this mock's own, for badsig and for ownlist. Built once and on
   // demand, so a run that never asks for it pays nothing. EXTRACTABLE, because
@@ -1532,18 +1544,19 @@ export async function startMockAPI({ world, port, phpPort, quietMs = QUIET_MS })
         // `notify` down the link of THIS session, read by net/link.js against
         // core.parseNotice like any other. It answers before the rest of the
         // door, so it neither needs nor resets anything else the door keeps.
-        if (url.searchParams.get("notice") === "1") {
+        const notice = url.searchParams.get("notice");
+        if (notice === "1" || notice === "raw") {
           if (state?.conn == null || state.conn.dead) { sendError(res, wire.CODES.NOTFOUND); return; }
           if (state.notices >= MAX_NOTICES) { sendError(res, wire.CODES.LIMIT); return; }
           let body;
           try {
-            body = await readBody(req, MAX_NOTICE_BODY);
+            body = await readBody(req, notice === "raw" ? MAX_RAW_NOTICE_BODY : MAX_NOTICE_BODY);
           } catch {
             sendError(res, wire.CODES.TOOLARGE);
             return;
           }
           try {
-            core.parseNotice(body);
+            if (notice === "1") core.parseNotice(body);
           } catch {
             sendError(res, wire.CODES.PROTOCOL);
             return;
@@ -1556,7 +1569,22 @@ export async function startMockAPI({ world, port, phpPort, quietMs = QUIET_MS })
           sendJSON(res, 200, utf8("{}"));
           return;
         }
+        // A list of apps of the case's own: the body is the answer to
+        // cd.desktop/apps byte for byte, NOT held against the contract - a
+        // list out to break the desktop is the point. At most what the shell
+        // takes as a call's result; more is E_TOOLARGE from readBody's mark.
+        // It goes to the next login, or with now=1 to this standing session,
+        // so a case can change the list under an open desktop.
         const apps = url.searchParams.get("apps");
+        if (apps === "custom") {
+          const now = url.searchParams.get("now") === "1";
+          if (now && state === undefined) { sendError(res, wire.CODES.NOTFOUND); return; }
+          const body = await readBody(req, wire.MAX_CALL_RESULT);
+          if (now) state.apps = body;
+          else appsNext = body;
+          sendJSON(res, 200, utf8("{}"));
+          return;
+        }
         if (apps !== null) appsNext = APPS_WORDS.includes(apps) ? apps : "";
         const totp = url.searchParams.get("totp");
         if (totp !== null) factorNext = totp === "on";
