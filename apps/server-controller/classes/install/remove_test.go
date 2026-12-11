@@ -1050,8 +1050,8 @@ func TestARemovalThatOutlivedItsChannelSaysSo(t *testing.T) {
 	})
 }
 
-// EACH STEP OF A REMOVAL HAS A DEADLINE OF ITS OWN (stepWait). One step hangs
-// until its context ends; the removal takes exactly that one stepWait and
+// EACH STEP OF A REMOVAL HAS A DEADLINE OF ITS OWN (StepWait). One step hangs
+// until its context ends; the removal takes exactly that one StepWait and
 // goes on where a failure of that step goes on. Since U47 a Running or Stop
 // that does not answer leaves the end to the cgroup and the removal goes on;
 // rm and rmi do not count. DropData and DropUser stop it at their step. Where
@@ -1094,7 +1094,7 @@ func TestEachStepOfARemovalHasADeadlineOfItsOwn(t *testing.T) {
 				}
 				start := time.Now()
 				_, err := removeWith(t, b.deps(), core.ActUninstall, false)
-				if got, want := time.Since(start), time.Duration(c.waits)*stepWait; got != want {
+				if got, want := time.Since(start), time.Duration(c.waits)*StepWait; got != want {
 					t.Errorf("the removal took %v, want %v", got, want)
 				}
 				wantTrail(t, b, c.trail...)
@@ -1175,9 +1175,9 @@ func TestASecondRemovalWhileTheFirstRunsIsBusy(t *testing.T) {
 // deletes the data: everything that can wait in it, one after the other.
 func TestTheDeadlinesOfARemovalStayUnderRemoveWait(t *testing.T) {
 	// Running, Stop, the stop after the kill (U53), rm, rmi, DropData, DropUser:
-	// one stepWait each (within). KeptSize (15 s) only comes instead of
+	// one StepWait each (within). KeptSize (15 s) only comes instead of
 	// DropData and DropUser.
-	steps := 7 * stepWait
+	steps := 7 * StepWait
 	// TermCgroup waits up to runtime.StopGrace for the tasks after SIGTERM.
 	term := runtime.StopGrace
 	// shortcut: the rest of runtime's own bounds is a fixed sum, because runtime

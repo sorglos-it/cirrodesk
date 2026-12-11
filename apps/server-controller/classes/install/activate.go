@@ -385,13 +385,13 @@ type appSetup struct {
 }
 
 // undo is one step of the setup taken back. run gets a context of its own
-// (stepWait) and not the one of the call.
+// (StepWait) and not the one of the call.
 type undo struct {
 	what string
 	run  func(ctx context.Context)
 }
 
-// stepWait bounds each undo of a setup and each step of a removal (remove.go)
+// StepWait bounds each undo of a setup and each step of a removal (remove.go)
 // on its own, on a context the caller can no longer end: a channel that broke
 // off - the browser of the admin went away, the API gave up after
 // relay.CallTimeout - is the likeliest reason a step failed at all, and with
@@ -412,12 +412,17 @@ type undo struct {
 // without a free number (wire.MaxTunnelChannels). How long a removal can take
 // at most is core.RemoveWait, and TestTheDeadlinesOfARemovalStayUnderRemoveWait
 // holds this number under it.
-const stepWait = 2 * time.Minute
+//
+// Exported for one more pair of the same calls: the podman ps and the start
+// of a container by an app channel (serve, Server.ensure), which hold the
+// guard of the app while they run (U55). There the channel's own context
+// stays in, since a channel that ended wants nothing started.
+const StepWait = 2 * time.Minute
 
-// stepContext is the context of one step: stepWait long, with the values of
+// stepContext is the context of one step: StepWait long, with the values of
 // ctx, and not ended when ctx ends.
 func stepContext(ctx context.Context) (context.Context, context.CancelFunc) {
-	return context.WithTimeout(context.WithoutCancel(ctx), stepWait)
+	return context.WithTimeout(context.WithoutCancel(ctx), StepWait)
 }
 
 // setUp changes this machine, and takes every step back that it took if a
