@@ -6,7 +6,7 @@ von PR #403, 2381 Commits)
 > **Die Fassung davor beschrieb `4d645708`** (11.12.2026, PR #407, Zug 60b). Seitdem kamen drei Pull Requests nach
 > `main`: #407 mit der Fassung davor und im Zug 61 #408 (das Startmenü behält Fokus und Suche, wenn die Liste der
 > Apps neu kommt) und #403 (A31 Schritt 5a). Was sie geschlossen haben, steht in [`was-fehlt.md`](was-fehlt.md) bei A31
-> (Schritt 5a, P403-1); neu sind U56, U57 und U58.
+> (Schritt 5a, P403-1 mit zwei Ursachen: die erste behebt #408, die zweite ist U56); neu sind U56, U57 und U58.
 >
 > **Die Fassung vor `4d645708` beschrieb `20b741be`** (11.12.2026, PR #406, Zug 59). Seitdem kamen zwei Pull Requests nach
 > `main`: #406 mit der Fassung davor und im Zug 60b #405 (U28, zwei Diagnosezeilen im Mock). Zug 60 mit #403 und
@@ -156,11 +156,11 @@ das Blatt gibt den Stand vom 24.10. wieder und nennt dort noch `Updater: nil`.
 3. **`FuzzUnpack` auf `main` (A33): erledigt.** Es war nur das Aufräumen des Falls, kein Ausbruch.
    Den Fall berichtigt #339, Meldung und Eingabe zeigt `tools/ci-fuzz.sh` seit #338; der Lauf
    47732072200 auf `01a43354` war mit allen vier Fuzz-Teilen grün.
-4. **Offen:** A31 Schritt 5b (cd-u19, Plan frei), mit den Kleinpunkten aus #405 und #408; U57 im eigenen PR von
-   cd-web-klein (die Shell baut Dock, Desktop und Menü nur neu, wenn sich die Liste geändert hat).
+4. **Offen:** die Wartezeile für `desktop-keyboard.spec.js:53` bis zum Fix von U56 (cd-u19, eigener PR); A31 Schritt 5b (cd-u19, Plan frei), mit den Kleinpunkten aus #405 und #408; U57 mit Vorrang im eigenen PR von
+   cd-web-klein (die Shell baut Dock, Leerzustand und Startmenü nur neu, wenn sich die Liste geändert hat).
    **Danach:** U56 und U58 (Karten cd-terminal-fokus und cd-verbindung, warten auf Thomas); ob `toolchain` in `go.mod` auf go1.27.5 steigt (Thomas).
    **Partner-Sitzungen:** nach `#a` geschlossen sind cd-doku, cd-wire, cd-zaehler, cd-web-apache, cd-db, cd-dbknoten,
-   cd-web-teilfehlt, cd-tools und cd-web-terminal (alle seine Zweige sind in `main`: #365, #376, #395, #398, #405); cd-u19 arbeitet an 5b,
+   cd-web-teilfehlt, cd-tools und cd-web-terminal (alle seine Zweige sind in `main`: #365, #376, #395, #398, #405); cd-u19 arbeitet an der Wartezeile für `:53` und an 5b,
    cd-web-klein an U57; cd-ctl und cd-migrate warten auf Thomas. Seit der
    Fassung vor `25eb0635` in `main`: U38 (#357), U24, U25 und S12 (#354), A22 (3)
    und (4) samt U31 (2) (#348), U41 (#361), U39 (#359), U26 (#363), die letzte Prüfung in `pin.sh` (#364),
@@ -170,7 +170,7 @@ das Blatt gibt den Stand vom 24.10. wieder und nennt dort noch `Updater: nil`.
    die Notizen mit App nur an Verwalter (#380), U46 samt U53 und P382-2 (#388), der Rest von U7 samt `rights.Check`
    (#385), der Selbsttest von `config-test.php` (#389), U50 (#387), U34 (#386), A31 Schritt 4 (#390), U48 (#381), die Kommentare zu wiederholten Galera-Fehlern (#391), U54 (#392), der echte 1205
    (#384), U52 (#393), K377-1, K376-1 und K376-2 (#395), Go 1.27.5 in der Linux-Prüfung (#402), U51 (#396),
-   KLEIN395-1 (#398), U55 (#399), K384-1 mit K401-1 (#401), U49 (#397), die Diagnosezeilen für U28 (#405), P403-1 (#408) und A31 Schritt 5a (#403).
+   KLEIN395-1 (#398), U55 (#399), K384-1 mit K401-1 (#401), U49 (#397), die Diagnosezeilen für U28 (#405), die erste Ursache von P403-1 (#408) und A31 Schritt 5a (#403).
 5. **Ohne Thomas baubar:** die Liste am Ende von [`was-fehlt.md`](was-fehlt.md), Abschnitt „Stand am
    06.12.2026", nach Teilen geordnet. **Erst nachsehen, dann anfangen** — eine Zeile kann längst zu
    sein.
