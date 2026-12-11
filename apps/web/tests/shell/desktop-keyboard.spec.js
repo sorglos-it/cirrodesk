@@ -56,6 +56,17 @@ test("an app opens from the menu with Enter and with the space bar", async ({ sh
     await shell.getByRole("menuitem", { name, exact: true }).focus();
     await shell.keyboard.press(key);
     await expect(shell.locator(".win", { hasText: name })).toBeVisible();
+    // A STOPGAP for U56 (card cd-terminal-fokus), as at desktop-look :292:
+    // the terminal puts its cursor into its field once its channel stands
+    // (putCursor, assets/apps/terminal/app.js), and when its interface comes
+    // late that takes the keyboard from the App-Store tile focused next - the
+    // space bar then goes into the terminal (CI runs 48781550549 and
+    // 48829173973, firefox). Measured on aaa77f71 with the mock's answer to
+    // cd.desktop/ui held 50-200 ms: 10 of 80 red without this line, 0 of 80
+    // with it, and 0 of 80 without putCursor. The fix of U56 takes it out.
+    if (name === "Terminal") {
+      await expect(shell.frameLocator(".appframe").getByRole("textbox", { name: "Eingabe" })).toBeFocused();
+    }
     await expect(shell.locator("#startmenu")).not.toHaveClass(/open/);
   }
   await expect(shell.locator(".win")).toHaveCount(2);
