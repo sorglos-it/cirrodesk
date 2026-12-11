@@ -160,6 +160,22 @@ test("a list that changes while the menu is open keeps the keyboard on the same 
   await expect(shell.getByRole("menuitem", { name: "Terminal", exact: true })).toBeFocused();
 });
 
+test("a list that leaves no hit for the search gives the keyboard to the search", async ({ shell }) => {
+  await shell.getByRole("button", { name: "Start" }).click();
+  await shell.keyboard.type("foto");
+  await shell.getByRole("menuitem", { name: "Fotos", exact: true }).focus();
+  await swapList(shell, []);
+  await expect(shell.locator("#smsearch")).toBeFocused();
+  await expect(shell.locator("#smsearch")).toHaveValue("foto");
+});
+
+test("a list without the app whose tile had the focus gives the keyboard to the search", async ({ shell }) => {
+  await shell.getByRole("button", { name: "Start" }).click();
+  await shell.getByRole("menuitem", { name: "Fotos", exact: true }).focus();
+  await swapList(shell, KEPT_IDS);
+  await expect(shell.locator("#smsearch")).toBeFocused();
+});
+
 test("Escape closes the start menu from wherever the focus sits in it", async ({ shell }) => {
   for (const focus of ["#smsearch", "#smlist .smitem", "#smfoot button"]) {
     await shell.getByRole("button", { name: "Start" }).click();
