@@ -1,4 +1,4 @@
-import { test, expect, signIn, expectDesktop, skipWithoutLogin } from "../fixtures/page.js";
+import { test, expect, enterDesktop, expectDesktop, skipWithoutLogin } from "../fixtures/page.js";
 
 // cd.save: an app hands a file to the shell, the shell checks it and saves it
 // as a download. Driven from inside the terminal's frame, because that is
@@ -6,7 +6,7 @@ import { test, expect, signIn, expectDesktop, skipWithoutLogin } from "../fixtur
 
 test.beforeEach(async ({ shell }) => {
   await skipWithoutLogin(shell);
-  await signIn(shell);
+  await enterDesktop(shell, new Set());
   await expectDesktop(shell);
 });
 

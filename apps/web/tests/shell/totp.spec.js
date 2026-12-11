@@ -1,6 +1,6 @@
 import { test, expect } from "@playwright/test";
-import { signIn, expectDesktop, skipWithoutLogin, enterDesktop } from "../fixtures/page.js";
-import { PASSWORD, TOTP_CODE } from "../fixtures/logins.js";
+import { signIn, expectDesktop, skipWithoutLogin, enterDesktop, tellMock, askMock } from "../fixtures/page.js";
+import { PASSWORD, TOTP_CODE, USER_NAME, HARDCORE_NAME } from "../fixtures/logins.js";
 
 // The window of the person's own second factor (shell/totp.js), against
 // tests/mock/api.js on the real session (A31). The mock keeps the API's three
@@ -8,51 +8,38 @@ import { PASSWORD, TOTP_CODE } from "../fixtures/logins.js";
 // the begun key right or wrong, and off counts wrong codes like a login. Its
 // test door sets the knobs, switches the factor and says what the shell sent.
 
-// STILL ON THE STAND-IN, by name (A31). Their role level is read from the
-// verified trust list, and the mock serves only its first version; a second,
-// signed one with anna at level hardcore comes with the keys of step 5.
-const STAND_IN = new Set([
-  "at level hardcore the code travels in a confirmed task",
-  "at level hardcore saying no sends nothing",
-]);
-const onStandIn = () => STAND_IN.has(test.info().title);
-
-async function tellMock(page, query) {
-  const ok = await page.evaluate(async (q) =>
-    (await fetch("/api/v1/mock?" + q, { method: "POST", cache: "no-store" })).ok, query);
-  expect(ok, "the mock took " + query).toBe(true);
-}
-
-async function askMock(page, what) {
-  return page.evaluate(async (w) =>
-    (await fetch("/api/v1/mock?ask=" + w, { cache: "no-store" })).text(), what);
-}
+// No case of this file is on the stand-in any more (A31 step 5a): the two at
+// level hardcore log in as erika, whose one role in version 1 of the mock's
+// list is at that level (mock/world.js), since the shell reads the level out
+// of the verified list and not out of "who am I".
 
 const KEY = "JBSW Y3DP EHPK 3PXP JBSW Y3DP";
 
 // The knobs a case names, as the door's words. One it does not know is an
-// error, so no case runs on a world it did not get.
+// error, so no case runs on a world it did not get. level is no word of the
+// door but who logs in: only "hardcore" is known, and it is erika.
 const DOOR = {
   totpOn: (v) => (v === true ? "totp=on" : null),
   totpBeginHeld: (v) => (v === true ? "begin=hold" : null),
   totpBeginRefuse: (v) => "begin=" + v,
+  level: (v) => {
+    if (v !== "hardcore") throw new Error("no user at level " + v);
+    return null;
+  },
 };
 
 async function open(page, world = {}) {
   page.on("dialog", (d) => {
     throw new Error("something in the page opened a " + d.type() + ": " + d.message());
   });
-  if (onStandIn()) await page.addInitScript((w) => { window.__cdStore = w; }, world);
   await page.goto("/");
   await skipWithoutLogin(page);
-  if (!onStandIn()) {
-    for (const [k, v] of Object.entries(world)) {
-      if (DOOR[k] === undefined) throw new Error("no door for the knob " + k);
-      const q = DOOR[k](v);
-      if (q !== null) await tellMock(page, q);
-    }
+  for (const [k, v] of Object.entries(world)) {
+    if (DOOR[k] === undefined) throw new Error("no door for the knob " + k);
+    const q = DOOR[k](v);
+    if (q !== null) await tellMock(page, q);
   }
-  await enterDesktop(page, STAND_IN);
+  await enterDesktop(page, new Set(), { user: world.level === "hardcore" ? HARDCORE_NAME : USER_NAME });
   await expectDesktop(page);
   await page.getByRole("button", { name: "Start" }).click();
   await page.getByRole("button", { name: "Zweiter Faktor (TOTP)", exact: true }).click();
@@ -61,12 +48,8 @@ async function open(page, world = {}) {
   return win;
 }
 
-const code = (page) => (onStandIn() ? page.evaluate(() => window.__cdTOTPCode) : TOTP_CODE);
-const sent = async (page) => (onStandIn()
-  ? page.evaluate(() => window.__cdSent
-    .filter((s) => s.app === "cd.desktop" && s.name.startsWith("totp-"))
-    .map((s) => s.name + (s.params ? " " + s.params : "")))
-  : JSON.parse(await askMock(page, "sent")));
+const code = () => TOTP_CODE;
+const sent = async (page) => JSON.parse(await askMock(page, "sent"));
 const factorOn = async (page) => (await askMock(page, "factor")) === "on";
 const codeField = (win) => win.getByLabel("Code aus der App (6 Ziffern)");
 const note = (win) => win.locator(".note");
@@ -254,15 +237,18 @@ async function answerConfirm(page) {
 // hardcore confirms them: the code travels in a signed task with the
 // person's proof, and the OPEN carries no params of its own.
 test("at level hardcore the code travels in a confirmed task", async ({ page }) => {
-  const win = await open(page, { level: "hardcore", passwordKey: true, totpOn: true });
+  const win = await open(page, { level: "hardcore", totpOn: true });
   await codeField(win).fill(await code(page));
   await win.getByRole("button", { name: "Ausschalten" }).click();
   await answerConfirm(page);
   await expect(note(win)).toHaveText("Der zweite Faktor ist ausgeschaltet.");
-  const rec = await page.evaluate(() => window.__cdSent.find((s) => s.name === "totp-off"));
-  expect(rec.params).toBe("");
-  expect(rec.task).not.toBe("");
-  expect(rec.confirm).not.toBe("");
+  // The mock writes " task confirm" only where the task came with a
+  // confirmation that holds for erika against the list, and the params of
+  // the OPEN after the name only where there were any.
+  const rec = (await sent(page)).find((s) => s.startsWith("totp-off"));
+  expect(rec).not.toContain("{");
+  expect(rec).toContain(" task");
+  expect(rec).toContain(" confirm");
 });
 
 test("at level hardcore saying no sends nothing", async ({ page }) => {

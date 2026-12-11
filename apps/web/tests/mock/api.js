@@ -37,7 +37,7 @@ import * as proof from "../../public/assets/js/contracts/proof.js";
 import * as sign from "../../public/assets/js/contracts/sign.js";
 import * as trust from "../../public/assets/js/contracts/trust.js";
 import { Budget, decode, bytes, str, P, S } from "../../public/assets/js/contracts/json.js";
-import { buildWorld, RP_ID, RP_ORIGINS, TOTP_CODE, SETUP_CODE } from "./world.js";
+import { buildWorld, signedUI, RP_ID, RP_ORIGINS, TOTP_CODE, SETUP_CODE } from "./world.js";
 
 // A TEST-ONLY DOOR FOR THE USER INTERFACES OF THE APPS CirroDesk SHIPS, and a
 // security rule is the reason it exists.
@@ -816,6 +816,9 @@ class Conn {
       await ch.grantRoom(ch.recvWindow, null);
       return;
     }
+    // Every OPEN of an app's own service, for the door's ask=channels: a case
+    // measures that something did NOT open a channel (shell/appframe.spec.js).
+    this.state.appChannels++;
     // An app whose step wants confirming is refused HERE, before any handshake:
     // the controller decides that from the OPEN (its task and its action), and a
     // service it will not start is a service it does not do a handshake for.
@@ -938,6 +941,7 @@ class Conn {
       return;
     }
     if (await this.totp(ch, key)) return;
+    if (await this.ui(ch, key)) return;
     // `apps=desktop` (the test door) gave this session the desktop's list.
     const body = key === `${core.APP_DESKTOP}/${core.SERVICE_API}/${core.ACT_APPS}` && this.state.apps === "desktop"
       ? this.world.desktopApps
@@ -951,6 +955,30 @@ class Conn {
     await ch.ok();
   }
 
+  // ui answers cd.desktop/ui-proof and cd.desktop/ui for an app this
+  // repository ships, signed by the store of version 1 (mock/world.js
+  // signedUI), with the archive the door's ui= and entry= asked for. Answers
+  // true where it answered.
+  async ui(ch, key) {
+    const of = (name) => `${core.APP_DESKTOP}/${core.SERVICE_API}/${name}`;
+    if (key !== of(core.ACT_UI_PROOF) && key !== of(core.ACT_UI)) return false;
+    // Held against the contract's own rule for these params before the app
+    // in them is read, so a mock that took params the API refuses cannot
+    // serve the shell an app it should not have asked for.
+    let app = null;
+    try {
+      const params = JSON.parse(new TextDecoder().decode(ch.open.params ?? new Uint8Array(0)));
+      if (core.validateParams(core.lookupByKey(core.APP_DESKTOP, ch.open.action), params)) app = params.app;
+    } catch { /* app stays null */ }
+    if (typeof app !== "string") { await ch.fail(wire.CODES.PROTOCOL); return true; }
+    const got = await signedUI(this.world, app, this.state.ui);
+    if (got === null) { await ch.fail(wire.CODES.NOTFOUND); return true; }
+    await ch.data(key === of(core.ACT_UI) ? got.tar : got.proof);
+    await ch.eof();
+    await ch.ok();
+    return true;
+  }
+
   // totp answers "who am I" and the three TOTP actions with the API's rules
   // (coreapp/desktop.go): begin refuses while the factor is on, confirm spends
   // the begun key right or wrong, off counts wrong codes like a login - three
@@ -962,7 +990,21 @@ class Conn {
   async totp(ch, key) {
     const f = this.state.factor;
     const of = (name) => `${core.APP_DESKTOP}/${core.SERVICE_API}/${name}`;
-    const params = new TextDecoder().decode(ch.open.params ?? new Uint8Array(0));
+    // At level hardcore the code travels in a signed task with the person's
+    // confirmation, and the OPEN has no params of its own (shell/totp.js). The
+    // confirmation is held against the trust list for the user who logged in,
+    // as the API holds it; one that does not hold is E_CONFIRM.
+    // shortcut: the session key's signature over the task is not checked here,
+    // only the person's confirmation; check it too if a case ever needs it.
+    let params = new TextDecoder().decode(ch.open.params ?? new Uint8Array(0));
+    let viaTask = "";
+    if (ch.open.task !== null) {
+      const ok = ch.open.confirm !== null
+        && await taskOf.verifyConfirm(ch.open.confirm, ch.open.task, this.world.list, this.state.user);
+      if (!ok) { await ch.fail(wire.CODES.CONFIRM); return true; }
+      params = new TextDecoder().decode(taskOf.parseTask(ch.open.task.payload).params);
+      viaTask = " task confirm";
+    }
     const said = () => {
       try {
         return JSON.parse(params).code;
@@ -972,7 +1014,7 @@ class Conn {
     };
     if ([core.ACT_TOTP_BEGIN, core.ACT_TOTP_CONFIRM, core.ACT_TOTP_OFF].some((a) => key === of(a))
       && this.state.sent.length < MAX_SENT) {
-      this.state.sent.push(ch.open.action + (params === "" ? "" : " " + params));
+      this.state.sent.push(ch.open.action + (viaTask !== "" ? viaTask : params === "" ? "" : " " + params));
     }
     const answer = async (value) => {
       const body = utf8(JSON.stringify(value));
@@ -1188,7 +1230,7 @@ export async function startMockAPI({ world, port, phpPort, quietMs = QUIET_MS })
   // WHY THE SIGNER ALONE IS NOT ENOUGH, measured in node on 09.11.2026 with
   // the mock world and contracts/trust.js:
   //
-  //   hash of the served version 1      277aabe3...3144  (= trust-anchor.json)
+  //   hash of the served version 1      277aabe3...3144  (that day's anchor)
   //   same payload, signed by a strange key  277aabe3...3144  - UNCHANGED
   //   version 1 with this key in the list    moved, and to a DIFFERENT place
   //                                          every run: 7de60cf9...f963 here,
@@ -1520,6 +1562,19 @@ export async function startMockAPI({ world, port, phpPort, quietMs = QUIET_MS })
         const factor = url.searchParams.get("factor");
         const medown = url.searchParams.get("medown");
         const go = url.searchParams.get("go");
+        // The archive cd.desktop/ui serves this session (mock/world.js
+        // signedUI): ui=swap|module, entry=<name of the entry page>. Any other
+        // word, and an empty one, is the real archive again.
+        const ui = url.searchParams.get("ui");
+        const entry = url.searchParams.get("entry");
+        if (ui !== null || entry !== null) {
+          if (state === undefined) { sendError(res, wire.CODES.NOTFOUND); return; }
+          if (ui !== null) {
+            state.ui.swap = ui === "swap";
+            state.ui.module = ui === "module";
+          }
+          if (entry !== null) state.ui.entry = /^[a-z.]{1,32}$/.test(entry) ? entry : "";
+        }
         if (factor !== null || medown !== null || go !== null) {
           if (state === undefined) { sendError(res, wire.CODES.NOTFOUND); return; }
           if (factor !== null) state.factor.on = factor === "on";
@@ -1607,6 +1662,7 @@ export async function startMockAPI({ world, port, phpPort, quietMs = QUIET_MS })
       // by a space, so the asking side has almost nothing to parse.
       // The second factor of this session, as a word, and what its totp
       // channels opened with: one line each, "name params", as JSON.
+      if (url.searchParams.get("ask") === "channels") { res.end(String(state?.appChannels ?? 0)); return; }
       if (url.searchParams.get("ask") === "factor") { res.end(state?.factor.on === true ? "on" : "off"); return; }
       if (url.searchParams.get("ask") === "sent") { res.end(JSON.stringify(state?.sent ?? [])); return; }
       if (url.searchParams.get("ask") === "task") {
@@ -1863,6 +1919,7 @@ export async function startMockAPI({ world, port, phpPort, quietMs = QUIET_MS })
       apps: appsNext, notices: 0, conn: null,
       factor: { on: factorNext, begun: null, fails: 0 }, begin: beginNext,
       meDown: false, sent: [], go: null,
+      user: known.id, ui: { swap: false, module: false, entry: "" }, appChannels: 0,
     });
     appsNext = "";
     factorNext = false;

@@ -53,12 +53,12 @@ export { expect };
 //
 // standIn: false is how a case asks for the real way instead - see standInOn
 // below; tests/shell/world.spec.js is the one case that does.
-export async function signIn(page, { standIn = true } = {}) {
+export async function signIn(page, { standIn = true, user = USER_NAME } = {}) {
   if (standIn) await standInOn(page);
   // By what the fields ARE, not by what they are called: the mask speaks the
   // browser's language (S12), and a case in en-US signs in like one in de-DE.
   const mask = page.locator("form.loginbox");
-  await mask.locator('input[autocomplete="username"]').fill(USER_NAME);
+  await mask.locator('input[autocomplete="username"]').fill(user);
   await mask.locator('input[type="password"]').fill(PASSWORD);
   await mask.locator('button[type="submit"]').click();
 }
@@ -77,17 +77,31 @@ export async function desktopWorld(page) {
 // stand-in when its title is in standIn, else on the real session with the
 // desktop world. It is the one place for the wait below, so every desktop file
 // shares the same fix.
-export async function enterDesktop(page, standIn) {
+export async function enterDesktop(page, standIn, { user = USER_NAME } = {}) {
   if (standIn.has(test.info().title)) {
     await signIn(page);
     return;
   }
   await desktopWorld(page);
-  await signIn(page, { standIn: false });
+  await signIn(page, { standIn: false, user });
   // On the real session the app list comes over the link a moment after the
   // band stands, and a case that reads the dock at once read it empty
   // (measured: webkit, 1 of 174). So the list has to have arrived first.
   await expect(page.locator('#dock .dapp[data-app="org.sorglos.terminal"]')).toBeVisible();
+}
+
+// tellMock sets a switch of the mock's test door for this page's session or
+// its next login, and fails the case when the door did not take it (A31).
+export async function tellMock(page, query) {
+  const ok = await page.evaluate(async (q) =>
+    (await fetch("/api/v1/mock?" + q, { method: "POST", cache: "no-store" })).ok, query);
+  expect(ok, "the mock took " + query).toBe(true);
+}
+
+// askMock reads back what the mock saw for this page's session (ask=...).
+export async function askMock(page, what) {
+  return page.evaluate(async (w) =>
+    (await fetch("/api/v1/mock?ask=" + w, { cache: "no-store" })).text(), what);
 }
 
 // sendNotice has the mock send a notice down this page's session, the way the

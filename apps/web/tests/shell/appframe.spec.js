@@ -1,29 +1,33 @@
-import { test, expect, signIn, expectDesktop, skipWithoutLogin } from "../fixtures/page.js";
+import { test, expect, enterDesktop, expectDesktop, skipWithoutLogin, tellMock, askMock } from "../fixtures/page.js";
 
 // The app window: the sandboxed frame an app's user interface runs in.
 //
-// SINCE TASK 18 the beforeEach really does log anna in, the same one line as
-// desktop.spec.js. The app, its proof and its ui-tar still come from the
-// stand-in in shell/fake-link.js: the login decides who is in, not where the
-// desktop's bytes come from.
+// SINCE A31 STEP 5a the app, its proof and its ui-tar come over the real
+// session from tests/mock/api.js (mock/world.js signedUI) and no longer from
+// the stand-in in shell/fake-link.js. The door's ui= and entry= switches serve
+// the archives the refusals below need.
 //
 // SINCE TASK 25 the app in the frame is the real terminal - its own page,
 // stylesheet and script, out of apps/web/assets/apps/terminal/ - instead of a
 // fixture written into the stand-in. What stands in is its SERVICE, which the
 // controller builds; tests/shell/terminal.spec.js says what that costs.
 //
-// WHAT IS REAL HERE AND WHAT STANDS IN. Real: the store key is an Ed25519 key
-// the page makes, the catalog carries a real signature over the real UI hash,
-// and the shell reads the proof with core.parseUIProof / core.verifyUIProof,
-// hashes the ui-tar it received and walks it with uitar.walkUI. Standing in:
-// where the store key comes from - Task 20 opens the trust list, and until
-// then the stand-in hands the shell a list holding that one store.
+// WHAT IS REAL HERE. The store key stands in version 1 of the mock's trust
+// list (a test seed, mock/seeded.js), the catalog carries a real signature
+// over the real UI hash, and the shell reads the proof with
+// core.parseUIProof / core.verifyUIProof against the list it verified from
+// the anchor, hashes the ui-tar it received and walks it with uitar.walkUI.
+// STILL ON THE STAND-IN, by name: the round trip reads the answer of the
+// terminal's service, and the mock's service only echoes. It moves with the
+// terminal stream in A31 step 6.
+const STAND_IN = new Set(["an app reaches its own service through cd.js"]);
+
 test.beforeEach(async ({ shell }) => {
   // shell/main.js needs Ed25519 and X25519 before it builds anything, and the
   // WebKit Playwright brings has neither. There is no desktop to test there,
   // and the proof of a UI is an Ed25519 signature either way.
   await skipWithoutLogin(shell);
-  await signIn(shell);
+  await enterDesktop(shell, STAND_IN);
   await expectDesktop(shell);
 });
 
@@ -43,7 +47,7 @@ test("an app runs only when its ui-tar fits the signed proof", async ({ shell })
 });
 
 test("a ui-tar that does not fit the proof is refused", async ({ shell }) => {
-  await shell.evaluate(() => { window.__cdTest.swapUI = true; });
+  await tellMock(shell, "ui=swap");
   await openTerminal(shell);
   await expect(shell.getByRole("alert")).toHaveText(
     "Die Oberfläche dieser App ist nicht echt. CirroDesk führt sie nicht aus.");
@@ -51,7 +55,7 @@ test("a ui-tar that does not fit the proof is refused", async ({ shell }) => {
 });
 
 test("an entry page that is not in the ui-tar is refused", async ({ shell }) => {
-  await shell.evaluate(() => { window.__cdTest.entry = "nichtda.html"; });
+  await tellMock(shell, "entry=nichtda.html");
   await openTerminal(shell);
   await expect(shell.getByRole("alert")).toHaveText(
     "Die Startseite dieser App fehlt. CirroDesk führt sie nicht aus.");
@@ -133,14 +137,17 @@ test("a message that does not come from the frame is ignored", async ({ shell })
   await expect(frame.getByRole("textbox", { name: "Eingabe" })).toBeEnabled();
   const token = await frame.locator("script[data-token]").getAttribute("data-token");
   expect(token, "the frame's document carries the word the bridge asks for").toBeTruthy();
-  const out = await shell.evaluate(async (t) => {
-    const before = window.__cdChannelsOpened;
+  // And the mock has counted that channel: on webkit the field was enabled
+  // before its OPEN was counted, and the count then moved inside the window
+  // below without the message having opened anything (measured: 1 of 8).
+  await expect.poll(async () => Number(await askMock(shell, "channels"))).toBe(1);
+  const before = Number(await askMock(shell, "channels"));
+  await shell.evaluate(async (t) => {
     window.postMessage(
       { cd: 1, token: t, id: 1, op: "call", service: "terminal", action: "shell" }, "*");
     await new Promise((r) => setTimeout(r, 100));
-    return window.__cdChannelsOpened - before;
   }, token);
-  expect(out).toBe(0);
+  expect(Number(await askMock(shell, "channels")) - before).toBe(0);
 });
 
 // The frame is the one place in CirroDesk that builds a document out of bytes, so
@@ -148,7 +155,7 @@ test("a message that does not come from the frame is ignored", async ({ shell })
 // another module out of a data: address, and an app that ships one would
 // fail silently halfway through instead of at the start.
 test("an app whose entry page needs modules is refused", async ({ shell }) => {
-  await shell.evaluate(() => { window.__cdTest.module = true; });
+  await tellMock(shell, "ui=module");
   await openTerminal(shell);
   await expect(shell.getByRole("alert")).toHaveText("Diese App braucht klassische Skripte.");
   await expect(shell.locator(".appframe")).toHaveCount(0);
