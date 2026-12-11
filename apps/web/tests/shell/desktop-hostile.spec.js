@@ -1,5 +1,6 @@
 import { test, expect } from "@playwright/test";
-import { signIn, expectDesktop, skipWithoutLogin } from "../fixtures/page.js";
+import { signIn, expectDesktop, skipWithoutLogin, sendNotice, tellMock } from "../fixtures/page.js";
+import { MAX_CALL_RESULT } from "../../public/assets/js/contracts/wire.js";
 import { app, TERM, serveApps } from "../fixtures/apps.js";
 
 // What the desktop does with an app list that is out to break it.
@@ -10,7 +11,8 @@ import { app, TERM, serveApps } from "../fixtures/apps.js";
 // nothing runs, and that the desktop is still a desktop afterwards.
 //
 // The page fixture is not used here: every case needs its own list, and the
-// list has to be in place before the page is loaded.
+// list has to be with the mock before the login takes it. Since A31 step 5b
+// the list travels the real session (fixtures/apps.js, `apps=custom`).
 //
 // A DIALOG IS A FAILURE. alert, confirm and prompt are what a name that got
 // executed would reach for, so every case fails on one instead of clicking
@@ -19,10 +21,10 @@ async function desktop(page, apps) {
   page.on("dialog", (d) => {
     throw new Error("something in the page opened a " + d.type() + ": " + d.message());
   });
-  await serveApps(page, apps);
   await page.goto("/");
   await skipWithoutLogin(page);
-  await signIn(page);
+  await serveApps(page, apps);
+  await signIn(page, { standIn: false });
   await expectDesktop(page);
 }
 
@@ -201,21 +203,41 @@ test("names that try to be markup become text, and nothing of them runs", async 
 
 test("a notice that tries to be markup is shown as text", async ({ page }) => {
   await desktop(page, [TERM]);
-  await page.evaluate(() => window.__cdSendNotice("warn", "<img src=x onerror=alert(9)>"));
+  expect(await sendNotice(page, "warn", "<img src=x onerror=alert(9)>")).toEqual({ ok: true, code: "" });
   await expect(page.getByRole("status")).toHaveText("<img src=x onerror=alert(9)>");
   expect(await page.locator(".noticebar img, .noticebar script, .noticebar svg").count()).toBe(0);
 });
 
-test("a notice the contract does not hold with is dropped without a word", async ({ page }) => {
-  await desktop(page, [TERM]);
-  await page.evaluate(() => window.__cdSendNotice("warn", "Die eine Meldung."));
-  await expect(page.getByRole("status")).toHaveText("Die eine Meldung.");
-  // Too long for the wire, and an invented level: both are bodies the shell
-  // cannot vouch for, and a message it cannot vouch for is worse than none.
-  await page.evaluate(() => window.__cdSendNotice("warn", "Z".repeat(5000)));
-  await page.evaluate(() => window.__cdSendNotice("erfunden", "Eine erfundene Stufe."));
-  await expect(page.getByRole("status")).toHaveText("Die eine Meldung.");
-  await stillADesktop(page);
+// Too long for the contract, and an invented level: bodies the shell cannot
+// vouch for. ON THE REAL SESSION net/link.js reads every notice with
+// core.parseNotice before the desktop sees it, and one that does not hold ends
+// the link (E_PROTOCOL: a message the API should never have sent) - so it is
+// the link's reading that refuses them here, and Desktop.noticeBytes, the
+// second reading behind it, is not reached. RAW, so the mock does not refuse
+// them first.
+//
+// What is held is only that nothing of them reaches the screen. NOT what the
+// desktop says about the link that ended: that is a task of its own (the
+// desktop does not notice yet), and its hint must not turn this case red.
+// One fresh session per body, because the first one ends the link. The door
+// answering E_NOTFOUND for the next notice is the sign the link is gone, so
+// the bad body has been read by then.
+test("a notice the contract does not hold with ends the link, and none of it reaches the screen", async ({ browser }) => {
+  const bodies = [["warn", "Z".repeat(5000), "ZZZZZZZZZZ"], ["erfunden", "Eine erfundene Stufe.", "erfunden"]];
+  for (const [level, text, trace] of bodies) {
+    const ctx = await browser.newContext();
+    try {
+      const p = await ctx.newPage();
+      await desktop(p, [TERM]);
+      expect(await sendNotice(p, "warn", "Die eine Meldung.")).toEqual({ ok: true, code: "" });
+      await expect(p.getByRole("status")).toHaveText("Die eine Meldung.");
+      expect(await sendNotice(p, level, text, "", { raw: true })).toEqual({ ok: true, code: "" });
+      await expect.poll(async () => (await sendNotice(p, "warn", "Danach.")).code).toBe("E_NOTFOUND");
+      expect(await p.evaluate((t) => document.body.textContent.includes(t), trace)).toBe(false);
+    } finally {
+      await ctx.close();
+    }
+  }
 });
 
 test("an empty list of apps leaves a desktop that still works", async ({ page }) => {
@@ -249,4 +271,40 @@ test("a list that could not be fetched is not an empty desktop", async ({ page }
   await expect(page.locator("#deskempty")).toBeHidden();
   await page.getByRole("button", { name: "Start" }).click();
   await expect(page.locator(".smempty")).toHaveCount(0);
+});
+
+// THE DOOR'S OWN BOUND (A31 step 5b). The list a case hands the mock reaches
+// the shell as the result of a call, which the shell takes up to
+// MAX_CALL_RESULT and no further; a door that took more would let a case
+// measure a list no API could send. Exactly the bound is taken, one byte
+// over it is E_TOOLARGE.
+test("the mock's door takes no list over MaxCallResult", async ({ page }) => {
+  await page.goto("/");
+  await skipWithoutLogin(page);
+  const ok = await serveApps(page, "x".repeat(MAX_CALL_RESULT), { expectOk: false });
+  // What it took goes to nobody: the next login gets the world's list again.
+  await tellMock(page, "apps=");
+  expect(ok).toEqual({ ok: true, code: "" });
+  expect(await serveApps(page, "x".repeat(MAX_CALL_RESULT + 1), { expectOk: false }))
+    .toEqual({ ok: false, code: "E_TOOLARGE" });
+});
+
+// ONE LOGIN AND NO FURTHER: the list goes to the login after it and is gone
+// again, or every case after a hostile one would see its list. The second
+// login, in a context of its own, gets the world's list - the Terminal alone
+// (shared/testdata/core.json) - and not "Eins".
+test("a list from the mock's door reaches one login and no further", async ({ page, browser }) => {
+  await desktop(page, [app({ id: "de.example.eins", name: "Eins" })]);
+  await expect(page.locator('#dock .dapp[data-app="de.example.eins"]')).toBeVisible();
+  const other = await browser.newContext();
+  try {
+    const next = await other.newPage();
+    await next.goto("/");
+    await signIn(next, { standIn: false });
+    await expectDesktop(next);
+    await expect(next.locator('#dock .dapp[data-app="org.sorglos.terminal"]')).toBeVisible();
+    await expect(next.locator('#dock .dapp[data-app="de.example.eins"]')).toHaveCount(0);
+  } finally {
+    await other.close();
+  }
 });

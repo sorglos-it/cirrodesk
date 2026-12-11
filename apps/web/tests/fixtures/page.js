@@ -106,15 +106,18 @@ export async function askMock(page, what) {
 
 // sendNotice has the mock send a notice down this page's session, the way the
 // API does: a control message `notify` on the link. It answers what the door
-// said: ok, and the code of a refusal ("" when it went out).
-export async function sendNotice(page, level, text, app = "") {
-  return page.evaluate(async (n) => {
-    const res = await fetch("/api/v1/mock?notice=1", {
+// said: ok, and the code of a refusal ("" when it went out). With
+// { raw: true } the mock sends it without holding it against the contract
+// first (`notice=raw`), for the cases where the shell has to be the one that
+// drops it.
+export async function sendNotice(page, level, text, app = "", { raw = false } = {}) {
+  return page.evaluate(async ({ n, raw }) => {
+    const res = await fetch("/api/v1/mock?notice=" + (raw ? "raw" : "1"), {
       method: "POST", cache: "no-store", body: JSON.stringify(n),
     });
     const code = res.ok ? "" : (await res.json()).code;
     return { ok: res.ok, code };
-  }, { level, text, app });
+  }, { n: { level, text, app }, raw });
 }
 
 // standInOn hands this page shell/fake-link.js instead of the real session.
