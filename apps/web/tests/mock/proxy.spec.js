@@ -1,8 +1,10 @@
 import { spawn } from "node:child_process";
 import { request } from "node:http";
-import { createServer } from "node:net";
+import { connect, createServer } from "node:net";
+import { setTimeout as sleep } from "node:timers/promises";
 import { fileURLToPath } from "node:url";
 import { test, expect } from "@playwright/test";
+import { QUIET_MS, quietBound } from "./api.js";
 
 // proxy() in mock/api.js hands everything that is not /api/ to php -S and the
 // answer back to the browser. Held here without a browser, against a stand-in
@@ -12,7 +14,8 @@ import { test, expect } from "@playwright/test";
 //   /short   announces 500 bytes, sends a few, then FIN
 //   /nobody  announces 500 bytes, sends none, then FIN
 //   /reset   sends the head and a few bytes, then RST
-//   /ok      a whole answer
+//   /ok      a whole answer, and so is every /ok-<name>
+//   /slow    a whole answer, 450 ms late
 //   /never?… and every path that ends in ?never
 //            take the request and never answer (a path below /assets/ must
 //            be a real file, or the mock answers 404 itself and never asks)
@@ -40,7 +43,9 @@ function standIn() {
     s.once("data", (chunk) => {
       const path = chunk.toString("latin1").split(" ")[1];
       if (path.startsWith("/never?") || path.endsWith("?never")) { arrived(); return; }
-      if (path === "/ok") { s.end(HEAD + "Content-Length: 2\r\n\r\nok"); return; }
+      const bare = path.split("?")[0];
+      if (bare === "/slow") { setTimeout(() => s.end(HEAD + "Content-Length: 2\r\n\r\nok"), 450); return; }
+      if (bare === "/ok" || bare.startsWith("/ok-")) { s.end(HEAD + "Content-Length: 2\r\n\r\nok"); return; }
       s.write(HEAD + "Content-Length: 500\r\n\r\n" + (path === "/nobody" ? "" : "<!doctype html>"));
       setTimeout(() => (path === "/reset" ? s.resetAndDestroy() : s.end()), 50);
     });
@@ -57,11 +62,11 @@ async function freePort() {
 
 // get answers "hang" if nothing ended within the bound, "error" if the answer
 // broke off, else the status and body.
-function get(port, path) {
+function get(port, path, headers = {}) {
   return new Promise((done) => {
     const t = setTimeout(() => { r.destroy(); done("hang"); }, 3000);
     const end = (v) => { clearTimeout(t); done(v); };
-    const r = request({ host: "127.0.0.1", port, path }, (res) => {
+    const r = request({ host: "127.0.0.1", port, path, headers }, (res) => {
       let body = "";
       res.on("data", (c) => { body += c; });
       res.on("end", () => end(res.complete ? `${res.statusCode} ${body}` : "error"));
@@ -72,14 +77,14 @@ function get(port, path) {
   });
 }
 
-async function startMock(phpPort) {
+async function startMock(phpPort, env = {}, sink = (c) => { stderr += c; }) {
   const port = await freePort();
   const child = spawn(process.execPath, [MOCK], {
-    env: { ...process.env, CD_MOCK_PORT: String(port), CD_PHP_PORT: String(phpPort) },
+    env: { ...process.env, CD_MOCK_PORT: String(port), CD_PHP_PORT: String(phpPort), ...env },
     stdio: ["ignore", "pipe", "pipe"],
   });
   child.stderr.setEncoding("utf8");
-  child.stderr.on("data", (c) => { stderr += c; });
+  child.stderr.on("data", sink);
   await new Promise((ok, fail) => {
     child.stdout.on("data", (c) => { if (String(c).includes("mock api on")) ok(); });
     child.once("exit", () => fail(new Error("the mock did not start")));
@@ -242,4 +247,115 @@ test("a body over MaxRequest is E_TOOLARGE at the setup and at both login steps"
 // parses its body: one space is no JSON.
 test("any other failure behind a body stays E_INTERNAL", async () => {
   expect(await post("/api/v1/mock?addkey=anna", 1)).toEqual({ status: 500, code: "E_INTERNAL" });
+});
+
+// ------------------------------------------------- U28: silence and sockets
+
+// The bound is read strictly: a typo falls back to 20 s instead of a bound
+// that would write a line before every request.
+test("CD_MOCK_QUIET_MS takes only a positive whole number", () => {
+  expect(quietBound("300")).toBe(300);
+  expect(quietBound("1")).toBe(1);
+  for (const bad of [undefined, "", "0", "-5", "1.5", "300ms", " 300", "1e3", "0300", "9999999999"]) {
+    expect(quietBound(bad), String(bad)).toBe(QUIET_MS);
+  }
+  expect(QUIET_MS).toBe(20000);
+});
+
+test.describe("silence", () => {
+  // A mock of its own with a bound of 300 ms; the one above keeps 20 s, so its
+  // cases never write these lines.
+  const BOUND = 300;
+  let quiet;
+  let err = "";
+  test.beforeAll(async () => {
+    quiet = await startMock(php.address().port, { CD_MOCK_QUIET_MS: String(BOUND) }, (c) => { err += c; });
+  });
+  test.afterAll(() => quiet?.child.kill());
+
+  // seen waits until a line of the quiet mock holds text, then gives back
+  // every line that does, without the time it was written.
+  function seen(text) {
+    const all = () => err.split("\n").filter((l) => l.includes(text)).map((l) => l.replace(/^\S+ /, ""));
+    return new Promise((ok) => {
+      const look = () => {
+        if (all().length > 0) { quiet.child.stderr.off("data", look); ok(all()); }
+      };
+      quiet.child.stderr.on("data", look);
+      look();
+    });
+  }
+  const html = { Accept: "text/html,application/xhtml+xml" };
+
+  // (c): the page went out, then nothing came. The line after the silence
+  // names the page with its in and out, and not its query. The request under
+  // the bound before it writes nothing - shown by order: its line would stand
+  // in front of the one waited for. An answer that takes longer than the bound
+  // is no silence either: the clock runs from its finish, not its arrival.
+  test("a silence after a page that went out names the page with in and out", async () => {
+    expect(await get(quiet.port, "/slow")).toBe("200 ok");
+    expect(await get(quiet.port, "/ok-under")).toBe("200 ok");
+    expect(await get(quiet.port, "/ok-page?code=123456", html)).toBe("200 ok");
+    expect(await get(quiet.port, "/ok-soon")).toBe("200 ok");
+    await sleep(BOUND + 200);
+    expect(await get(quiet.port, "/ok-after")).toBe("200 ok");
+    const [line, ...more] = await seen(" before GET /ok-after;");
+    expect(more).toEqual([]);
+    expect(line).toMatch(new RegExp(`^mock: quiet \\d+ms before GET /ok-after; last GET /ok-soon out ${T};`
+      + ` page GET /ok-page in ${T} out ${T} bytesWritten [1-9]\\d*$`));
+    expect(Number(line.match(/quiet (\d+)ms/)[1])).toBeGreaterThanOrEqual(BOUND);
+    expect(err, "no query in the log").not.toContain("123456");
+    expect(err, "nothing under the bound").not.toMatch(/before GET \/ok-(under|page|soon);/);
+  });
+
+  // (d): the last thing before the silence is not a page - the page the line
+  // names came before it.
+  test("a silence names what came last, which is not the page", async () => {
+    expect(await get(quiet.port, "/ok-p2", html)).toBe("200 ok");
+    expect(await get(quiet.port, "/ok-other")).toBe("200 ok");
+    await sleep(BOUND + 200);
+    expect(await get(quiet.port, "/ok-d")).toBe("200 ok");
+    const [line] = await seen(" before GET /ok-d;");
+    expect(line).toMatch(new RegExp(`^mock: quiet \\d+ms before GET /ok-d; last GET /ok-other out ${T}; page GET /ok-p2 in ${T} out ${T} bytesWritten [1-9]\\d*$`));
+  });
+
+  // raw opens a socket to the quiet mock, writes text, keeps it open for ms
+  // and closes it; it resolves once the mock has seen the close.
+  function raw(text, ms) {
+    return new Promise((ok) => {
+      const s = connect(quiet.port, "127.0.0.1", () => {
+        if (text !== "") s.write(text);
+        setTimeout(() => s.end(), ms);
+      });
+      s.on("data", () => {});
+      s.on("error", () => {});
+      s.on("close", ok);
+    });
+  }
+
+  // The second line: a connection that lived the bound and never carried a
+  // request, empty or with half a head. A socket that carried a request, an
+  // upgrade the mock turned away and an empty one under the bound write none -
+  // they go first, so their lines would stand before the empty one's.
+  test("a connection without a request writes one line, with what it read", async () => {
+    await raw("GET /ok-kept HTTP/1.1\r\nHost: x\r\n\r\n", BOUND + 200);
+    await raw("GET /api/v1/socket HTTP/1.1\r\nHost: x\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n\r\n", BOUND + 200);
+    await raw("", 50);
+    await raw("", BOUND + 200);
+    const empty = await seen("connection without request");
+    expect(empty).toHaveLength(1);
+    expect(empty[0]).toMatch(new RegExp(`^mock: connection without request accepted ${T} closed ${T} bytesRead 0 bytesWritten 0$`));
+    await raw("GET /ok-half HTTP/1.1\r\nHost: x\r\n", BOUND + 200);
+    const both = await new Promise((ok) => {
+      const look = () => {
+        const l = err.split("\n").filter((x) => x.includes("connection without request"));
+        if (l.length > 1) { quiet.child.stderr.off("data", look); ok(l); }
+      };
+      quiet.child.stderr.on("data", look);
+      look();
+    });
+    expect(both).toHaveLength(2);
+    // Node answers the half head itself (400) once the client ends it.
+    expect(both[1]).toMatch(/ bytesRead [1-9]\d* bytesWritten \d+$/);
+  });
 });
