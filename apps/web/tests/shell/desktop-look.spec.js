@@ -292,6 +292,11 @@ test("the band names the app in front, and forgets it again", async ({ shell }) 
 test("the app menu says what can be done with the window as it stands", async ({ shell }) => {
   await shell.getByRole("button", { name: "Start" }).click();
   await shell.getByRole("menuitem", { name: "Terminal", exact: true }).click();
+  // The terminal's own cursor first, as in the case below: since the real
+  // session serves its signed UI (A31 step 5a) it runs here, and putting its
+  // cursor into its field once the channel stands took the keyboard back from
+  // the open menu (CI run 48673724831, firefox: Escape left it open).
+  await expect(shell.frameLocator(".appframe").getByRole("textbox", { name: "Eingabe" })).toBeFocused();
   const drop = shell.locator("#appdrop");
   await shell.locator("#appbtn").click();
   await expect(drop).toBeVisible();
