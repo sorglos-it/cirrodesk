@@ -30,6 +30,17 @@ const lockWaitTimeout = 1205
 // of one second each and the pauses between them, with room to spare.
 const busyFor = 30 * time.Second
 
+// busyAtLeast is the least it may take, so a store that gives up after too
+// few tries fails here. Each try waits out the lock wait of one second, so
+// eight tries cannot give up in less than 8 s; a slow machine only adds.
+// Measured on MariaDB 11.8 in WSL (cd-db and cd-dbknoten, 10.12.2026): with
+// eight tries the whole test took 8.5 to 10.2 s; with four and five tries the
+// store gave up after 4.1 s and 5.1 s. 6 s catches one to five tries and
+// stays 2 s below the least eight can take.
+// It is a fixed number on purpose and not derived from maxTries, which is
+// not exported, so it does not move down when the tries do.
+const busyAtLeast = 6 * time.Second
+
 // envDB reads the access the way TestConformance in this directory does, and
 // skips under the same condition, so the job that runs one runs both. It is
 // a copy because that one lives in package mariadb_test and this case needs
@@ -136,6 +147,9 @@ func TestALockHeldPastTheTriesIsBusy(t *testing.T) {
 	}
 	if took > busyFor {
 		t.Errorf("giving up took %v, more than %v", took, busyFor)
+	}
+	if took < busyAtLeast {
+		t.Errorf("giving up took %v, less than %v: the store did not repeat", took, busyAtLeast)
 	}
 
 	if err := tx.Rollback(); err != nil {
