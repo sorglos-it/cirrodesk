@@ -320,10 +320,11 @@ test.describe("silence", () => {
   });
 
   // raw opens a socket to the quiet mock, writes text, keeps it open for ms
-  // and closes it; it resolves once the mock has seen the close.
+  // and closes it; it resolves once the mock has seen the close. Half open, so
+  // a socket the mock ends first (the turned-away upgrade) still lives the ms.
   function raw(text, ms) {
     return new Promise((ok) => {
-      const s = connect(quiet.port, "127.0.0.1", () => {
+      const s = connect({ port: quiet.port, host: "127.0.0.1", allowHalfOpen: true }, () => {
         if (text !== "") s.write(text);
         setTimeout(() => s.end(), ms);
       });
