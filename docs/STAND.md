@@ -154,7 +154,7 @@ das Blatt gibt den Stand vom 24.10. wieder und nennt dort noch `Updater: nil`.
 4. **Offen:** A31 Schritt 5a (#403) mit der Pflicht P403-1, danach Zug 61.
    **Danach:** A31 Schritt 5b (cd-u19, Plan frei); ob `toolchain` in `go.mod` auf go1.27.5 steigt (Thomas).
    **Partner-Sitzungen:** nach `#a` geschlossen sind cd-doku, cd-wire, cd-zaehler, cd-web-apache, cd-db, cd-dbknoten,
-   cd-web-teilfehlt und cd-tools; cd-web-terminal hat das Wort zum Schließen; cd-u19 und cd-web-klein arbeiten an P403-1
+   cd-web-teilfehlt, cd-tools und cd-web-terminal (alle seine Zweige sind in `main`: #365, #376, #395, #398, #405); cd-u19 und cd-web-klein arbeiten an P403-1
    und danach an 5b; cd-ctl und cd-migrate warten auf Thomas. Seit der
    Fassung vor `25eb0635` in `main`: U38 (#357), U24, U25 und S12 (#354), A22 (3)
    und (4) samt U31 (2) (#348), U41 (#361), U39 (#359), U26 (#363), die letzte Prüfung in `pin.sh` (#364),
