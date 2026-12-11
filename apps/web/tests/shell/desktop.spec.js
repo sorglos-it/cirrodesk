@@ -9,14 +9,11 @@ import { test, expect, expectDesktop, skipWithoutLogin, enterDesktop, sendNotice
 // answers with the desktop's app list and sends notices down the link - for
 // every case but the few named below.
 // STILL ON THE STAND-IN, by name (A31). The rest of this file runs on the real
-// session. These need what the mock cannot answer yet: a signed interface for
-// the Terminal's window (step 5 - without it the frame's own refusal is a
-// second alert in the window), and the Store's catalog (step 7).
+// session. This one needs the Store's catalog (step 7). The three cases of a
+// message in an app's window came over in step 5b, once the Terminal's
+// window had its signed interface (step 5a) and no refusal of its own.
 const STAND_IN = new Set([
   "tighter and airier change the font and the padding, and are kept",
-  "an app's message covers its own window and nothing else",
-  "a minimized window comes back up for a message of its own",
-  "a message that tries to be markup is text in the window too",
 ]);
 
 test.beforeEach(async ({ shell }) => {
@@ -221,8 +218,8 @@ test("an app's message covers its own window and nothing else", async ({ shell }
   await expect(term).toBeVisible();
   await expect(store).toBeVisible();
 
-  await shell.evaluate(() => window.__cdSendNotice(
-    "error", "Das hat der Rechner nicht angenommen.", "org.sorglos.terminal"));
+  expect(await sendNotice(shell, "error", "Das hat der Rechner nicht angenommen.", "org.sorglos.terminal"))
+    .toEqual({ ok: true, code: "" });
 
   // In the Terminal's window, and in no other.
   await expect(term.locator("[role=alert]")).toHaveText("Das hat der Rechner nicht angenommen.");
@@ -313,8 +310,8 @@ test("a minimized window comes back up for a message of its own", async ({ shell
   const term = shell.locator(".win");
   await term.getByRole("button", { name: "Minimieren" }).click();
   await expect(term).toBeHidden();
-  await shell.evaluate(() => window.__cdSendNotice(
-    "error", "Das hat der Rechner nicht angenommen.", "org.sorglos.terminal"));
+  expect(await sendNotice(shell, "error", "Das hat der Rechner nicht angenommen.", "org.sorglos.terminal"))
+    .toEqual({ ok: true, code: "" });
   await expect(term).toBeVisible();
   await expect(term.locator("[role=alert]")).toHaveText("Das hat der Rechner nicht angenommen.");
 });
@@ -326,8 +323,8 @@ test("a message that tries to be markup is text in the window too", async ({ she
   await shell.getByRole("button", { name: "Start" }).click();
   await shell.getByRole("menuitem", { name: "Terminal", exact: true }).click();
   const term = shell.locator(".win");
-  await shell.evaluate(() => window.__cdSendNotice(
-    "error", "<img src=x onerror=alert(9)><b>fett</b>", "org.sorglos.terminal"));
+  expect(await sendNotice(shell, "error", "<img src=x onerror=alert(9)><b>fett</b>", "org.sorglos.terminal"))
+    .toEqual({ ok: true, code: "" });
   await expect(term.locator("[role=alert]")).toHaveText("<img src=x onerror=alert(9)><b>fett</b>");
   expect(await term.locator(".winback img, .winback script, .winback b, .winback svg").count()).toBe(0);
 });
