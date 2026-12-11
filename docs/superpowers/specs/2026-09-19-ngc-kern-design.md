@@ -1201,6 +1201,8 @@ Sperre in der Datenbank.
 | 11.12.2026 | **U28: zwei Diagnosezeilen im Mock statt der Spur eines CI-Jobs (Koordinator).** Die Zeilen sollen trennen, ob die Antwort hinausging und WebKit sie nicht verarbeitete (c) oder die Anfrage nie beim Mock ankam (d). Bau cd-web-terminal nach #403 (#405), Prüfer cd-tools und der Koordinator. |
 | 11.12.2026 | **#401 braucht kein eigenes FREI von cd-dbknoten für den Schritt von 4 s auf 6 s (Koordinator).** Er setzt dessen eigenen Kleinpunkt (K401-1) mit dessen eigener Messung um, ändert nur einen Testwert, und der Lauf war ganz grün. |
 | 11.12.2026 | **Ein Merge nach `main` bricht den laufenden main-Lauf ab (Concurrency, `cancel-in-progress`, `.github/workflows/linux.yml:46-48`). Der Koordinator führt darum nichts zusammen, solange der main-Lauf eines Commits läuft, der Code ändert. Der main-Lauf eines Commits, der nur `docs/` ändert, darf abbrechen, weil der nächste Lauf denselben Code prüft (Koordinator).** Angewandt bei #406 (gewartet auf 48777588604 mit den Fuzz-Teilen) und bei #405 (Abbruch von 48784546474 auf `eb723c31`). |
+| 11.12.2026 | **Ein Fehler der Shell, der Menschen trifft, bekommt einen eigenen PR mit eigenem Fall, auch wenn ein Test-PR ihn aufgedeckt hat (Koordinator).** Angewandt bei P403-1: #408 vor #403 statt einer Wartezeile in #403. |
+| 11.12.2026 | **Innerhalb eines Zugs werden die PRs direkt nacheinander zusammengeführt; der main-Lauf des letzten Merges prüft den ganzen Zug. Die Regel „kein Merge, solange der main-Lauf eines Code-Commits läuft“ gilt zwischen Zügen, nicht innerhalb eines Zugs (Koordinator).** Angewandt bei Zug 59 (#401, #397) und Zug 61 (#408, #403). Sie ergänzt die Zeile vom 11.12. zu den main-Läufen. |
 
 ## 7. Fremdcode-Kandidaten
 
