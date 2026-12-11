@@ -1,4 +1,5 @@
 import { test, expect, expectDesktop, skipWithoutLogin, enterDesktop, sendNotice, tellMock } from "../fixtures/page.js";
+import { app, serveApps } from "../fixtures/apps.js";
 
 // Getting through the desktop with the keyboard alone, and what a screen
 // reader is told. The people this is built for include the ones who never
@@ -116,6 +117,40 @@ test("a list that comes back while the menu is open keeps what was typed into th
   await expect(shell.locator("#smlist .smitem")).toHaveCount(1);
   await expect(shell.locator("#smlist .smitem")).toHaveText(hit);
   expect(await shell.evaluate(() => document.activeElement.id)).toBe("smsearch");
+});
+
+// A LIST THAT CHANGED under the open menu (A31 step 5b): the session is
+// given another list through the mock's door (apps=custom, now=1), and the
+// window's focus event fetches it. Changed on purpose, so the menu is built
+// anew whether or not the shell skips a list that stayed the same. KEPT is the
+// desktop list without "Fotos" and the markup name: "Terminal" stays in the
+// middle with another tile before it, and "Fotos" is gone.
+const KEPT = [
+  app({ id: "cd.store", name: "App-Store", width: 760, height: 520, core: true }),
+  app({ id: "cd.users", name: "Benutzer und Rechte", width: 760, height: 520, core: true }),
+  app({ id: "org.sorglos.terminal", name: "Terminal", entry: "index.html", width: 600, height: 360,
+    actions: ["shell"], node: "ctl-1" }),
+  app({ id: "de.example.buchhaltung", name: "Buchhaltung", version: "3.0.1", width: 640, height: 480,
+    state: "unlicensed", node: "ctl-1" }),
+];
+const KEPT_IDS = KEPT.map((a) => a.id);
+
+// swapList hands the session KEPT and sends "the window has the focus back"
+// until the menu holds the tiles of `ids` - the ones of KEPT the search lets
+// through - and nothing else.
+async function swapList(shell, ids) {
+  await serveApps(shell, KEPT, { now: true });
+  await expect.poll(() => shell.evaluate(() => {
+    window.dispatchEvent(new Event("focus"));
+    return [...document.querySelectorAll("#smlist .smitem")].map((it) => it.dataset.app);
+  })).toEqual(ids);
+}
+
+test("a list that changes while a button at the menu's foot has the focus leaves it there", async ({ shell }) => {
+  await shell.getByRole("button", { name: "Start" }).click();
+  await shell.locator("#smtotp").focus();
+  await swapList(shell, KEPT_IDS);
+  await expect(shell.locator("#smtotp")).toBeFocused();
 });
 
 test("Escape closes the start menu from wherever the focus sits in it", async ({ shell }) => {
