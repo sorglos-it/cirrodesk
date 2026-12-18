@@ -9,6 +9,10 @@ pve-manager 9.2.3), VMIDs 300–306. Skripte:
 > die neuen Namen, wenn die Anlage mit dem ersten cd-Release neu aufgesetzt wird. Bis dahin für die
 > alte Anlage `CD_ZONE=ngc.mein.lan` setzen; die Befehle in `tools/ausfall-*.sh` nennen den Namen
 > fest und gelten erst für die neue Anlage.
+>
+> **18.12.2026:** Die alte Anlage ist gelöscht (VMs 301–309), es steht nur noch die Vorlage 300.
+> `CD_ZONE=ngc.mein.lan` braucht damit niemand mehr. Sicherungen und Rückweg: [`STAND.md`](STAND.md),
+> Nachtrag vom 18.12.2026 unter „Labor, laufende Arbeit".
 
 ```bash
 bash tools/proxmox-sechs.sh pruefen          # jeden Wert gegen den Wirt halten

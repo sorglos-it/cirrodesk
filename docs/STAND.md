@@ -1,7 +1,7 @@
 # Stand: CirroDesk
 
-**Zuletzt aktualisiert:** 11.12.2026 · gemessen am 11.12.2026 an `origin/main` **`d27db499`** (Merge
-von PR #411, 2389 Commits)
+**Zuletzt aktualisiert:** 18.12.2026 (nur der Nachtrag zur Testanlage) · gemessen am 11.12.2026 an
+`origin/main` **`d27db499`** (Merge von PR #411, 2389 Commits)
 
 > **Die Fassung davor beschrieb `aaa77f71`** (11.12.2026, PR #409, Zug 61). Seitdem kamen drei Pull Requests nach
 > `main`: #409 mit der Fassung davor und im Zug 62 #410 (eine Wartezeile in `desktop-keyboard.spec.js:53`, Notbehelf
@@ -140,6 +140,17 @@ das Blatt gibt den Stand vom 24.10. wieder und nennt dort noch `Updater: nil`.
   unter Schlüsseln in der Vertrauensliste, die er nicht hat — **nicht gemessen**. Unbemerkt, weil
   nichts zu api-2 durchkommt ([`ausfall-je-maschine.md`](ausfall-je-maschine.md)). Das bleibt so,
   bis die Anlage neu aufgesetzt wird.
+  **Nachtrag 18.12.2026 (Entscheidung Thomas): Die alte Anlage ist gelöscht.** Der Koordinator hat
+  die VMs 301–309 samt Platten gelöscht; was oben über die laufenden Gäste und über api-2 steht, ist
+  damit erledigt. Bis zum ersten `cd`-Release gibt es keine Testanlage. Es steht nur noch die
+  Vorlage 300 (`cd-vorlage`), aus der `tools/proxmox-sechs.sh anlegen` die neue Anlage klont. Von
+  jeder gelöschten VM liegen zwei Sicherungen auf `hdd_20TB_2`, vom 16. und vom 17.12.2026. Die vom
+  17.12. sind geschützt und bleiben, bis Thomas sie löscht. Die vom 16.12. räumt der nächtliche
+  Auftrag (`keep-last=2`) ab, sobald neue VMs mit denselben Nummern zweimal gesichert sind. Eine VM
+  kommt so zurück:
+  `qmrestore hdd_20TB_2:backup/vzdump-qemu-<id>-2026_12_17-<Uhrzeit>.vma.zst <id> --storage ssd_2TB`.
+  Was nach dem 17.12. auf den Gästen lag, hat niemand mehr angesehen: SSH lehnte ab, weil ihre
+  Host-Schlüssel nicht mehr zu den gespeicherten passten.
 - **Die drei Releases tragen `ngc-`Namen** (`ngc-api-*.tar`, `ngc-controller-*.tar`,
   `ngc-web-all.tar`; `gh release view v0.2.2`). Darum gehen das erste Release mit `cd`-Namen und
   `cd-umbenennung` nur **zusammen** raus — siehe Nachtrag unter „Auslieferungskette".
