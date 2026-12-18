@@ -24,7 +24,8 @@ test.beforeEach(async ({ shell }) => {
 // nothing on the screen moves, so there is nothing to wait FOR; the answer is
 // over the link within a few milliseconds of the mock sending it, and a case
 // that stops short of it turns green for the wrong reason - which the
-// mutants of this file are there to catch.
+// mutants of this file are there to catch. If a slow CI machine ever makes
+// this too tight, this is the number to raise.
 async function askAgain(shell) {
   const before = Number(await askMock(shell, "lists"));
   await expect.poll(async () => {

@@ -195,10 +195,20 @@
   // and the moment anything else holds it, so it never takes the keyboard from
   // a control the person chose. Nowhere is the body, the root or nothing.
   //
-  // shortcut: a window that is never given the keyboard goes on asking once a
-  // frame; if that ever matters, the shell has to say when a frame has it.
+  // IT ASKS ONLY WHILE THIS FRAME HAS THE KEYBOARD (document.hasFocus()). A
+  // frame whose interface came late finds the shell's start menu or another
+  // window holding the keyboard, and then this document's own activeElement
+  // is the body too - which the check above reads as "nowhere" and takes the
+  // keyboard from the menu (the space bar went into the terminal, CI runs
+  // 48781550549 and 48829173973, firefox). hasFocus() is false exactly then,
+  // in all three engines, and true in the refused first 100 to 600 ms of
+  // WebKit (measured 11.12.2026), so the loop above keeps running there. A
+  // frame that does not have the keyboard waits for the focus event of its
+  // window, which comes when the shell calls frame.focus() or the person
+  // clicks into it, and asks again then.
   const putCursor = () => {
     if (input.disabled) return;
+    if (!document.hasFocus()) return;
     const a = document.activeElement;
     if (a === input) return;
     if (a !== null && a !== document.body && a !== document.documentElement) return;
@@ -210,6 +220,7 @@
     // between, and takes the keyboard back from it.
     if (document.activeElement !== input) requestAnimationFrame(putCursor);
   };
+  window.addEventListener("focus", putCursor);
 
   // A click into the screen gives the keyboard back - unless it ended a
   // selection, which the person means to copy.
